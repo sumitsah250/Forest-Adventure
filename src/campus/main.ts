@@ -1686,7 +1686,7 @@ async function boot(): Promise<void> {
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, get mode() { return mode; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, get mode() { return mode; } };
 
   let last = performance.now();
   let acc = 0;

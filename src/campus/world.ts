@@ -18,7 +18,7 @@ import { barkMaterial, foliageDepthMaterial, foliageMaterial } from '../render/f
 import { mulberry32, range, hash2 } from '../world/rng.ts';
 import { signTexture } from '../world/build.ts';
 import {
-  DATA, GATE_SITE, WORLD_HALF, buildingAt, centroid, glowSeed, orientedRect, pointInPoly, polyArea, segDist,
+  DATA, GATE_SITE, WORLD_HALF, badmintonCourts, buildingAt, buildingContaining, centroid, clearOfBuildings, glowSeed, orientedRect, pointInPoly, polyArea, segDist,
   type BuildingData, type Pt,
 } from './geo.ts';
 import { CLS, type CampusGround } from './ground.ts';
@@ -70,6 +70,8 @@ export interface CampusWorld {
   interiors: InteriorStreamer;
   /** (x, z) moved sideways out of any walk-in doorway's approach lane (unchanged when clear). */
   awayFromDoors(x: number, z: number): [number, number];
+  /** Somewhere to stand near (x, z): out of the walk-in doorways and outside every building. */
+  standClear(x: number, z: number): [number, number];
 }
 
 /** Shared by every building material: one uniform write per frame, no recompiles. */
@@ -266,6 +268,10 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const shell = new Batch();
   for (const b of DATA.buildings) {
     if (Math.abs(centroid(b.pts)[0]) > WORLD_HALF + 40 || Math.abs(centroid(b.pts)[1]) > WORLD_HALF + 40) continue;
+    if (b.standIn === 'table-tennis') {
+      tableTennisTable(kit, ground, physics, b.pts);
+      continue;
+    }
     // Every campus building is walk-in (unless overridden off, or a mapped path tunnels through it).
     const hook: WalkInHook | undefined = b.inside && b.enterable !== false
       ? (m) => {
@@ -312,6 +318,15 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const entranceFor = (b: BuildingData, label?: string): Entrance => {
     const hit = entrances.get(b);
     if (hit) return hit;
+    // The table tennis table: a player's place at one end, facing it (no door, no sign).
+    if (b.standIn) {
+      const r = orientedRect(b.pts);
+      const x = r.cx + Math.cos(r.angle) * (r.hl + 1.1);
+      const z = r.cz + Math.sin(r.angle) * (r.hl + 1.1);
+      const e: Entrance = { x, z, y: ground.heightAt(x, z), facing: Math.atan2(r.cx - x, r.cz - z), doorX: r.cx, doorZ: r.cz, building: b };
+      entrances.set(b, e);
+      return e;
+    }
     const open = walkIn.get(b);
     const e = open ?? findEntrance(b, ground, floorOf.get(b)?.floor ?? ground.heightAt(...centroid(b.pts)));
     entrances.set(b, e);
@@ -434,6 +449,20 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   o.progress(0.9, 'Lifting the Annapurnas');
   const backdrop = mountains();
 
+  /** Steps (x, z) sideways out of any walk-in doorway's way in. */
+  const awayFromDoors = (x: number, z: number): [number, number] => {
+    for (const d of doorLanes) {
+      const fx = Math.sin(d.facing);
+      const fz = Math.cos(d.facing);
+      const along = (x - d.doorX) * fx + (z - d.doorZ) * fz;
+      const lat = (x - d.doorX) * -fz + (z - d.doorZ) * fx;
+      if (along < -0.5 || along > 4 || Math.abs(lat) >= 1.7) continue;
+      const to = (lat < 0 ? -1 : 1) * 2;
+      x += -fz * (to - lat);
+      z += fx * (to - lat);
+    }
+    return [x, z];
+  };
   return {
     group,
     backdrop,
@@ -457,18 +486,11 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       setInteriorPower(power);
     },
     interiors,
-    awayFromDoors(x: number, z: number): [number, number] {
-      for (const d of doorLanes) {
-        const fx = Math.sin(d.facing);
-        const fz = Math.cos(d.facing);
-        const along = (x - d.doorX) * fx + (z - d.doorZ) * fz;
-        const lat = (x - d.doorX) * -fz + (z - d.doorZ) * fx;
-        if (along < -0.5 || along > 4 || Math.abs(lat) >= 1.7) continue;
-        const to = (lat < 0 ? -1 : 1) * 2;
-        x += -fz * (to - lat);
-        z += fx * (to - lat);
-      }
-      return [x, z];
+    awayFromDoors,
+    standClear(x: number, z: number): [number, number] {
+      const [ax, az] = awayFromDoors(x, z);
+      const [cx, cz] = clearOfBuildings(ax, az, 0.4, (px, pz) => inDoorLane(px, pz, 0.25));
+      return [cx, cz];
     },
     setWet(f: number) {
       const g = groundMat;
@@ -2189,6 +2211,35 @@ function waterTower(kit: Kit, x: number, y: number, z: number, physics: PhysicsW
   kit.cyl('metal', 0.12, stage + cone, x, y, z, 10);
 }
 
+/**
+ * The Table Tennis "building" (its mapped footprint is the table itself): an outdoor table on a
+ * concrete pad: green top with white lines on two concrete pedestals, the net on steel posts.
+ */
+function tableTennisTable(kit: Kit, ground: CampusGround, physics: PhysicsWorld, pts: Pt[]): void {
+  const r = orientedRect(pts);
+  const ry = -r.angle;
+  const x = r.cx;
+  const z = r.cz;
+  const y = ground.heightAt(x, z);
+  const L = 2.74;
+  const W = 1.525;
+  const top = 0.76;
+  kit.boxAt('concrete', 5.6, 0.07, 3.4, x, y - 0.03, z, ry, 0, 0);
+  const py = y + 0.04;
+  for (const s of [-1, 1]) kit.boxAt('concrete', 0.32, top - 0.05, 1.1, x, py, z, ry, s * 0.78, 0);
+  kit.boxAt('green', L, 0.05, W, x, py + top - 0.05, z, ry, 0, 0);
+  const ly = py + top;
+  for (const s of [-1, 1]) {
+    kit.boxAt('white', L, 0.004, 0.02, x, ly, z, ry, 0, s * (W / 2 - 0.01));
+    kit.boxAt('white', 0.02, 0.004, W, x, ly, z, ry, s * (L / 2 - 0.01), 0);
+    kit.boxAt('metal', 0.03, 0.19, 0.03, x, ly - 0.03, z, ry, 0, s * (W / 2 + 0.15));
+  }
+  kit.boxAt('white', L, 0.004, 0.01, x, ly, z, ry, 0, 0);
+  kit.boxAt('net', 0.01, 0.1525, W + 0.3, x, ly, z, ry, 0, 0);
+  kit.boxAt('white', 0.014, 0.014, W + 0.3, x, ly + 0.145, z, ry, 0, 0);
+  physics.addBox({ x, y: py + top / 2, z, hx: L / 2, hy: top / 2, hz: W / 2, rotY: ry });
+}
+
 function sports(kit: Kit, ground: CampusGround, physics: PhysicsWorld, pts: Pt[], sport: string, kind: string): void {
   const r = orientedRect(pts);
   const ca = Math.cos(r.angle);
@@ -2218,6 +2269,20 @@ function sports(kit: Kit, ground: CampusGround, physics: PhysicsWorld, pts: Pt[]
       kit.add('white', new THREE.BoxGeometry(0.1, 0.1, 7.4), x, ground.heightAt(x, z) + 2.44, z, ry);
       const [nx, nz] = at(s * (r.hl - 0.1), 0);
       kit.add('net', new THREE.BoxGeometry(1.6, 2.4, 7.3), nx, ground.heightAt(nx, nz) + 1.2, nz, ry);
+    }
+  } else if (sport === 'badminton') {
+    // A net across the middle of each court on posts at the doubles sidelines, 1.55 m high.
+    for (const u of badmintonCourts(r.hl)) {
+      for (const v of [-3.05, 3.05]) {
+        const [x, z] = at(u, v);
+        const y = ground.heightAt(x, z);
+        kit.cyl('metal', 0.025, 1.55, x, y, z, 6);
+        physics.addCylinder(x, y, z, 0.78, 0.06);
+      }
+      const [x, z] = at(u, 0);
+      const y = ground.heightAt(x, z);
+      kit.add('net', new THREE.BoxGeometry(0.02, 0.76, 6.1), x, y + 1.55 - 0.38, z, ry);
+      kit.add('white', new THREE.BoxGeometry(0.03, 0.04, 6.1), x, y + 1.53, z, ry);
     }
   } else if (sport === 'volleyball' || sport === 'tennis') {
     const h = sport === 'volleyball' ? 2.43 : 1.0;
@@ -3245,7 +3310,7 @@ function campusProps(o: {
   /** A clear spot near (x, z) off roads, paths and doorways, or null. */
   const clear = (x: number, z: number, r: number): Pt | null => {
     const s = clearOfWays(x, z, r);
-    return s && !buildingAt(s[0], s[1]) && Math.hypot(s[0] - x, s[1] - z) < 1.5 ? s : null;
+    return s && !buildingContaining(s[0], s[1]) && Math.hypot(s[0] - x, s[1] - z) < 1.5 ? s : null;
   };
   // Flood lights: the corners of the big grounds, the long sides of the courts, aimed at the middle.
   for (const a of DATA.areas) {
@@ -3279,7 +3344,7 @@ function campusProps(o: {
     const lx = -Math.cos(e.facing), lz = Math.sin(e.facing);
     for (const sd of [-1, 1]) {
       const x = e.doorX + ox * 0.45 + lx * 1.9 * sd, z = e.doorZ + oz * 0.45 + lz * 1.9 * sd;
-      if (!buildingAt(x, z)) put('planter_pot_clay', x, z, e.facing);
+      if (!buildingContaining(x, z)) put('planter_pot_clay', x, z, e.facing);
     }
   }
   // Manhole covers in the campus roads, every 45 m or so.
@@ -3298,27 +3363,43 @@ function campusProps(o: {
       run -= len;
     }
   }
-  // The cafeteria: round tables with monobloc chairs out front.
-  for (const [b, e] of o.walkIn) {
-    if (!/cafeteria|canteen/i.test(b.name ?? '')) continue;
-    const ox = Math.sin(e.facing), oz = Math.cos(e.facing);
-    const lx = -Math.cos(e.facing), lz = Math.sin(e.facing);
+  // The cafeteria (mapped as a point in the building it shares): round tables with monobloc chairs
+  // outside the wall nearest it, where Krishna Dai keeps his stall, and the menu board.
+  const caf = DATA.points.find((q) => /cafeteria|canteen/i.test(q.name ?? ''));
+  const cb = caf ? buildingContaining(caf.x, caf.z) : undefined;
+  if (caf && cb) {
+    let wall = { d: Infinity, px: caf.x, pz: caf.z, nx: 0, nz: 1 };
+    for (let i = 0; i < cb.pts.length; i += 1) {
+      const p0 = cb.pts[i];
+      const p1 = cb.pts[(i + 1) % cb.pts.length];
+      const sd = segDist(caf.x, caf.z, p0, p1);
+      if (sd.d >= wall.d) continue;
+      const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1;
+      let nx = (p1[1] - p0[1]) / len;
+      let nz = -(p1[0] - p0[0]) / len;
+      if (pointInPoly(sd.px + nx * 0.5, sd.pz + nz * 0.5, cb.pts)) {
+        nx = -nx;
+        nz = -nz;
+      }
+      wall = { d: sd.d, px: sd.px, pz: sd.pz, nx, nz };
+    }
+    const { px, pz, nx: ox, nz: oz } = wall;
+    const lx = -oz, lz = ox;
+    const facing = Math.atan2(ox, oz);
     for (const lat of [-3.4, 3.4]) {
       for (const out of [4.2, 7.2]) {
-        const s = clear(e.doorX + ox * out + lx * lat, e.doorZ + oz * out + lz * lat, 1.5);
+        const s = clear(px + ox * out + lx * lat, pz + oz * out + lz * lat, 1.5) ?? clear(px + ox * out + lx * lat, pz + oz * out + lz * lat, 1.0);
         if (!s || !put('round_wooden_table_01', s[0], s[1], 0)) continue;
         physics.addCylinder(s[0], ground.heightAt(s[0], s[1]), s[1], 0.38, 0.65);
         for (let c = 0; c < 3; c += 1) {
-          const a = c * ((Math.PI * 2) / 3) + lat;
-          const x = s[0] + Math.sin(a) * 1.0, z = s[1] + Math.cos(a) * 1.0;
+          const ang = c * ((Math.PI * 2) / 3) + lat;
+          const x = s[0] + Math.sin(ang) * 1.0, z = s[1] + Math.cos(ang) * 1.0;
           put('plastic_monobloc_chair_01', x, z, Math.atan2(s[0] - x, s[1] - z));
         }
       }
     }
-    // The menu board by the door.
-    const m = clear(e.doorX + ox * 1.3 + lx * 1.7, e.doorZ + oz * 1.3 + lz * 1.7, 0.6);
-    if (m && put('standing_chalkboard_01', m[0], m[1], e.facing)) physics.addBox({ x: m[0], y: ground.heightAt(m[0], m[1]) + 0.75, z: m[1], hx: 0.46, hy: 0.75, hz: 0.35, rotY: e.facing });
-    break;
+    const m = clear(px + ox * 1.3 - lx * 5.2, pz + oz * 1.3 - lz * 5.2, 0.6);
+    if (m && put('standing_chalkboard_01', m[0], m[1], facing)) physics.addBox({ x: m[0], y: ground.heightAt(m[0], m[1]) + 0.75, z: m[1], hx: 0.46, hy: 0.75, hz: 0.35, rotY: facing });
   }
   // Tyres along the wall by the automobile workshop's door; cement bags stacked by a store's.
   const beside = (re: RegExp, draw: (x: number, z: number, along: [number, number], facing: number) => void) => {

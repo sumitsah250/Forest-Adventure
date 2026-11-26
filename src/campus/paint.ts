@@ -1,7 +1,7 @@
 // Paints the campus plan onto canvases: the ground colour texture, a surface-class grid
 // (footsteps, tree placement) and the clean top-down map used by the minimap.
 
-import { DATA, WORLD_HALF, orientedRect, segDist, type AreaData, type LineData, type Pt } from './geo.ts';
+import { DATA, WORLD_HALF, badmintonCourts, orientedRect, segDist, type AreaData, type LineData, type Pt } from './geo.ts';
 import { CLS } from './ground.ts';
 import { SURF, type ScanGround } from './scanGround.ts';
 import { mulberry32 } from '../world/rng.ts';
@@ -14,7 +14,7 @@ const GROUND: Record<string, string> = {
   outside: '#7b7a52', campus: '#6c8743', grass: '#688a3d', park: '#5c8638', ground: '#978462', orchard: '#5b7838', scrub: '#58703a',
   parking: '#8f8c84', water: '#3d5a66', plaza: '#a7a092', residential: '#86805f', basketball: '#9b9a93', tennis: '#4f6f6c', volleyball: '#9b8360',
   // The WRC ground is hard-packed earth, not turf.
-  soccer: '#9a8662', table_tennis: '#9b9a93', pitch: '#7a8a55',
+  soccer: '#9a8662', table_tennis: '#9b9a93', badminton: '#4d6b5c', pitch: '#7a8a55',
   road: '#4b4c4d', roadEdge: '#76746c', residentialRoad: '#77736a', service: '#626260', footway: '#b9b2a3', footEdge: '#58544c', path: '#8b7150', steps: '#9d978c',
   track: '#86735a', drain: '#4c524c', apron: '#a39e92', footprint: '#77746d',
 };
@@ -22,7 +22,7 @@ const GROUND: Record<string, string> = {
 const MAP: Record<string, string> = {
   outside: '#d9d4c4', campus: '#c9dcae', grass: '#b8d69a', park: '#a5cf86', ground: '#b9cf8e', orchard: '#a9c98f', scrub: '#a9c38f',
   parking: '#cfcac0', water: '#9cc3d4', plaza: '#e3dccd', residential: '#dcd5c3', basketball: '#d9c39e', tennis: '#9fc0b8', volleyball: '#dcc5a0',
-  soccer: '#9fcf7a', table_tennis: '#d9c39e', pitch: '#b0cf8e',
+  soccer: '#9fcf7a', table_tennis: '#d9c39e', badminton: '#a9c6b3', pitch: '#b0cf8e',
   road: '#ffffff', roadEdge: '#b8b2a2', residentialRoad: '#fbf8ef', service: '#fbf8ef', footway: '#f1e7d2', footEdge: '#d6ccb8', path: '#d8c19a', steps: '#e6dccb',
   track: '#d8c19a', drain: '#9cc3d4', apron: '#e8e2d4', footprint: '#b4ab98',
 };
@@ -30,7 +30,7 @@ const MAP: Record<string, string> = {
 const CLS_OF: Record<string, number> = {
   outside: CLS.soil, campus: CLS.grass, grass: CLS.grass, park: CLS.grass, ground: CLS.grass, orchard: CLS.grass, scrub: CLS.grass,
   parking: CLS.paved, water: CLS.water, plaza: CLS.paved, residential: CLS.soil, basketball: CLS.pitch, tennis: CLS.pitch, volleyball: CLS.pitch,
-  soccer: CLS.pitch, table_tennis: CLS.pitch, pitch: CLS.pitch,
+  soccer: CLS.pitch, table_tennis: CLS.pitch, badminton: CLS.pitch, pitch: CLS.pitch,
   road: CLS.road, roadEdge: CLS.road, residentialRoad: CLS.road, service: CLS.road, footway: CLS.paved, footEdge: CLS.paved, path: CLS.path, steps: CLS.path,
   track: CLS.path, drain: CLS.soil, apron: CLS.paved, footprint: CLS.building,
 };
@@ -337,6 +337,31 @@ function courtLines(ctx: CanvasRenderingContext2D, a: AreaData, k: number, P: (v
   ctx.translate(P(r.cx), P(r.cz));
   ctx.rotate(r.angle);
   ctx.strokeStyle = style === 'map' ? 'rgba(255,255,255,0.8)' : 'rgba(236,234,222,0.85)';
+  if (sport === 'badminton') {
+    // Each court: the doubles boundary, singles sidelines, short service lines 1.98 m from the net,
+    // doubles long service lines 0.76 m inside the back, and the centre line behind the short service line.
+    ctx.lineWidth = Math.max(1, 0.05 * k);
+    const L = 6.7 * k;
+    const W = 3.05 * k;
+    ctx.beginPath();
+    for (const c of badmintonCourts(r.hl)) {
+      const u = c * k;
+      ctx.rect(u - L, -W, L * 2, W * 2);
+      for (const s of [-1, 1]) {
+        ctx.moveTo(u - L, s * (W - 0.46 * k));
+        ctx.lineTo(u + L, s * (W - 0.46 * k));
+        ctx.moveTo(u + s * 1.98 * k, -W);
+        ctx.lineTo(u + s * 1.98 * k, W);
+        ctx.moveTo(u + s * (L - 0.76 * k), -W);
+        ctx.lineTo(u + s * (L - 0.76 * k), W);
+        ctx.moveTo(u + s * 1.98 * k, 0);
+        ctx.lineTo(u + s * L, 0);
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   ctx.lineWidth = Math.max(1, 0.1 * k);
   const L = (r.hl - 0.8) * k;
   const W = (r.hw - 0.8) * k;
@@ -366,7 +391,7 @@ function courtLines(ctx: CanvasRenderingContext2D, a: AreaData, k: number, P: (v
 /**
  * Where the ground gets real surfaces (world.ts lays textures by it): red where there is asphalt
  * (roads and paved service roads, car parks), green where there is paving (footpaths, steps, plazas),
- * blue on the hard courts (basketball, tennis, volleyball, table tennis). Same lines and widths as
+ * blue on the hard courts (basketball, tennis, volleyball, table tennis, badminton). Same lines and widths as
  * the painted ground, so the textures sit exactly on the roads and paths drawn there.
  */
 export function paintSurfaces(size: number): HTMLCanvasElement {
@@ -383,7 +408,7 @@ export function paintSurfaces(size: number): HTMLCanvasElement {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, size, size);
   ctx.globalCompositeOperation = 'lighter';
-  const COURTS = /^(basketball|tennis|volleyball|table_tennis)$/;
+  const COURTS = /^(basketball|tennis|volleyball|table_tennis|badminton)$/;
   for (const a of DATA.areas) {
     const key = areaKey(a);
     const col = a.kind === 'parking' ? '#ff0000' : a.kind === 'plaza' ? '#00ff00' : a.kind === 'pitch' && COURTS.test(key) ? '#0000ff' : null;

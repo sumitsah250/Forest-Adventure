@@ -1876,9 +1876,10 @@ export class Missions {
 
   /** Turns a "where" into a standing spot in front of the place. */
   resolve(w: Where, label: string, item = false): Spot {
-    // Never in a walk-in doorway: people and props there would block the way in.
+    // Never in a walk-in doorway (people and props there would block the way in), and never inside
+    // a building (a spot by one building's door can fall inside the next one).
     const s = this.resolveSpot(w, label, item);
-    const [x, z] = this.c.world.awayFromDoors(s.x, s.z);
+    const [x, z] = this.c.world.standClear(s.x, s.z);
     return { ...s, x, z };
   }
 

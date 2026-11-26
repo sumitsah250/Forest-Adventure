@@ -20,7 +20,7 @@ export function postGroups(c: RAPIER.Collider): RAPIER.Collider {
   c.setCollisionGroups(groups(GROUP.STATIC, 0xffff & ~PROBE));
   return c;
 }
-import { DATA, pointInPoly, type Pt } from './geo.ts';
+import { DATA, clearOfBuildings, pointInPoly, type Pt } from './geo.ts';
 import type { CampusGround } from './ground.ts';
 import { mulberry32, pick } from '../world/rng.ts';
 
@@ -84,6 +84,8 @@ export function populate(scene: THREE.Scene, ground: CampusGround, physics: Phys
     for (const p of a.pts) { cx += p[0]; cz += p[1]; }
     cx /= a.pts.length;
     cz /= a.pts.length;
+    // A lawn or plaza mapped round a building has its middle inside it: the group stands outside.
+    [cx, cz] = clearOfBuildings(cx, cz, 1.5);
     const n = 2 + Math.floor(rng() * 2);
     for (let i = 0; i < n; i += 1) {
       const ang = (i / n) * Math.PI * 2 + rng();

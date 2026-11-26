@@ -31,6 +31,8 @@ export interface BuildingData {
   enterable?: boolean;
   /** What the building is for, when its name doesn't say (interiors/program.ts Use). */
   use?: string;
+  /** Mapped as a building but something else: world.ts draws that instead (no walls, door or sign). */
+  standIn?: 'table-tennis';
 }
 
 export interface AreaData {
@@ -89,6 +91,21 @@ for (const b of DATA.buildings) {
   if (o.height !== undefined || o.levels !== undefined) b.height = o.height;
   if (o.enterable !== undefined) b.enterable = o.enterable;
   if (o.use) b.use = o.use;
+}
+// The "Table Tennis" building is the table itself (its footprint is 1.3 x 2.6 m): an outdoor table.
+for (const b of DATA.buildings) if (/^table tennis$/i.test(b.name ?? '') && Math.abs(polyArea(b.pts)) < 12) b.standIn = 'table-tennis';
+// Courts the map has wrong: both courts by the staff quarters are badminton courts (one is tagged
+// basketball, the other is named Badminton Court but tagged tennis).
+for (const a of DATA.areas) {
+  if (a.kind !== 'pitch' || !(/badminton/i.test(a.name ?? '') || a.name === 'Basketball Court')) continue;
+  a.sport = 'badminton';
+  a.name = 'Badminton Court';
+}
+
+/** Badminton courts (13.4 x 6.1 m) along a court area's long axis (half length `hl`): their centres, 15 m apart. */
+export function badmintonCourts(hl: number): number[] {
+  const n = Math.max(1, Math.floor((hl * 2 - 1) / 15));
+  return Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * 15);
 }
 
 /**
@@ -397,7 +414,34 @@ export function findArea(name: string): AreaData | undefined {
   return DATA.areas.find((a) => a.name?.toLowerCase() === n) ?? DATA.areas.find((a) => a.name?.toLowerCase().includes(n));
 }
 
-/** The building whose footprint contains (or is nearest to) a point. */
+/** The building whose footprint contains a point (none if it is outside every footprint). */
+export function buildingContaining(x: number, z: number): BuildingData | undefined {
+  return DATA.buildings.find((b) => pointInPoly(x, z, b.pts));
+}
+
+/**
+ * (x, z) if it stands at least `clear` metres outside every building footprint (and `avoid` does
+ * not object), else the nearest such point within 12 m, searched in rings; (x, z) if none is found.
+ * For people and things set down beside buildings: a spot worked out from one building's door can
+ * land inside the next one.
+ */
+export function clearOfBuildings(x: number, z: number, clear = 0.5, avoid?: (x: number, z: number) => boolean): Pt {
+  const near = DATA.buildings.filter((b) => pointInPoly(x, z, b.pts) || polyEdgeDist(x, z, b.pts) < 12.5 + clear);
+  const ok = (px: number, pz: number) => !avoid?.(px, pz) && near.every((b) => !pointInPoly(px, pz, b.pts) && polyEdgeDist(px, pz, b.pts) >= clear);
+  if (ok(x, z)) return [x, z];
+  for (let r = 0.5; r <= 12; r += 0.5) {
+    const n = Math.max(8, Math.round(r * 6));
+    for (let k = 0; k < n; k += 1) {
+      const a = (k / n) * Math.PI * 2;
+      const px = x + Math.cos(a) * r;
+      const pz = z + Math.sin(a) * r;
+      if (ok(px, pz)) return [px, pz];
+    }
+  }
+  return [x, z];
+}
+
+/** The building whose footprint contains (or is nearest to, within 25 m) a point. */
 export function buildingAt(x: number, z: number): BuildingData | undefined {
   let best: BuildingData | undefined;
   let bd = Infinity;
