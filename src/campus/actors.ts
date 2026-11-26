@@ -227,9 +227,21 @@ export class Drone {
   alarm = 0;
   /** Brightness of the red eye, 0..1 (cutscenes open it; 1 in play). */
   eyeScale = 1;
+  /** Knocked out by a T-scale (seconds left): flung and tumbling, light off, blind. */
+  stun = 0;
+  /** Where a knock (or a dive it is coming back from) has put it, from its patrol point (world metres). */
+  readonly knock = new THREE.Vector3();
+  private knockV = new THREE.Vector3();
+  private tumble = 0;
+  private tumbleV = 0;
+  /** Diving at the player: its world position while it dives (null: on patrol). */
+  divePos: THREE.Vector3 | null = null;
+
+  private searchlight: boolean;
 
   constructor(radius = 3.4, searchlight = true) {
     this.radius = radius;
+    this.searchlight = searchlight;
     const shell = std('#e8eaee', { metalness: 0.3, roughness: 0.35 });
     const dark = std('#24272c', { metalness: 0.5, roughness: 0.4 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.18, 0.6), shell);
@@ -268,21 +280,72 @@ export class Drone {
     return this.pool;
   }
 
+  /**
+   * Struck by the T-scale from `dir` (unit, world): flung away spinning, its light and eye die,
+   * and it sinks to a couple of metres up until it reboots.
+   */
+  strike(dir: THREE.Vector3, power: number): void {
+    this.stun = 4.5 + power * 1.5;
+    const s = 5 + 2.5 * power;
+    this.knockV.set(dir.x * s, 1.5 + power, dir.z * s);
+    this.tumbleV = (Math.random() < 0.5 ? -1 : 1) * (11 + 5 * power);
+    this.alarm = 0;
+    this.divePos = null;
+  }
+
+  /** The knock's motion: flung, tumbling and sinking while stunned; climbing back to its patrol after. */
+  tick(dt: number): void {
+    if (this.stun > 0) {
+      this.stun = Math.max(0, this.stun - dt);
+      this.knockV.multiplyScalar(Math.exp(-2.4 * dt));
+      this.knockV.y -= 5 * dt;
+      this.knock.addScaledVector(this.knockV, dt);
+      // It sinks to about two metres off the ground, no lower.
+      const floor = -(this.height - 2);
+      if (this.knock.y < floor) {
+        this.knock.y = floor;
+        this.knockV.y = Math.max(0, this.knockV.y);
+      }
+      this.tumbleV *= Math.exp(-1.6 * dt);
+      this.tumble += this.tumbleV * dt;
+    } else {
+      this.knockV.set(0, 0, 0);
+      this.knock.multiplyScalar(Math.exp(-1.5 * dt));
+      if (this.knock.lengthSq() < 1e-4) this.knock.set(0, 0, 0);
+      this.tumble *= Math.exp(-5 * dt);
+    }
+  }
+
   /** Places the drone over (x, z) with ground height gy; the beam reaches the ground. */
   place(x: number, z: number, gy: number, heading: number, t: number): void {
     const bob = Math.sin(t * 2.1 + x * 0.1) * 0.15;
-    this.obj.position.set(x, gy + this.height + bob, z);
-    this.obj.rotation.set(Math.sin(t * 1.3) * 0.05, heading, Math.cos(t * 1.1) * 0.05);
+    const p = this.obj.position;
+    if (this.divePos) p.copy(this.divePos);
+    else p.set(x + this.knock.x, gy + this.height + bob + this.knock.y, z + this.knock.z);
+    const out = this.stun > 0;
+    // Knocked out it wobbles and spins; otherwise the hover's slow rock.
+    if (out || this.tumble !== 0) this.obj.rotation.set(Math.sin(this.tumble * 0.7) * 0.55, heading + this.tumble, Math.cos(this.tumble * 0.9) * 0.45);
+    else this.obj.rotation.set(Math.sin(t * 1.3) * 0.05, heading, Math.cos(t * 1.1) * 0.05);
     // Indexed loop: a for…of here would make an iterator object every frame for every drone.
-    for (let i = 0; i < this.rotors.length; i += 1) this.rotors[i].rotation.y = t * 40;
-    this.cone.scale.set(1, this.height + bob, 1);
-    this.pool.position.set(x, gy + 0.08, z);
+    for (let i = 0; i < this.rotors.length; i += 1) this.rotors[i].rotation.y = t * (out ? 9 : 40);
+    const lift = Math.max(0.5, p.y - gy);
+    this.cone.scale.set(1, lift, 1);
+    this.pool.position.set(p.x, gy + 0.08, p.z);
     this.ground.set(x, z);
+    const showLight = !out && this.coneOn;
+    this.cone.visible = showLight;
+    this.pool.visible = showLight;
     const a = this.alarm;
     this.poolMat.color.setRGB(0.87 + 0.13 * a, 0.94 - 0.6 * a, 1 - 0.75 * a);
     this.poolMat.opacity = 0.3 + a * 0.25;
     this.coneMat.opacity = 0.08 + a * 0.12;
-    this.eye.emissiveIntensity = (1.5 + a * 3) * this.eyeScale;
+    // A stunned eye flickers as it tries to reboot.
+    this.eye.emissiveIntensity = out ? (Math.random() < 0.06 ? 1.2 : 0.04) : (1.5 + a * 3) * this.eyeScale;
+  }
+
+  /** Whether the searchlight is fitted (the courier drone has none). */
+  private get coneOn(): boolean {
+    return this.searchlight;
   }
 }
 

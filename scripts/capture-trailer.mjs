@@ -49,7 +49,8 @@ const SHOTS = [
   },
   {
     name: 'gate', dur: 4.5, sky: 'day',
-    cam: [[184, 1.7, -283], [179, 2.2, -272], [175.5, 3.4, -264]],
+    // A building stands about 11 m outside the gate: the push-in starts in the gap between them.
+    cam: [[177.6, 1.8, -267.2], [176.2, 2.3, -264.6], [174.6, 3.3, -262.2]],
     look: [[166, 3.6, -246], [164, 4.2, -244], [161, 4.6, -238]],
     fov: 54, stills: [{ at: 3.2, name: 'gate' }],
   },

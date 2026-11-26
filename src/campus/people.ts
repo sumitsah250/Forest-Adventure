@@ -13,7 +13,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
  * filter, so the probe passes through them (Rapier tests membership against filter both ways),
  * while players and Kalki still bump into them.
  */
-const PROBE = 0x0080;
+export const PROBE = 0x0080;
 
 /** Makes a person's collision post invisible to the floor probe. */
 export function postGroups(c: RAPIER.Collider): RAPIER.Collider {

@@ -25,6 +25,7 @@ import { glowSeed, pointInPoly, polyArea, type BuildingData, type Pt } from './g
 import type { CampusGround } from './ground.ts';
 import { Batch, allInteriorMaterials, palette, seeded, type Kit, type Mat, type Room, type Side } from './interiors/kit.ts';
 import { furnishRoom, selfLit } from './interiors/furnish.ts';
+import { PROP_FRONT, PropSet, hasProp, placeAt, type PropPlacement } from './propModels.ts';
 import type { Layout, Program, RoomSpec } from './interiors/program.ts';
 
 const CELL = 0.5;
@@ -719,6 +720,40 @@ function segDist(x: number, z: number, a: Pt, b: Pt): number {
   return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
 }
 
+/**
+ * The stairwell's opening in each upper floor and the ceiling under it, in world x/z. A well
+ * against the outside wall used to run right to the outline, and the floor's triangulation drops
+ * a hole that touches its outline: 12 of the 28 stairwells had the floor drawn solid across them,
+ * cutting through your head on the half landing. Each side is pulled in until it is a wall's
+ * thickness inside the outline; the strip it leaves is hidden in the wall. (The walkable floor is
+ * built from grid cells and was always open.)
+ */
+function wellOutline(p: InteriorPlan, S: NonNullable<InteriorPlan['stair']>): Pt[] {
+  const lpts = p.pts.map(([x, z]) => p.F.l(x, z));
+  const clear = (u: number, v: number) => {
+    if (!pointInPoly(u, v, lpts)) return -1;
+    let d = Infinity;
+    for (let k = 0; k < lpts.length; k += 1) d = Math.min(d, segDist(u, v, lpts[k], lpts[(k + 1) % lpts.length]));
+    return d;
+  };
+  // An edge is too near the outline if any point along it (short of its corners, which belong to
+  // the neighbouring edges too) is.
+  const tight = (u0: number, v0: number, u1: number, v1: number) => [0.15, 0.5, 0.85].some((t) => clear(u0 + (u1 - u0) * t, v0 + (v1 - v0) * t) < EXT);
+  let [u0, u1, v0, v1] = [S.sU0, S.sU1, S.vS, S.holeV1];
+  for (let k = 0; k < 12; k += 1) {
+    const in0 = tight(u0, v0, u0, v1);
+    const in1 = tight(u1, v0, u1, v1);
+    const inS = tight(u0, v0, u1, v0);
+    const inE = tight(u0, v1, u1, v1);
+    if (!in0 && !in1 && !inS && !inE) break;
+    if (in0) u0 += 0.05;
+    if (in1) u1 -= 0.05;
+    if (inS) v0 += 0.05;
+    if (inE) v1 -= 0.05;
+  }
+  return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => p.F.w(u, v));
+}
+
 // ==================================================================== shell (built at load)
 
 const INSIDE = new THREE.Color('#efe9dc');
@@ -836,7 +871,7 @@ export function buildShell(
 
   // ---------------------------------------------------------------- floors and ceilings
   const S = p.stair;
-  const hole: Pt[] | null = S ? [[S.sU0, S.vS], [S.sU1, S.vS], [S.sU1, S.holeV1], [S.sU0, S.holeV1]].map(([u, v]) => p.F.w(u, v)) : null;
+  const hole: Pt[] | null = S ? wellOutline(p, S) : null;
   const contour = pts.map((q) => new THREE.Vector2(q[0], q[1]));
   const slab = (y: number, up: boolean, withHole: boolean, mat: Mat) => {
     const outline = contour.map((v) => v.clone());
@@ -915,7 +950,10 @@ export function buildShell(
 
 // ==================================================================== contents (streamed)
 
-interface Built { group: THREE.Group; colliders: Collider[]; disposables: { dispose(): void }[] }
+/** Indoor models drawn in full within this many metres on the viewer's storey (light versions beyond). */
+const NEAR_PROPS = 16;
+
+interface Built { group: THREE.Group; colliders: Collider[]; disposables: { dispose(): void }[]; props: PropSet | null }
 
 /** Builds a building's contents in one go (after a teleport, when they're needed now). */
 function buildContents(p: InteriorPlan, physics: PhysicsWorld, parent: THREE.Group): Built {
@@ -935,6 +973,8 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
   const { F, ry, H, F0, top, levels, nu, nv } = p;
   const batch = new Batch();
   const colliders: Collider[] = [];
+  /** Poly Haven models the furnishers placed (drawn as instances once the contents are built). */
+  const props: PropPlacement[] = [];
   const disposables: { dispose(): void }[] = [];
   const group = new THREE.Group();
   group.name = `interior-${p.name}`;
@@ -1103,6 +1143,12 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
           reserved.push({ u0: u - hu, u1: u + hu, v0: v - hv, v1: v + hv });
         }
       },
+      prop(id, u, v, y, rot) {
+        if (!hasProp(id)) return false;
+        const [x, z] = F.w(u, v);
+        props.push({ id, m: placeAt(x, base + y, z, ry + rot + (PROP_FRONT[id] ?? 0)), floor: base });
+        return true;
+      },
       cyl(mat, u, v, y, rr, h, o) {
         const axis = o?.axis ?? 'y';
         const [x, z] = F.w(u, v);
@@ -1266,8 +1312,17 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
   const meshes: THREE.Mesh[] = [];
   yield* batch.buildSteps(group, mats, 'interior', meshes);
   for (const m of meshes) disposables.push(m.geometry);
+  // The models: instanced per model part for the whole building, the full ones on the viewer's
+  // storey within NEAR_PROPS m, the light ones elsewhere (their geometry and materials are shared
+  // and stay loaded; only the instance buffers go with the building).
+  let ps: PropSet | null = null;
+  if (props.length) {
+    ps = new PropSet(props, { shadows: false, near: NEAR_PROPS, storey: p.H });
+    group.add(ps.group);
+    disposables.push(ps);
+  }
   parent.add(group);
-  return { group, colliders, disposables };
+  return { group, colliders, disposables, props: ps };
 }
 
 const FLOOR_NAMES = ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor', 'Fourth Floor', 'Fifth Floor'];
@@ -1338,7 +1393,10 @@ export class InteriorStreamer {
       const d = Math.hypot(at.x - p.cx, at.z - p.cz) - p.radius;
       const built = this.live.get(p);
       if (built && d > FAR) this.drop(p, built);
-      else if (built) built.group.visible = d < VIEW;
+      else if (built) {
+        built.group.visible = d < VIEW;
+        if (built.group.visible) built.props?.update(at);
+      }
       else if (!built && p !== this.job?.p && d < NEAR && d < bd) {
         bd = d;
         best = p;

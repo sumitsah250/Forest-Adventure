@@ -32,7 +32,7 @@ const base = new URL('./', location.href);
 
 const lead = GAMES[0];
 const film: Trailer | undefined = GAMES.find((g) => g.trailer)?.trailer;
-const beats: StoryBeat[] = single ? (lead.beats ?? []) : [];
+const night = single ? lead.night : undefined;
 const credit = GAMES.some((g) => g.id === 'campus')
   ? '<p>Campus map © OpenStreetMap contributors (ODbL). Building footprints © Microsoft (ODbL). Elevation: SRTM.</p><p>A fan game: the story is fictional, and the campus has not endorsed it.</p>'
   : '';
@@ -103,13 +103,13 @@ root.innerHTML = `
       </footer>
     </section>
     ${single ? '' : `<section class="lx-games" aria-label="Games">${GAMES.map(cardHtml).join('')}</section>`}
-    ${appMode || !beats.length ? '' : `
+    ${appMode || !night ? '' : `
     <section class="lx-night" aria-labelledby="lx-night">
       <div class="lx-night__head">
-        <h2 id="lx-night">One night on campus</h2>
-        <p>From the blackout at ${beats[0].clock} to sunrise over Machhapuchhre, mission by mission. Clear your name before the paper leaks at 9 AM.</p>
+        <h2 id="lx-night">${night.title}</h2>
+        <p>${night.intro}</p>
       </div>
-      <ol class="lx-beats">${beats.map(beatHtml).join('')}
+      <ol class="lx-beats">${night.beats.map(beatHtml).join('')}
       </ol>
     </section>`}
     ${appMode ? '' : `

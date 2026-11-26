@@ -875,6 +875,21 @@ export class AudioEngine implements SfxApi {
         this.tone(out, t + 0.17, 660, 660, 0.22, 0.08, 'triangle');
         this.tone(out, t + 0.17, 1320, 1320, 0.18, 0.015, 'sine');
         break;
+      case 'droneDive':
+        // A drone diving at you: its rotors winding up to a scream (the cue to swing).
+        this.tone(out, t, 320, 1500, 0.85, 0.07, 'sawtooth');
+        this.tone(out, t + 0.1, 640, 2900, 0.75, 0.025, 'sine');
+        this.burst(out, t, { buf: this.pink, type: 'bandpass', freq: 1200, q: 1.2, dur: 0.85, vol: 0.2, attack: 0.5 });
+        break;
+      case 'tscaleDraw':
+        // The T-scale slid out of the backpack straps.
+        this.burst(out, t, { buf: this.pink, type: 'bandpass', freq: 1800, q: 1.4, dur: 0.16, vol: 0.28, attack: 0.05 });
+        this.burst(out, t + 0.14, { type: 'bandpass', freq: 3100, q: 3, dur: 0.03, vol: 0.25 });
+        break;
+      case 'tscaleSheath':
+        this.burst(out, t, { buf: this.pink, type: 'bandpass', freq: 1500, q: 1.4, dur: 0.2, vol: 0.22, attack: 0.08 });
+        this.tone(out, t + 0.18, 340, 260, 0.06, 0.12, 'triangle');
+        break;
       case 'chirp':
         // MITRA about to speak: three soft rising notes, like a terminal waking.
         this.tone(out, t, 1046, 1046, 0.07, 0.035, 'sine');
@@ -1127,6 +1142,131 @@ export class AudioEngine implements SfxApi {
     out.connect(this.sfx);
     const t = this.ctx.currentTime + 0.01;
     this.tone(out, t, heavy ? 520 : 1400, heavy ? 380 : 1300, 0.06, heavy ? 0.6 : 0.35, 'triangle');
+  }
+
+  // ------------------------------------------------------------ melee (Campus Quest's T-scale)
+
+  /**
+   * A swing through the air: noise through a band-pass that sweeps up as the blade passes and
+   * falls away behind it (a Doppler swish), with a faint whistle off the acrylic edge. Heavy
+   * swings are lower and longer with a push of air; the spin is two passes.
+   */
+  meleeSwing(kind: 'light' | 'heavy' | 'spin', pos: THREE.Vector3): void {
+    if (!this.started) return;
+    const c = this.ctx;
+    const t = c.currentTime + 0.005;
+    const out = c.createGain();
+    out.gain.value = 1;
+    out.connect(this.panner(pos, 3, 1)).connect(this.sfx);
+    const pass = (at: number, f0: number, f1: number, f2: number, dur: number, vol: number) => {
+      const s = this.src(this.white, false);
+      const bp = c.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.6;
+      bp.frequency.setValueAtTime(f0, at);
+      bp.frequency.exponentialRampToValueAtTime(f1, at + dur * 0.45);
+      bp.frequency.exponentialRampToValueAtTime(f2, at + dur);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(vol, at + dur * 0.45);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      s.connect(bp).connect(g).connect(out);
+      s.start(at, Math.random() * 1.5, dur + 0.05);
+      this.tone(out, at + dur * 0.25, f1 * 0.3, f2 * 0.42, dur * 0.6, vol * 0.05, 'sine');
+    };
+    const p = 0.93 + Math.random() * 0.14;
+    if (kind === 'light') pass(t, 650 * p, 2600 * p, 900 * p, 0.24, 0.5);
+    else if (kind === 'heavy') {
+      pass(t, 380 * p, 1700 * p, 520 * p, 0.36, 0.62);
+      this.burst(out, t + 0.05, { buf: this.brown, type: 'lowpass', freq: 420, dur: 0.32, vol: 0.35, attack: 0.12 });
+    } else {
+      pass(t, 500 * p, 2100 * p, 700 * p, 0.3, 0.5);
+      pass(t + 0.28, 520 * p, 2300 * p, 650 * p, 0.32, 0.55);
+    }
+  }
+
+  /**
+   * A T-scale landing: a hard wooden crack off the blade on everything, and the thing struck
+   * (ringing metal, a drone's shell and a crackle of shorted electrics, a dull body thud, stone,
+   * or the ground thumped by the head).
+   */
+  meleeHit(kind: 'metal' | 'stone' | 'wood' | 'drone' | 'body' | 'ground', strength: number, pos: THREE.Vector3): void {
+    if (!this.started) return;
+    const c = this.ctx;
+    const t = c.currentTime + 0.005;
+    const out = c.createGain();
+    out.gain.value = Math.min(1.2, 0.55 + strength * 0.35);
+    out.connect(this.panner(pos, 4, 1)).connect(this.sfx);
+    out.connect(this.reverbSend);
+    // The blade itself: a sharp clack with a short hollow body.
+    this.burst(out, t, { type: 'bandpass', freq: 2900, q: 2.2, dur: 0.045, vol: 0.55 });
+    this.tone(out, t, 420, 260, 0.07, 0.22, 'triangle');
+    switch (kind) {
+      case 'metal':
+        for (const [f, v, d] of [[540, 0.14, 0.7], [1385, 0.09, 0.55], [2470, 0.05, 0.4], [3710, 0.03, 0.3]] as const) this.tone(out, t, f, f * 0.985, d, v, 'sine');
+        break;
+      case 'drone':
+        for (const [f, v, d] of [[880, 0.12, 0.35], [2230, 0.06, 0.25]] as const) this.tone(out, t, f, f * 0.97, d, v, 'sine');
+        for (let i = 0; i < 6; i += 1) this.burst(out, t + 0.03 + i * 0.045 + Math.random() * 0.03, { type: 'highpass', freq: 3500 + Math.random() * 2500, dur: 0.03, vol: 0.3 });
+        // The rotors losing power.
+        this.tone(out, t + 0.02, 760, 140, 0.9, 0.06, 'sawtooth');
+        break;
+      case 'body':
+        this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 320, dur: 0.22, vol: 0.9 });
+        this.tone(out, t, 105, 62, 0.16, 0.45);
+        this.burst(out, t + 0.02, { buf: this.pink, type: 'bandpass', freq: 1300, q: 0.8, dur: 0.12, vol: 0.18 });
+        break;
+      case 'ground':
+        this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 260, dur: 0.45, vol: 1 });
+        this.tone(out, t, 72, 38, 0.4, 0.7);
+        this.burst(out, t + 0.04, { buf: this.pink, type: 'bandpass', freq: 700, q: 0.6, dur: 0.5, vol: 0.25, attack: 0.03 });
+        break;
+      case 'stone':
+        this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 900, dur: 0.12, vol: 0.7 });
+        this.tone(out, t, 230, 150, 0.09, 0.35);
+        break;
+      default:
+        this.tone(out, t, 300, 190, 0.12, 0.4, 'triangle');
+        this.burst(out, t, { buf: this.pink, type: 'lowpass', freq: 1200, dur: 0.1, vol: 0.4 });
+    }
+  }
+
+  /** The charged spin is ready: a bright ting. */
+  chargeReady(): void {
+    if (!this.started) return;
+    const out = this.ctx.createGain();
+    out.gain.value = 1;
+    out.connect(this.sfx);
+    out.connect(this.reverbSend);
+    const t = this.ctx.currentTime + 0.005;
+    this.tone(out, t, 2637, 2637, 0.5, 0.07, 'sine');
+    this.tone(out, t, 5274, 5274, 0.3, 0.025, 'sine');
+    this.tone(out, t + 0.06, 3520, 3520, 0.45, 0.04, 'sine');
+  }
+
+  /** A drone's stun-zap: a crackling buzz. */
+  zap(pos: THREE.Vector3): void {
+    if (!this.started) return;
+    const c = this.ctx;
+    const t = c.currentTime + 0.005;
+    const out = c.createGain();
+    out.gain.value = 0.9;
+    out.connect(this.panner(pos, 4, 1)).connect(this.sfx);
+    const o = c.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(95, t);
+    for (let i = 1; i < 9; i += 1) o.frequency.setValueAtTime(70 + Math.random() * 90, t + i * 0.04);
+    const hp = c.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 300;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.28, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+    o.connect(hp).connect(g).connect(out);
+    o.start(t);
+    o.stop(t + 0.45);
+    for (let i = 0; i < 8; i += 1) this.burst(out, t + i * 0.045 + Math.random() * 0.03, { type: 'highpass', freq: 4000 + Math.random() * 3000, dur: 0.025, vol: 0.4 });
   }
 
   /** Being hit: a dull thump and a breath. */

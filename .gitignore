@@ -13,3 +13,7 @@ actual models/
 
 # Raw art sources (hundreds of MB of 4K textures): built into public/assets by scripts/build-player-model.mjs and scripts/build-kalki-model.mjs.
 art-source/
+
+# Poly Haven source packs (2 GB of models, props and 2K textures): local input to scripts/build-textures.mjs,
+# which commits only the game-sized copies it makes (public/assets/textures/).
+props texture and 3d  models/

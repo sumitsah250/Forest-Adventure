@@ -17,7 +17,7 @@ import { Player } from '../player/player.ts';
 import { AudioEngine } from '../audio/audio.ts';
 import { TouchControls } from '../ui/touch.ts';
 import type { TerrainData } from '../world/terrain.ts';
-import { DATA, GATE, WORLD_HALF, centroid, pointInPoly } from './geo.ts';
+import { DATA, GATE, GATE_SITE, WORLD_HALF, centroid, pointInPoly } from './geo.ts';
 import { CampusGround } from './ground.ts';
 import { buildCampus } from './world.ts';
 import { crowd, populate, type Person } from './people.ts';
@@ -44,12 +44,14 @@ import { Cutscenes } from './cutscene.ts';
 import { Subtitles } from './dialogue.ts';
 import { Portraits } from './portraits.ts';
 import { CampusScreens, DoorCut, DroneEyes, Motorbike, MudSlide, Tarp, festBanner } from './props.ts';
+import { loadBikeModel } from './bikeModel.ts';
 import { ClueBook } from './clues.ts';
 import { openBoard } from './evidence.ts';
 import { createPlayerHumanoid } from '../character/playerModel.ts';
 import { CheckRing, Drone, coinModel, itemModel, shardModel } from './actors.ts';
 import { Cinema, type Shot } from './cinema.ts';
 import { Fireflies, Lightning, Rain, Sparks } from './fx.ts';
+import { Barks, TScale, type MeleeTarget } from './tscale.ts';
 import { CampusSound } from './soundscape.ts';
 import { buildHumps } from './ramps.ts';
 import { WheelSpray } from '../vehicles/spray.ts';
@@ -153,9 +155,10 @@ async function boot(): Promise<void> {
   window.addEventListener('resize', resize);
   const input = new Input(canvas);
 
-  // The player's body, Sumit's (the story's villain) and Kalki load alongside the world.
+  // The player's body, Sumit's (the story's villain), Kalki and Sumit's motorbike load alongside the world.
   const playerModel = Promise.all([loadPlayerModel(), loadCharacterModel('sumit')]);
   const kalkiModel = loadKalkiModel();
+  const bikeLoad = loadBikeModel();
   progress(0.02, 'Starting physics');
   const R = await initRapier();
   progress(0.04, 'Reading the slope of Lamachaur');
@@ -182,6 +185,7 @@ async function boot(): Promise<void> {
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   progress(0.06, 'Loading leaves and bark');
   const [atlas, barkPine, barkBroad] = await Promise.all([buildFoliageAtlas(aniso), loadPbr('pine_bark'), loadPbr('bark_brown_02')]);
+  await bikeLoad;
   const world = await buildCampus({
     ground, physics, preset, atlas, barkBroad, barkPine,
     progress: (f, t) => progress(0.08 + f * 0.8, t),
@@ -308,7 +312,9 @@ async function boot(): Promise<void> {
   const droneEyes = new DroneEyes();
   const doorCut = new DoorCut();
   const mud = new MudSlide();
-  const bike = new Motorbike();
+  // Sumit rides it himself (his own model, seated) where the story has him.
+  const sumit = NPCS.find((n) => n.id === 'sumit');
+  const bike = new Motorbike(sumit?.outfit, sumit?.extras);
   scene.add(tarp.obj, droneEyes.group, doorCut.obj, mud.obj, bike.obj);
   // C8: the clock spinning through the night (digits from tables, so nothing is allocated per frame).
   const clockEl = document.createElement('div');
@@ -758,7 +764,111 @@ async function boot(): Promise<void> {
       audio.play('whoosh');
       if (kind === 'caught') ui.trick('GOTCHA!', 'drone caught');
     },
+    // A diving drone's zap lands (the heart is taken by missions): the arc, the jolt, the stagger.
+    zap: (from, to) => {
+      audio.zap(to);
+      audio.playerHurt();
+      tscale.zap(from, to);
+      tscale.interrupt();
+      for (let i = 0; i < 30; i += 1) sparks.emit(to, sv.set((Math.random() - 0.5) * 5, Math.random() * 3, (Math.random() - 0.5) * 5), i % 2 ? CYAN : WHITE, 0.3 + Math.random() * 0.3, 6);
+      if (mode === 'foot') {
+        player.flinch = 1;
+        const dx = to.x - from.x;
+        const dz = to.z - from.z;
+        const l = Math.hypot(dx, dz) || 1;
+        player.push((dx / l) * 4.5, (dz / l) * 4.5);
+      }
+      freeze = Math.max(freeze, 0.06);
+      shakeAmp = 0.7;
+      shakeLen = shakeT = 0.35;
+    },
   });
+
+  // ------------------------------------------------------------------ the T-scale
+  // Every engineering student's drawing instrument, swung (tscale.ts). It reaches drones that dive
+  // at you (the counter) and anyone standing about, who will have something to say about it.
+  const barks = new Barks(uiRoot);
+  const BARKS = ['Aiya!', 'Oi! Watch it!', 'Ke gareko?!', 'That T-scale is for drawing!', 'Ow! My viva is tomorrow!', 'Bistarai, dai!', "I'll tell the HoD!", 'Go practise orthographic!', 'Hey! Not cool!', 'Aama!', 'My drawing sheet!'];
+  const DUST = new THREE.Color('#9a8e7c');
+  const EMBER = new THREE.Color('#ffb25a');
+  const meleePool = new Map<object, MeleeTarget>();
+  const meleeDrones: Drone[] = [];
+  const meleeFor = (key: object, kind: MeleeTarget['kind']): MeleeTarget => {
+    let t = meleePool.get(key);
+    if (!t) {
+      t = { key, kind, a: new THREE.Vector3(), b: new THREE.Vector3(), r: 0.3 };
+      meleePool.set(key, t);
+    }
+    return t;
+  };
+  let lastBark = -1;
+  const tscale = new TScale({
+    player, physics,
+    targets: (out) => {
+      out.length = 0;
+      const px = player.position.x;
+      const pz = player.position.z;
+      for (const d of missions.meleeDrones(meleeDrones)) {
+        const p = d.obj.position;
+        if ((p.x - px) ** 2 + (p.z - pz) ** 2 > 64) continue;
+        const t = meleeFor(d, 'drone');
+        t.a.copy(p);
+        t.b.copy(p);
+        t.r = 0.55;
+        t.urgent = !!d.divePos;
+        out.push(t);
+      }
+      for (const p of people) {
+        if (!p.rig.root.visible || (p.pos.x - px) ** 2 + (p.pos.z - pz) ** 2 > 36) continue;
+        const t = meleeFor(p, 'person');
+        t.a.set(p.pos.x, p.pos.y + 0.35, p.pos.z);
+        t.b.set(p.pos.x, p.pos.y + 1.6, p.pos.z);
+        t.r = 0.28;
+        out.push(t);
+      }
+      return out;
+    },
+    swing: (kind, at) => audio.meleeSwing(kind, at),
+    hit: (t, at, dir, power) => {
+      if (t.kind === 'drone') {
+        missions.strikeDrone(t.key as Drone, dir, power);
+        audio.meleeHit('drone', power, at);
+        for (let i = 0; i < 28; i += 1) sparks.emit(at, sv.set(dir.x * 3 + (Math.random() - 0.5) * 6, 1 + Math.random() * 4, dir.z * 3 + (Math.random() - 0.5) * 6), i % 3 ? CYAN : WHITE, 0.3 + Math.random() * 0.4, 8);
+        return;
+      }
+      const p = t.key as Person;
+      p.hit(player.position.x, player.position.z, power);
+      audio.meleeHit('body', power, at);
+      for (let i = 0; i < 8; i += 1) sparks.emit(at, sv.set((Math.random() - 0.5) * 2.5, 0.5 + Math.random() * 2, (Math.random() - 0.5) * 2.5), DUST, 0.25 + Math.random() * 0.2, 6);
+      let k = Math.floor(Math.random() * BARKS.length);
+      if (k === lastBark) k = (k + 1) % BARKS.length;
+      lastBark = k;
+      barks.say(p.pos, BARKS[k]);
+    },
+    wall: (material, at, normal, power) => {
+      audio.meleeHit(material, power, at);
+      const metal = material === 'metal';
+      for (let i = 0; i < (metal ? 22 : 12); i += 1) sparks.emit(at, sv.set(normal.x * 3 + (Math.random() - 0.5) * 4, 0.8 + Math.random() * 3, normal.z * 3 + (Math.random() - 0.5) * 4), metal ? EMBER : DUST, 0.25 + Math.random() * 0.3, metal ? 9 : 5);
+    },
+    ground: (at, power) => {
+      audio.meleeHit('ground', power, at);
+      for (let i = 0; i < 30; i += 1) {
+        const a = Math.random() * Math.PI * 2;
+        const s = 2 + Math.random() * 3;
+        sparks.emit(at, sv.set(Math.cos(a) * s, 0.6 + Math.random() * 1.8, Math.sin(a) * s), DUST, 0.35 + Math.random() * 0.3, 4);
+      }
+    },
+    impact: (f, s) => {
+      freeze = Math.max(freeze, f);
+      shakeAmp = Math.max(shakeT > 0 ? shakeAmp : 0, s * 0.55);
+      shakeLen = shakeT = 0.22;
+      if (s >= 0.5) punch = Math.max(punch, 0.35);
+    },
+    charged: () => audio.chargeReady(),
+    drew: () => audio.play('tscaleDraw', player.renderPos),
+    sheathed: () => audio.play('tscaleSheath', player.renderPos),
+  });
+  scene.add(tscale.root);
 
   // Kalki stunts.
   let lastDrift = 0;
@@ -853,8 +963,10 @@ async function boot(): Promise<void> {
     crowd: (e) => {
       if (crowdSpawned) return;
       crowdSpawned = true;
-      const inward = [...GATE_ROAD].reverse().slice(1);
-      people.push(...crowd(scene, ground, physics, GATE, inward, e.value ?? 16));
+      // They gather on the gate road just outside the gate (by the guard room), then walk in.
+      const g = GATE_SITE;
+      const inward = [...GATE_ROAD].reverse().filter(([x, z]) => (x - g.x) * g.ix + (z - g.z) * g.iz > 0.5);
+      people.push(...crowd(scene, ground, physics, [g.x, g.z], inward, e.value ?? 16));
       audio.play('crowd');
     },
     credits: (e) => {
@@ -1040,6 +1152,15 @@ async function boot(): Promise<void> {
     touch?.setVisible(true);
     audio.suspend(false);
     lockOrPrompt();
+    // Once: say there is a T-scale on your back and how to swing it.
+    try {
+      if (!localStorage.getItem('cq-tscale-tip')) {
+        localStorage.setItem('cq-tscale-tip', '1');
+        window.setTimeout(() => ui.toast(input.isTouch ? 'Your T-scale is on your back: tap Swing to use it' : 'Your T-scale is on your back: Left click or F to swing, hold to charge a spin', 'good'), 4000);
+      }
+    } catch {
+      // No storage (private window): no tip.
+    }
   };
 
   /** Stand the player near (x, z), facing it. */
@@ -1565,7 +1686,7 @@ async function boot(): Promise<void> {
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, get mode() { return mode; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, get mode() { return mode; } };
 
   let last = performance.now();
   let acc = 0;
@@ -1667,6 +1788,9 @@ async function boot(): Promise<void> {
       }
     }
 
+    // The T-scale reads the attack button and sets the body's heading, pace and arms for this frame.
+    tscale.update(dt, input, playing && !lookAt, mode === 'foot');
+    tscale.hidden = mode === 'kart';
     let exitPressed = false;
     let look = { x: 0, y: 0 };
     if (playing) {
@@ -1718,6 +1842,7 @@ async function boot(): Promise<void> {
     kart.update(adt, alpha, time);
     if (mode === 'kart') kart.seatDriver(player, adt || 1e-3);
     else player.animate(adt, alpha, null);
+    tscale.afterAnimate(adt, time);
 
     if (state === 'title') {
       // Slow drift over the campus with the Annapurnas behind.
@@ -1939,7 +2064,7 @@ async function boot(): Promise<void> {
       touch?.update({
         mode: mode === 'kart' ? 'vehicle' : 'foot',
         prompt: missions.promptText ? { text: missions.promptText, progress: 0 } : rovePrompt ? { text: rovePrompt, progress: 0 } : null,
-        radio: null, armed: false, drawn: false, needsRecovery: mode === 'kart' && kart.vehicle.needsRecovery, flashlight: false, lights: kart.vehicle.lightsOn,
+        radio: null, armed: false, drawn: false, melee: true, needsRecovery: mode === 'kart' && kart.vehicle.needsRecovery, flashlight: false, lights: kart.vehicle.lightsOn,
         boost: kart.boostUnlocked,
       });
     }
@@ -1972,6 +2097,7 @@ async function boot(): Promise<void> {
       shakeOff.set(Math.sin(now * 0.071) * k, Math.sin(now * 0.093 + 1.3) * k, Math.sin(now * 0.057 + 2.1) * k);
       camera.position.add(shakeOff);
     }
+    barks.update(rdt, camera);
     renderer.render(scene, camera);
     if (shakeT > 0 || shakeOff.x !== 0) {
       camera.position.sub(shakeOff);

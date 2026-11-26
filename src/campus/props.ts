@@ -4,7 +4,10 @@
 
 import * as THREE from 'three';
 import { Drone } from './actors.ts';
-import type { Humanoid } from '../character/humanoid.ts';
+import type { Humanoid, Outfit } from '../character/humanoid.ts';
+import { createCharacter } from '../character/playerModel.ts';
+import { Animator, type HandTargets } from '../character/animator.ts';
+import { bikeModel } from './bikeModel.ts';
 
 /**
  * Props worn over an outfit, hung on the skeleton so they move with the body:
@@ -425,15 +428,19 @@ export class DoorCut {
   }
 }
 
+// ==================================================================== Sumit's motorbike
+
 /**
- * Sumit's motorbike (mission 10): a low-poly bike with a helmeted rider in Sumit's colours
- * (decision 20). The chase moves it with `place`; C9 calls `skid`, and `update` plays the slide
- * and the fall. Nothing is allocated per frame.
+ * Sumit's motorbike (mission 10): the RSG scrambler (bikeModel.ts) with Sumit himself on it (his own
+ * character, seated, hands on the grips, feet on the pegs, leaning into the bars). Without the
+ * model, the low-poly bike with a helmeted rider in Sumit's colours (decision 20). The chase moves
+ * it with `place`; C9 calls `skid`, and `update` plays the slide and the fall (and poses the rider).
  */
 export class Motorbike {
   readonly obj = new THREE.Group();
   private body = new THREE.Group();
-  private wheels: THREE.Mesh[] = [];
+  private wheels: THREE.Object3D[] = [];
+  private wheelR = 0.39;
   private lastHeading = 0;
   private lean = 0;
   /** Skid: seconds in (-1: none), speed, spin direction. */
@@ -441,8 +448,69 @@ export class Motorbike {
   private skidV = 0;
   private skidDir = 1;
   private heading = 0;
+  /** Sumit on the seat: his character, its animator and the character origin in bike space. */
+  private rider: { rig: Humanoid; anim: Animator; at: THREE.Vector3 } | null = null;
+  private hands: HandTargets | null = null;
+  private feet = { y: 0, z: 0.1 };
+  private riderPos = new THREE.Vector3();
+  private riderVel = new THREE.Vector3();
+  private torso = { yaw: 0, pitch: 0.3, roll: 0 };
 
-  constructor() {
+  constructor(riderOutfit?: Outfit, extras: ('lanyard' | 'hood')[] = []) {
+    const model = bikeModel();
+    if (model) this.buildModel(model, riderOutfit, extras);
+    else this.buildDrawn();
+    this.obj.add(this.body);
+    this.obj.visible = false;
+  }
+
+  private buildModel(m: THREE.Group, riderOutfit: Outfit | undefined, extras: ('lanyard' | 'hood')[]): void {
+    this.body.add(m);
+    const at = (name: string, fallback: [number, number, number]) => m.getObjectByName(name)?.position.clone() ?? new THREE.Vector3(...fallback);
+    for (const n of ['wheel_back', 'wheel_front']) {
+      const w = m.getObjectByName(n);
+      if (w) this.wheels.push(w);
+    }
+    this.wheelR = 0.35;
+    // Lamp glass: lit discs on the headlight and the tail.
+    const lamp = (p: THREE.Vector3, r: number, color: string, glow: string, back: boolean) => {
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 18), new THREE.MeshStandardMaterial({ color, roughness: 0.2, emissive: glow, emissiveIntensity: 1.6 }));
+      disc.position.copy(p).add(new THREE.Vector3(0, 0, back ? -0.004 : 0.004));
+      if (back) disc.rotation.y = Math.PI;
+      this.body.add(disc);
+    };
+    lamp(at('headlight', [0, 1.06, 0.64]), 0.075, '#fff6d8', '#fff1c0', false);
+    lamp(at('taillight', [0, 0.98, -0.43]), 0.03, '#ff2a2a', '#ff2020', true);
+    if (!riderOutfit) return;
+    // Sumit: pelvis just above the seat; the sit pose puts it 0.53 m above the character origin.
+    const seat = at('seat', [0, 0.965, -0.16]);
+    const origin = seat.clone().add(new THREE.Vector3(0, 0.1 - 0.53, 0.04));
+    const rig = createCharacter(riderOutfit);
+    rig.mesh.castShadow = true;
+    rig.mesh.frustumCulled = false;
+    if (extras.length) dressExtras(rig, extras);
+    rig.root.position.copy(origin);
+    this.body.add(rig.root);
+    // Flat ground under the character origin (only the feet's resting height reads it).
+    const anim = new Animator(rig, (_x, _z, fromY) => fromY - 0.9);
+    this.rider = { rig, anim, at: origin };
+    // Wrists just behind and inboard of the grips (character space: +X left, +Z forward).
+    const wrist = (g: THREE.Vector3, s: 1 | -1) => g.clone().sub(origin).add(new THREE.Vector3(-0.02 * s, 0.03, -0.07));
+    const gl = at('grip_l', [0.3, 1.33, 0.4]);
+    const gr = at('grip_r', [-0.3, 1.33, 0.4]);
+    this.hands = {
+      left: { pos: wrist(gl, 1), dir: new THREE.Vector3(0.25, -0.25, 0.93).normalize(), thumb: new THREE.Vector3(-0.75, -0.1, 0.65).normalize() },
+      right: { pos: wrist(gr, -1), dir: new THREE.Vector3(-0.25, -0.25, 0.93).normalize(), thumb: new THREE.Vector3(0.75, -0.1, 0.65).normalize() },
+      leftPole: new THREE.Vector3(1, -0.2, -0.6),
+      rightPole: new THREE.Vector3(-1, -0.2, -0.6),
+    };
+    // Ankles on the pegs.
+    const peg = at('peg_l', [0.15, 0.41, -0.06]);
+    this.feet = { y: peg.y - origin.y + 0.07, z: peg.z - origin.z - 0.02 };
+  }
+
+  /** The low-poly stand-in: frame, tank, seat, forks and lamps, with a helmeted rider. */
+  private buildDrawn(): void {
     const m = (color: string, rough = 0.6, metal = 0.1, emissive?: string) =>
       new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...(emissive ? { emissive, emissiveIntensity: 1.6 } : {}) });
     const tyre = m('#141414', 0.9);
@@ -486,8 +554,6 @@ export class Motorbike {
       add(new THREE.BoxGeometry(0.13, 0.13, 0.5), trousers, s * 0.15, -0.02, 0.12, rider).rotation.x = -0.25; // thighs
       add(new THREE.BoxGeometry(0.11, 0.42, 0.12), trousers, s * 0.17, -0.25, 0.36, rider); // shins
     }
-    this.obj.add(this.body);
-    this.obj.visible = false;
   }
 
   /** Riding: at (x, y, z) heading `heading` (forward is +z), at `speed` m/s. */
@@ -504,7 +570,8 @@ export class Motorbike {
     this.obj.position.set(x, y, z);
     this.obj.rotation.set(0, heading, 0);
     this.body.rotation.set(0, 0, this.lean);
-    for (let i = 0; i < this.wheels.length; i += 1) this.wheels[i].rotation.x += (speed * dt) / 0.39;
+    this.body.position.y = 0;
+    for (let i = 0; i < this.wheels.length; i += 1) this.wheels[i].rotation.x += (speed * dt) / this.wheelR;
     this.skidV = speed;
   }
 
@@ -522,15 +589,32 @@ export class Motorbike {
   }
 
   update(dt: number): void {
-    if (this.skidT < 0 || this.skidT > 3) return;
-    this.skidT += dt;
-    const f = Math.min(1, this.skidT / 1.3);
-    this.skidV = Math.max(0, this.skidV - 8 * dt);
-    this.obj.position.x += Math.sin(this.heading) * this.skidV * dt;
-    this.obj.position.z += Math.cos(this.heading) * this.skidV * dt;
-    this.obj.rotation.y = this.heading + this.skidDir * 1.25 * (1 - (1 - f) * (1 - f));
-    this.body.rotation.z = this.skidDir * 1.35 * f * f;
-    this.body.position.y = -0.18 * f * f;
-    for (let i = 0; i < this.wheels.length; i += 1) this.wheels[i].rotation.x += (this.skidV * dt) / 0.39;
+    if (!this.obj.visible) return;
+    if (this.skidT >= 0 && this.skidT <= 3) {
+      this.skidT += dt;
+      const f = Math.min(1, this.skidT / 1.3);
+      this.skidV = Math.max(0, this.skidV - 8 * dt);
+      this.obj.position.x += Math.sin(this.heading) * this.skidV * dt;
+      this.obj.position.z += Math.cos(this.heading) * this.skidV * dt;
+      this.obj.rotation.y = this.heading + this.skidDir * 1.25 * (1 - (1 - f) * (1 - f));
+      this.body.rotation.z = this.skidDir * 1.35 * f * f;
+      this.body.position.y = -0.18 * f * f;
+      for (let i = 0; i < this.wheels.length; i += 1) this.wheels[i].rotation.x += (this.skidV * dt) / this.wheelR;
+    }
+    this.poseRider(dt);
+  }
+
+  /** Sumit sitting on the bike: posed in his own space, then put back on the seat (the bike leans him). */
+  private poseRider(dt: number): void {
+    const r = this.rider;
+    if (!r) return;
+    this.body.updateWorldMatrix(true, false);
+    const pos = this.riderPos.copy(r.at).applyMatrix4(this.body.matrixWorld);
+    r.anim.update(Math.max(dt, 1e-3), {
+      pos, vel: this.riderVel, facing: this.obj.rotation.y, grounded: true, crouch: 0, sprint: false,
+      aimPitch: 0, aimAmount: 0, lookAt: null, hands: this.hands, pose: 'sit', flinch: 0, sitFeet: this.feet, torso: this.torso,
+    });
+    r.rig.root.position.copy(r.at);
+    r.rig.root.rotation.set(0, 0, 0);
   }
 }

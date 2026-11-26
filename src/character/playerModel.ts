@@ -311,6 +311,8 @@ export interface ClipState {
   vy: number;
   /** Clips drive the body (false: the procedural animator does, e.g. weapons out). */
   active: boolean;
+  /** How fast the clips hand over when they stop driving the body (1/s; default 8). A swing needs it at once. */
+  fadeOut?: number;
 }
 
 /** Fastest playback of the walk/run cycles, relative to their own pace. */
@@ -433,7 +435,7 @@ export class PlayerClips {
     // Hand over to the procedural gait at running pace (kept while airborne so a jump keeps its clip).
     const proc = s.grounded ? smoothstep((v - PROC_FROM) / (PROC_FULL - PROC_FROM)) : 0;
     const want = s.active ? 1 - proc : 0;
-    this.weight = THREE.MathUtils.damp(this.weight, want, want > this.weight ? 6 : 8, dt);
+    this.weight = THREE.MathUtils.damp(this.weight, want, want > this.weight ? 6 : s.fadeOut ?? 8, dt);
     if (this.weight < 0.002) return;
     // Locomotion weights: idle -> walk by speed (the run clip only covers the gap up to the procedural run).
     const move = smoothstep(v / 0.5);

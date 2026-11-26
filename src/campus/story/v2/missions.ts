@@ -8,7 +8,7 @@
 // names the phase that builds it. The runner skips stubs, so every mission can be played
 // end to end now.
 
-import { ESCAPE, RING_EAST, RING_NORTH, RING_TO_GATE } from '../routes.ts';
+import { BY_GUARD_ROOM, ESCAPE, RING_EAST, RING_NORTH, RING_TO_INSIDE_GATE } from '../routes.ts';
 import type { MissionDef } from '../types.ts';
 import { T } from './text.ts';
 
@@ -249,9 +249,9 @@ export const MISSIONS: MissionDef[] = [
       // (c) the chase: Sumit on his motorbike, round the ring road to the main gate.
       { kind: 'checkpoint' },
       { kind: 'radio', from: 'asha', lines: T.m10.ashaBike },
-      { kind: 'chase', obj: T.m10.chaseObj, route: RING_TO_GATE.slice(0, -1), time: 120, speed: 12.5, bike: true },
+      { kind: 'chase', obj: T.m10.chaseObj, route: RING_TO_INSIDE_GATE, time: 120, speed: 12.5, bike: true },
       { kind: 'cutscene', id: 'C9' },
-      { kind: 'talk', npc: 'bahadur', at: { xz: [165, -245.5] }, obj: T.m10.bahadurObj, lines: T.m10.bahadurGate },
+      { kind: 'talk', npc: 'bahadur', at: { xz: BY_GUARD_ROOM }, obj: T.m10.bahadurObj, lines: T.m10.bahadurGate },
       // (d) the reboot
       { kind: 'checkpoint' },
       { kind: 'goto', at: { building: RIC }, label: T.m10.gotoLabel, obj: T.m10.gotoObj, time: 90 },

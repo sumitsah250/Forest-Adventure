@@ -1,0 +1,269 @@
+// Poly Haven props (CC0) drawn as instances: school desks and chairs, ceiling fans, shelves, beds,
+// lab and workshop kit, bins, lamps, flood lights, planters, cameras. scripts/build-props.mjs makes
+// the compact GLBs (public/assets/models/<slug>/<slug>.glb: parts merged per material, simplified,
+// 512 px textures, and a light far version of each part).
+//
+// Each model is drawn twice over: the full one near the viewer, the light one beyond (a classroom
+// block holds some three hundred desks and chairs, a hostel ninety beds). Props in a building come
+// and go with its interior (PropSet: full ones on the viewer's storey and close by); props out on
+// campus are re-picked near the camera every few frames (PropField), so the far ones cost nothing.
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { assetUrl, shrinkTexture } from '../render/textures.ts';
+
+export const PROP_IDS = [
+  'SchoolDesk_01', 'SchoolChair_01', 'standing_chalkboard_01', 'ceiling_fan', 'wooden_bookshelf_worn', 'drawer_cabinet', 'old_bed_frame',
+  'industrial_microscope', 'retro_multimeter', 'circuit_board', 'metal_stool_01', 'bench_vice_01', 'tool_cart', 'cement_bag', 'old_tyre',
+  'clipboard', 'pot_enamel_01', 'planter_pot_clay', 'plastic_monobloc_chair_01', 'round_wooden_table_01', 'metal_trash_can',
+  'street_lamp_01', 'flood_lights', 'WetFloorSign_01', 'security_camera_01', 'water_manhole_cover', 'potted_plant_02',
+  'portable_welding_cart', 'cardboard_box_01',
+] as const;
+export type PropId = (typeof PROP_IDS)[number];
+
+type Part = { geometry: THREE.BufferGeometry; material: THREE.Material };
+
+interface PropDef {
+  /** The full model. */
+  parts: Part[];
+  /** The light version (empty: the model is light already, drawn full at any distance). */
+  far: Part[];
+  size: THREE.Vector3;
+}
+
+const defs = new Map<PropId, PropDef>();
+/** Lamp glass and bulbs: they glow with the campus power after dark (setPropGlow). */
+const glowing = new Set<THREE.MeshStandardMaterial>();
+
+/** Loads every prop model (missing ones are skipped: the game then keeps its own simple version). */
+export async function loadProps(maxTex = 512): Promise<void> {
+  const loader = new GLTFLoader();
+  await Promise.all(PROP_IDS.map(async (id) => {
+    try {
+      const gltf = await loader.loadAsync(assetUrl(`models/${id}/${id}.glb`));
+      const parts: Part[] = [];
+      const far: Part[] = [];
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const g = m.geometry.clone().applyMatrix4(m.matrixWorld);
+        const mat = m.material as THREE.MeshStandardMaterial;
+        for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap'] as const) {
+          const t = mat[key];
+          if (t) shrinkTexture(t, maxTex);
+        }
+        if (mat.map) mat.map.anisotropy = 4;
+        if (/glass|light|lamp|bulb|tube/i.test(mat.name) && id !== 'flood_lights' && !glowing.has(mat)) {
+          mat.emissive = new THREE.Color('#ffe2b0');
+          mat.emissiveIntensity = 0;
+          glowing.add(mat);
+        }
+        (/^far/.test(m.name) ? far : parts).push({ geometry: g, material: mat });
+      });
+      const box = new THREE.Box3();
+      for (const p of parts) {
+        p.geometry.computeBoundingBox();
+        box.union(p.geometry.boundingBox!);
+      }
+      for (const p of [...parts, ...far]) p.geometry.computeBoundingSphere();
+      // A part without a light version keeps its full one at a distance too.
+      const lite = far.length ? parts.map((p) => far.find((f) => f.material === p.material) ?? p) : [];
+      defs.set(id, { parts, far: lite, size: box.getSize(new THREE.Vector3()) });
+    } catch {
+      // Not built (or failed to load): callers fall back.
+    }
+  }));
+}
+
+export function hasProp(id: PropId): boolean {
+  return defs.has(id);
+}
+
+/** Size of a prop's model (m): x across, y up, z deep. */
+export function propSize(id: PropId): THREE.Vector3 {
+  return defs.get(id)?.size ?? new THREE.Vector3(1, 1, 1);
+}
+
+/** Lamp glass and bulbs: 0 off, 1 full (the campus power after dark). */
+export function setPropGlow(v: number): void {
+  for (const m of glowing) m.emissiveIntensity = v * 1.6;
+}
+
+const _q = new THREE.Quaternion();
+const _s = new THREE.Vector3();
+const _p = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** A placement matrix: at (x, y, z), turned ry about up, scaled. */
+export function placeAt(x: number, y: number, z: number, ry: number, scale = 1, out = new THREE.Matrix4()): THREE.Matrix4 {
+  return out.compose(_p.set(x, y, z), _q.setFromAxisAngle(UP, ry), _s.setScalar(scale));
+}
+
+/**
+ * One model's instances: the full model's parts and the light version's, each an InstancedMesh
+ * with room for `cap`. Only the full ones cast shadows (when `shadows`).
+ */
+class Batch {
+  readonly meshes: THREE.InstancedMesh[] = [];
+  private readonly near: THREE.InstancedMesh[] = [];
+  private readonly far: THREE.InstancedMesh[] = [];
+
+  constructor(id: PropId, def: PropDef, cap: number, shadows: boolean, cull: boolean, group: THREE.Group) {
+    const make = (p: Part, cast: boolean, tag: string) => {
+      const im = new THREE.InstancedMesh(p.geometry, p.material, cap);
+      im.count = 0;
+      im.castShadow = cast;
+      im.receiveShadow = true;
+      im.frustumCulled = cull;
+      im.name = `prop-${id}${tag}`;
+      this.meshes.push(im);
+      group.add(im);
+      return im;
+    };
+    for (const p of def.parts) this.near.push(make(p, shadows, ''));
+    for (const p of def.far) this.far.push(make(p, false, '-far'));
+  }
+
+  /** Draws `near` placements as the full model and `far` ones as the light version. */
+  fill(near: readonly THREE.Matrix4[], far: readonly THREE.Matrix4[]): void {
+    // No light version: the full model everywhere.
+    const n = this.far.length ? near : [...near, ...far];
+    const set = (ims: THREE.InstancedMesh[], list: readonly THREE.Matrix4[]) => {
+      for (const im of ims) {
+        for (let i = 0; i < list.length; i += 1) im.setMatrixAt(i, list[i]);
+        im.count = list.length;
+        im.instanceMatrix.needsUpdate = true;
+        if (im.frustumCulled && list.length) im.computeBoundingSphere();
+        im.visible = list.length > 0;
+      }
+    };
+    set(this.near, n);
+    if (this.far.length) set(this.far, far);
+  }
+}
+
+export interface PropPlacement {
+  id: PropId;
+  m: THREE.Matrix4;
+  /** Floor level of its storey (indoors). */
+  floor?: number;
+}
+
+/**
+ * A building's props: the full models within `near` metres on the viewer's storey (`storey` high),
+ * the light ones elsewhere. Re-sorted as the viewer moves.
+ */
+export class PropSet {
+  readonly group = new THREE.Group();
+  private readonly batches = new Map<PropId, { b: Batch; items: { x: number; z: number; floor: number; m: THREE.Matrix4 }[] }>();
+  private readonly near: number;
+  private readonly storey: number;
+  private readonly last = new THREE.Vector3(Infinity, 0, 0);
+  private readonly n: THREE.Matrix4[] = [];
+  private readonly f: THREE.Matrix4[] = [];
+
+  constructor(list: PropPlacement[], o: { shadows: boolean; near: number; storey: number }) {
+    this.group.name = 'props';
+    this.near = o.near;
+    this.storey = o.storey;
+    const byId = new Map<PropId, PropPlacement[]>();
+    for (const p of list) {
+      if (!defs.has(p.id)) continue;
+      const l = byId.get(p.id) ?? [];
+      l.push(p);
+      byId.set(p.id, l);
+    }
+    for (const [id, ps] of byId) {
+      const b = new Batch(id, defs.get(id)!, ps.length, o.shadows, true, this.group);
+      const items = ps.map((p) => ({ x: p.m.elements[12], z: p.m.elements[14], floor: p.floor ?? p.m.elements[13], m: p.m }));
+      b.fill([], items.map((it) => it.m));
+      this.batches.set(id, { b, items });
+    }
+  }
+
+  /** Re-sorts near and far when the viewer has moved half a metre (or `force`). */
+  update(cam: THREE.Vector3, force = false): void {
+    if (!force && this.last.distanceToSquared(cam) < 0.25) return;
+    this.last.copy(cam);
+    const r2 = this.near * this.near;
+    for (const { b, items } of this.batches.values()) {
+      this.n.length = 0;
+      this.f.length = 0;
+      for (const it of items) {
+        const onStorey = cam.y > it.floor - 0.3 && cam.y < it.floor + this.storey + 0.6;
+        const close = onStorey && (it.x - cam.x) ** 2 + (it.z - cam.z) ** 2 < r2;
+        (close ? this.n : this.f).push(it.m);
+      }
+      b.fill(this.n, this.f);
+    }
+  }
+
+  dispose(): void {
+    for (const { b } of this.batches.values()) for (const im of b.meshes) im.dispose();
+  }
+}
+
+/**
+ * Props out on campus: every placement of one model, drawn only within `range` of the camera
+ * (nearest first, up to `cap`), the full model within `near`, re-picked every few frames.
+ */
+export class PropField {
+  readonly group = new THREE.Group();
+  private items: { x: number; z: number; m: THREE.Matrix4 }[] = [];
+  private batch: Batch | null = null;
+  private range: number;
+  private cap: number;
+  private nearR: number;
+  private wait = 0;
+  private order: number[] = [];
+  private readonly n: THREE.Matrix4[] = [];
+  private readonly f: THREE.Matrix4[] = [];
+
+  constructor(id: PropId, range: number, cap: number, shadows: boolean, near = 35) {
+    this.range = range;
+    this.cap = cap;
+    this.nearR = near;
+    this.group.name = `field-${id}`;
+    const def = defs.get(id);
+    // Spread over the campus: one bounding sphere would cull nothing, so none.
+    if (def) this.batch = new Batch(id, def, cap, shadows, false, this.group);
+  }
+
+  get ready(): boolean {
+    return this.batch !== null;
+  }
+
+  add(m: THREE.Matrix4): void {
+    const e = m.elements;
+    this.items.push({ x: e[12], z: e[14], m: m.clone() });
+  }
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  update(cam: THREE.Vector3, force = false): void {
+    if (!this.batch) return;
+    if (!force && (this.wait -= 1) > 0) return;
+    this.wait = 8;
+    const r2 = this.range * this.range;
+    const d2 = (i: number) => (this.items[i].x - cam.x) ** 2 + (this.items[i].z - cam.z) ** 2;
+    const d = this.order;
+    d.length = 0;
+    for (let i = 0; i < this.items.length; i += 1) if (d2(i) < r2) d.push(i);
+    if (d.length > this.cap) d.sort((a, b) => d2(a) - d2(b));
+    const k = Math.min(this.cap, d.length);
+    const n2 = this.nearR * this.nearR;
+    this.n.length = 0;
+    this.f.length = 0;
+    for (let i = 0; i < k; i += 1) (d2(d[i]) < n2 ? this.n : this.f).push(this.items[d[i]].m);
+    this.batch.fill(this.n, this.f);
+  }
+}
+
+/**
+ * Turn applied to each model so that its front (what the game means by facing) points along +Z:
+ * measured in game (scripts/build-props.mjs keeps the sources' axes). Unlisted: already +Z.
+ */
+export const PROP_FRONT: Partial<Record<PropId, number>> = {};

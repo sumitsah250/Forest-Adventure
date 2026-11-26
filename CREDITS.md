@@ -14,7 +14,7 @@ written for this project. Weapon names, manufacturers and the people in the stor
 
 ## Fonts
 
-On the install page (`src/launcher/fonts/`), from Google Fonts, both SIL Open Font License 1.1:
+On the install page and Campus Quest's title screen (`src/fonts/`), from Google Fonts, both SIL Open Font License 1.1:
 
 - Teko, by Indian Type Foundry: https://fonts.google.com/specimen/Teko
 - Mukta, by Ek Type: https://fonts.google.com/specimen/Mukta
@@ -27,6 +27,10 @@ Downloaded by `scripts/fetch-assets.mjs` from https://polyhaven.com.
 rock_face_03, pine_bark, bark_brown_02, weathered_planks, weathered_plank_siding, beam_wall_01, old_planks_02,
 brown_planks_04, rusty_metal_02, rusty_corrugated_iron, corrugated_iron_02, concrete_floor_worn_001.
 
+**Campus Quest surfaces** (sized for the game by `scripts/build-textures.mjs`): asphalt_02, concrete_pavers,
+painted_concrete, plastered_wall_03, worn_cracked_plaster, yellow_plaster, peeling_painted_wall,
+white_plaster_rough_01, corrugated_iron, painted_worn_brick, brick_wall_02, terrazzo_tiles, granite_tile.
+
 **Foliage maps** (used on procedurally built cards): fern_02, grass_medium_01, shrub_02, shrub_04.
 
 **Models:** portable_generator, metal_jerrycan_green, vintage_radio_transceiver, metal_office_desk,
@@ -34,6 +38,13 @@ binder_notebook, office_notepads, painted_wooden_chair_01, painted_wooden_cabine
 wooden_picnic_table, stone_fire_pit, ammo_box, bolt_cutters_01, portable_searchlight, signal_flashlight,
 binoculars, wooden_crate_02, barrel_03, propane_tank, can_rusted, power_box_01, industrial_wall_lamp,
 hanging_industrial_lamp, wall_clock, metal_toolbox, worn_metal_rack, trashbag, wooden_axe_02.
+
+**Campus Quest props** (made compact for the game by `scripts/build-props.mjs`): SchoolDesk_01, SchoolChair_01,
+standing_chalkboard_01, ceiling_fan, wooden_bookshelf_worn, drawer_cabinet, old_bed_frame, industrial_microscope,
+retro_multimeter, circuit_board, metal_stool_01, bench_vice_01, tool_cart, cement_bag, old_tyre, clipboard,
+pot_enamel_01, planter_pot_clay, plastic_monobloc_chair_01, round_wooden_table_01, metal_trash_can, street_lamp_01,
+flood_lights, WetFloorSign_01, security_camera_01, water_manhole_cover, potted_plant_02, portable_welding_cart,
+cardboard_box_01.
 
 ## Campus Quest map data
 

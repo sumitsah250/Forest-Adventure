@@ -7,6 +7,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GeoBuilder } from '../render/geoBuilder.ts';
 import { loadPbr } from '../render/textures.ts';
+import { bikeModel } from './bikeModel.ts';
+import { PROP_FRONT, PropField, hasProp, loadProps, placeAt, setPropGlow, type PropId } from './propModels.ts';
+import { surfaceOf, worldTex, type Surface, type WorldLayer, type WorldTexOptions } from '../render/worldTex.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
 import type { GraphicsPreset } from '../core/settings.ts';
 import type { FoliageAtlas } from '../render/foliageAtlas.ts';
@@ -15,14 +18,14 @@ import { barkMaterial, foliageDepthMaterial, foliageMaterial } from '../render/f
 import { mulberry32, range, hash2 } from '../world/rng.ts';
 import { signTexture } from '../world/build.ts';
 import {
-  DATA, GATE, WORLD_HALF, buildingAt, centroid, glowSeed, orientedRect, pointInPoly, polyArea, segDist,
+  DATA, GATE_SITE, WORLD_HALF, buildingAt, centroid, glowSeed, orientedRect, pointInPoly, polyArea, segDist,
   type BuildingData, type Pt,
 } from './geo.ts';
 import { CLS, type CampusGround } from './ground.ts';
-import { approaches, classGrid, paintPlan } from './paint.ts';
+import { approaches, classGrid, paintPlan, paintSurfaces } from './paint.ts';
 import { loadScanGround, scanGround } from './scanGround.ts';
 import { InteriorStreamer, buildShell, planEnterable, type EnterableBuild, type RoofInfo } from './interior.ts';
-import { Batch, palette, setInteriorPower } from './interiors/kit.ts';
+import { Batch, palette, setInteriorPower, texturePalette } from './interiors/kit.ts';
 import { programFor, type Use } from './interiors/program.ts';
 import type { GateSpot } from './props.ts';
 
@@ -141,6 +144,49 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const group = new THREE.Group();
   group.name = 'campus';
 
+  // ------------------------------------------------------------------ surfaces
+  // Poly Haven surfaces (CC0, scripts/build-textures.mjs): asphalt and pavers on the ground, plaster,
+  // brick and paint on walls, corrugated iron on roofs, terrazzo and granite indoors. Phones get them
+  // at their texture cap and without the relief maps (one shader path fewer per pixel).
+  o.progress(0.03, 'Laying asphalt and plaster');
+  const SURFACES = ['asphalt_02', 'concrete_pavers', 'painted_concrete', 'plastered_wall_03', 'worn_cracked_plaster', 'yellow_plaster', 'peeling_painted_wall', 'white_plaster_rough_01', 'corrugated_iron', 'painted_worn_brick', 'brick_wall_02', 'terrazzo_tiles', 'granite_tile'] as const;
+  const surf = Object.fromEntries(await Promise.all(SURFACES.map(async (s) => [s, surfaceOf(await loadPbr(s))] as const))) as Record<(typeof SURFACES)[number], Surface>;
+  const relief = preset.textureSize >= 1024;
+  // Poly Haven models (scripts/build-props.mjs): furniture and kit indoors, bins, lamps, flood
+  // lights, cameras and the like outdoors. 256 px textures on phones.
+  await loadProps(relief ? 512 : 256);
+  const fields = new Map<PropId, PropField>();
+  /** Outdoor props, drawn within this range of the camera (m), at most this many. */
+  const FIELD: Partial<Record<PropId, [number, number]>> = {
+    metal_trash_can: [90, 60], street_lamp_01: [130, 90], flood_lights: [170, 24], security_camera_01: [70, 40], planter_pot_clay: [60, 80],
+    water_manhole_cover: [55, 40], round_wooden_table_01: [70, 12], plastic_monobloc_chair_01: [70, 40], old_tyre: [60, 30], cement_bag: [60, 48],
+  };
+  /** One outdoor prop (false when its model isn't in). */
+  const put = (id: PropId, x: number, z: number, ry: number, y = ground.heightAt(x, z)): boolean => {
+    if (!hasProp(id)) return false;
+    let f = fields.get(id);
+    if (!f) {
+      const [range, cap] = FIELD[id] ?? [80, 40];
+      f = new PropField(id, range, cap, id !== 'water_manhole_cover');
+      fields.set(id, f);
+      group.add(f.group);
+    }
+    f.add(placeAt(x, y, z, ry + (PROP_FRONT[id] ?? 0)));
+    return true;
+  };
+  // Merged scenery (walls, gate, temple, benches) has no UVs: these surfaces are mapped by world position.
+  const plain = (s: Surface, scale: number, mode: WorldLayer['mode'], extra: Partial<WorldLayer> = {}): WorldTexOptions => ({ key: `kit-${scale}-${mode}-${extra.albedo ?? 1}`, normals: relief, fade: [45, 80], layers: [{ surface: s, scale, mode, ...extra }] });
+  KIT_SURFACES = {
+    white: plain(surf.white_plaster_rough_01, 2.2, 'detail', { albedo: 0.7, relief: 0.7 }),
+    paintwall: plain(surf.painted_worn_brick, 1.6, 'replace'),
+    pillar: plain(surf.peeling_painted_wall, 1.8, 'replace'),
+    brick: plain(surf.brick_wall_02, 1.8, 'replace'),
+    stone: plain(surf.granite_tile, 2.4, 'detail', { albedo: 0.8 }),
+    concrete: plain(surf.painted_concrete, 3, 'detail', { albedo: 0.55, relief: 0.6 }),
+  };
+  // Indoors: terrazzo floors, granite on stairs and washroom walls, brick, plastered walls.
+  texturePalette({ floor: surf.terrazzo_tiles, tile: surf.granite_tile, brick: surf.brick_wall_02, wall: surf.plastered_wall_03 });
+
   // ------------------------------------------------------------------ ground
   o.progress(0.05, 'Painting the campus grounds');
   const texSize = preset.textureSize >= 1024 ? 4096 : 2048;
@@ -158,13 +204,28 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const detail = detailTexture();
   const groundObj = groundMesh(ground, groundTex, detail);
   const groundMat = groundObj.material as THREE.MeshStandardMaterial;
+  // Real surfaces where the plan has them: asphalt on roads and car parks, pavers on paths and plazas,
+  // worn paint on the hard courts. Each keeps the colour painted there (road tone, markings, court
+  // colours) and adds the texture's grain, joints and cracks, and its relief and sheen.
+  const surfMask = new THREE.CanvasTexture(paintSurfaces(preset.textureSize >= 1024 ? 2048 : 1024));
+  surfMask.anisotropy = 4;
+  const edge = (c: string) => `smoothstep( 0.3, 0.7, wtM.${c} ) * wtMask`;
+  worldTex(groundMat, {
+    key: 'ground', maskTex: surfMask, normals: relief, fade: [32, 60], layers: [
+      { surface: surf.asphalt_02, scale: 4, mode: 'detail', weight: edge('r'), albedo: 0.9 },
+      { surface: surf.concrete_pavers, scale: 1.7, mode: 'detail', weight: edge('g'), relief: 1.2 },
+      // The courts' worn paint: not on phones (a third layer for a few courts).
+      ...(relief ? [{ surface: surf.painted_concrete, scale: 3.5, mode: 'detail' as const, weight: edge('b'), albedo: 0.6, relief: 0.5 }] : []),
+    ],
+  });
   group.add(groundObj);
   group.add(outerGround(ground, detail));
   await nextFrame();
 
   // ------------------------------------------------------------------ buildings
   o.progress(0.25, 'Raising the buildings');
-  const [concrete, tin] = await Promise.all([loadPbr('concrete_floor_worn_001'), loadPbr('corrugated_iron_02')]);
+  const concrete = await loadPbr('concrete_floor_worn_001');
+  const tin = surf.corrugated_iron.set;
   const mats = {
     facade: new THREE.MeshStandardMaterial({ map: facadeTexture(), vertexColors: true, roughness: 0.82 }),
     // Walk-in buildings: the same wall with open window panes (glass and reveals are in interior.ts).
@@ -177,6 +238,22 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   // Window rectangles of facadeTexture() and shopTexture() in UV (the canvas is flipped).
   windowGlow(mats.facade, [52 / 256, 1 - 172 / 256, 204 / 256, 1 - 54 / 256], LIGHTS.uPower);
   windowGlow(mats.shop, [70 / 256, 1 - 170 / 256, 186 / 256, 1 - 70 / 256], TOWN_POWER);
+  // Real plaster on every wall, at its true size, keeping each building's colour and off the painted
+  // windows and frames (only where the wall texture is light). Campus blocks are weathered in patches
+  // to cracked render after years of monsoon; town houses to peeling paint.
+  const walls = (base: Surface, weather: Surface | null, key: string): WorldTexOptions => ({
+    key, normals: relief, mapMask: [0.16, 0.42], fade: [50, 90], layers: [
+      { surface: base, scale: 2.6, mode: 'detail', albedo: 0.55, relief: 0.6 },
+      ...(weather ? [{ surface: weather, scale: 2.2, mode: 'detail' as const, albedo: 0.6, relief: 0.8, weight: 'wtMask * smoothstep( 0.7, 0.92, wtNoise( wtUv * vec2( 0.22, 0.34 ) + 17.0 ) )' }] : []),
+    ],
+  });
+  // (Not on phones: walls fill much of the screen, and their painted plaster already reads at that size.)
+  if (relief) {
+    worldTex(mats.facade, walls(surf.plastered_wall_03, surf.worn_cracked_plaster, 'wall-block'));
+    worldTex(mats.see, walls(surf.plastered_wall_03, surf.worn_cracked_plaster, 'wall-block'));
+    worldTex(mats.shop, walls(surf.yellow_plaster, surf.peeling_painted_wall, 'wall-house'));
+    worldTex(mats.plain, walls(surf.white_plaster_rough_01, null, 'wall-plain'));
+  }
   const B = { facade: new GeoBuilder(), see: new GeoBuilder(), shop: new GeoBuilder(), plain: new GeoBuilder(), flat: new GeoBuilder(), tin: new GeoBuilder() };
   const kit = new Kit();
   const rng = mulberry32(2044);
@@ -270,7 +347,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     const y = ground.heightAt(p.x, p.z);
     switch (p.kind) {
       case 'bench': placeBench(kit, ground, physics, p.x, p.z, benches); break;
-      case 'lamp': placeLamp(kit, ground, physics, p.x, p.z); break;
+      case 'lamp': placeLamp(kit, ground, physics, p.x, p.z, (x, z, ry) => put('street_lamp_01', x, z, ry)); break;
       case 'statue': statue(group, kit, p.x, y, p.z, p.name ?? '', physics); break;
       case 'fountain': fountain(kit, p.x, y, p.z, physics); break;
       case 'flagpole': {
@@ -284,7 +361,10 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
         board(group, kit, bx, ground.heightAt(bx, bz), bz, pathAngle(bx, bz), physics);
         break;
       }
-      case 'bin': kit.cyl('green', 0.28, 0.8, p.x, y, p.z, 10); break;
+      case 'bin':
+        if (put('metal_trash_can', p.x, p.z, hash2(Math.round(p.x), Math.round(p.z), 9) * Math.PI * 2, y)) physics.addCylinder(p.x, y, p.z, 0.45, 0.3);
+        else kit.cyl('green', 0.28, 0.8, p.x, y, p.z, 10);
+        break;
       case 'tap': tap(kit, p.x, y, p.z); break;
       case 'watertower': waterTower(kit, p.x, y, p.z, physics, p.h, p.r); break;
       default: break;
@@ -340,6 +420,8 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     if (!pointInPoly(cx, cz, f.b.pts)) continue;
     kit.cyl('tank', 0.65, 1.3, cx + 1, f.top + 0.9, cz, 12);
   }
+  // ------------------------------------------------------------------ outdoor props
+  campusProps({ put, ground, physics, footprints, walkIn });
   kit.build(group);
   await nextFrame();
 
@@ -369,6 +451,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     flag,
     gate,
     setLights(power: number, night: number) {
+      setPropGlow(night * power);
       LIGHTS.uPower.value = power;
       LIGHTS.uNight.value = night;
       setInteriorPower(power);
@@ -399,6 +482,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       backdrop.position.set(camera.position.x, 0, camera.position.z);
       interiors.update(camera.position);
       updateTrees(camera);
+      for (const f of fields.values()) f.update(camera.position);
       if (flag) {
         const pos = flag.geometry.getAttribute('position') as THREE.BufferAttribute;
         const base = flag.userData.base as Float32Array;
@@ -744,6 +828,10 @@ function doorScore(b: BuildingData, ground: CampusGround, x: number, z: number):
     if (l.kind !== 'steps' || l.pts.length < 2) continue;
     for (const p of [l.pts[0], l.pts[l.pts.length - 1]]) if (Math.hypot(p[0] - x, p[1] - z) < 4) s -= 15;
   }
+  // The guard room at the main gate: the gate's pillar stands against its road end, right where
+  // the door would go, and the gate leaf swings along it. Its door opens into campus instead.
+  const g = GATE_SITE;
+  if (b === g.room && (x - g.x) * g.ix + (z - g.z) * g.iz < 1.5) s += 200;
   return s;
 }
 
@@ -1589,7 +1677,10 @@ function doorSteps(group: THREE.Group, e: Entrance, floor: number, physics: Phys
 
 // ==================================================================== kit: merged primitives
 
-type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile';
+type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar';
+
+/** World-mapped surfaces for kit materials (set by buildCampus once the textures are in). */
+let KIT_SURFACES: Partial<Record<KitMat, WorldTexOptions>> = {};
 
 const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?: number; emissive?: string; transparent?: boolean; opacity?: number }> = {
   stone: { color: '#8f8a80', roughness: 0.92 },
@@ -1609,6 +1700,9 @@ const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?
   blue: { color: '#2d5b9a', roughness: 0.6 },
   // Terracotta roof tiles (the temple).
   tile: { color: '#4a2a20', roughness: 0.85 },
+  // The campus boundary: cream-painted brick between red-painted pillars.
+  paintwall: { color: '#e8e6df', roughness: 0.85 },
+  pillar: { color: '#9a5a44', roughness: 0.8 },
 };
 
 class Kit {
@@ -1654,10 +1748,13 @@ class Kit {
       const geo = mergeGeometries(list, false);
       if (!geo) continue;
       const c = KIT_COLOURS[mat];
-      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      const material = new THREE.MeshStandardMaterial({
         color: c.color, roughness: c.roughness, metalness: c.metalness ?? 0, emissive: c.emissive ?? '#000000',
         transparent: c.transparent ?? false, opacity: c.opacity ?? 1, side: mat === 'net' ? THREE.DoubleSide : THREE.FrontSide,
-      }));
+      });
+      const s = KIT_SURFACES[mat];
+      if (s) worldTex(material, s);
+      const m = new THREE.Mesh(geo, material);
       m.castShadow = mat !== 'water' && mat !== 'net';
       m.receiveShadow = true;
       m.name = `kit-${mat}`;
@@ -1792,7 +1889,7 @@ function placeBench(kit: Kit, ground: CampusGround, physics: PhysicsWorld, x: nu
  * A mapped campus lamp, set at the edge of the road or path it lights (the map points often sit in
  * the carriageway) with its arm over it. Skipped where the survey found a pole within 8 m.
  */
-function placeLamp(kit: Kit, ground: CampusGround, physics: PhysicsWorld, x: number, z: number): void {
+function placeLamp(kit: Kit, ground: CampusGround, physics: PhysicsWorld, x: number, z: number, model?: (x: number, z: number, ry: number) => boolean): void {
   if ((DATA.poles ?? []).some((p) => Math.hypot(p[0] - x, p[1] - z) < 8)) return;
   const road = nearestLine(x, z, ROAD_KINDS);
   const path = nearestLine(x, z, /^(footway|path|pedestrian)$/);
@@ -1806,6 +1903,11 @@ function placeLamp(kit: Kit, ground: CampusGround, physics: PhysicsWorld, x: num
   const dir = l ? Math.atan2(-l.nz, -l.nx) : 0;
   const spot = clearOfWays(x, z, 0.15);
   if (!spot || buildingAt(spot[0], spot[1])) return;
+  // Beside a footpath (or nothing mapped): the park-style street lamp model; over a road, the tall arm lamp.
+  if (model && (!l || l.gap < 0.6) && model(spot[0], spot[1], dir)) {
+    physics.addCylinder(spot[0], ground.heightAt(spot[0], spot[1]), spot[1], 1.9, 0.12);
+    return;
+  }
   lamp(kit, spot[0], ground.heightAt(spot[0], spot[1]), spot[1], physics, dir);
 }
 
@@ -1888,6 +1990,15 @@ function streetPoles(kit: Kit, ground: CampusGround, physics: PhysicsWorld): voi
 function statue(group: THREE.Group, kit: Kit, x: number, y: number, z: number, name: string, physics: PhysicsWorld): void {
   if (/motorbike/i.test(name)) {
     kit.box('stone', 2.6, 0.5, 1.2, x, y, z);
+    // The scrambler model on the plinth, side on along x (the drawn one where it isn't loaded).
+    const bike = bikeModel();
+    if (bike) {
+      bike.position.set(x, y + 0.5, z);
+      bike.rotation.y = Math.PI / 2;
+      group.add(bike);
+      physics.addBox({ x, y: y + 0.95, z, hx: 1.3, hy: 0.95, hz: 0.6 });
+      return;
+    }
     kit.box('red', 1.6, 0.35, 0.3, x, y + 0.9, z);
     kit.box('metal', 0.5, 0.25, 0.32, x + 0.3, y + 1.2, z);
     for (const s of [-0.75, 0.75]) kit.add('metal', new THREE.TorusGeometry(0.32, 0.08, 6, 14), x + s, y + 0.85, z);
@@ -2154,9 +2265,9 @@ function linearBarrier(
       const base = gy - 0.35;
       if (kind === 'wall') {
         // Body, coping, pillar at the bay start, and the grill above.
-        kit.box('white', seg + 0.02, wallH + 0.35, 0.23, mx, base, mz, ry);
+        kit.box('paintwall', seg + 0.02, wallH + 0.35, 0.23, mx, base, mz, ry);
         kit.box('concrete', seg + 0.04, 0.08, 0.32, mx, gy + wallH, mz, ry);
-        kit.box('brick', 0.4, wallH + grillH + 0.5, 0.4, x0, base, z0, ry);
+        kit.box('pillar', 0.4, wallH + grillH + 0.5, 0.4, x0, base, z0, ry);
         kit.box('concrete', 0.48, 0.08, 0.48, x0, gy + wallH + grillH + 0.15, z0, ry);
         panels?.grill.add(x0, z0, x1, z1, gy + wallH + 0.08, grillH, 0);
         physics.addBox({ x: mx, y: gy + (wallH + grillH) / 2, z: mz, hx: seg / 2, hy: (wallH + grillH) / 2 + 0.35, hz: 0.18, rotY: ry });
@@ -2168,7 +2279,7 @@ function linearBarrier(
       }
       // Closing pillar or post at the very end of the run.
       if (s === steps - 1 && i === pts.length - 2) {
-        if (kind === 'wall') kit.box('brick', 0.4, wallH + grillH + 0.5, 0.4, x1, base, z1, ry);
+        if (kind === 'wall') kit.box('pillar', 0.4, wallH + grillH + 0.5, 0.4, x1, base, z1, ry);
         else kit.box('metal', 0.06, fenceH + 0.35, 0.06, x1, base, z1, ry);
       }
     }
@@ -2178,18 +2289,26 @@ function linearBarrier(
 /** Boundary wall along the campus outline, open wherever a road or footpath crosses it. */
 function boundaryWall(kit: Kit, ground: CampusGround, physics: PhysicsWorld, panels: { grill: Panels; chain: Panels }): void {
   const ring = [...DATA.boundary, DATA.boundary[0]];
-  const gaps: { x: number; z: number; r: number }[] = [{ x: GATE[0], z: GATE[1], r: 9 }];
+  // The stretch of wall the main gate stands in (guard room, gate, pillar at the corner) is left
+  // to the gate: no wall bays along it, and no openings cut by the paths crossing it (they would
+  // also take a bay off the walls running in from its corners).
+  const [ga, gb] = GATE_SITE.ends;
+  const gateEdge = (a: Pt, b: Pt) => (a === ga && b === gb) || (a === gb && b === ga);
+  const gaps: { x: number; z: number; r: number }[] = [];
+  const glen = Math.hypot(gb[0] - ga[0], gb[1] - ga[1]);
+  for (let s = 0.9; s <= glen - 0.9; s += 0.5) gaps.push({ x: ga[0] + ((gb[0] - ga[0]) * s) / glen, z: ga[1] + ((gb[1] - ga[1]) * s) / glen, r: 0.8 });
   for (const l of DATA.lines) {
     if (!['footway', 'path', 'service', 'steps', 'pedestrian', 'residential', 'track', 'primary'].includes(l.kind)) continue;
     for (let i = 0; i < l.pts.length - 1; i += 1) {
       for (let j = 0; j < ring.length - 1; j += 1) {
+        if (gateEdge(ring[j], ring[j + 1])) continue;
         const p = intersect(l.pts[i], l.pts[i + 1], ring[j], ring[j + 1]);
         if (p) gaps.push({ x: p[0], z: p[1], r: Math.max(3.2, l.w * 0.9 + 1.5) });
       }
     }
     // Paths that end right at the boundary.
     for (const e of [l.pts[0], l.pts[l.pts.length - 1]]) {
-      for (let j = 0; j < ring.length - 1; j += 1) if (segDist(e[0], e[1], ring[j], ring[j + 1]).d < 2.5) gaps.push({ x: e[0], z: e[1], r: 3.5 });
+      for (let j = 0; j < ring.length - 1; j += 1) if (!gateEdge(ring[j], ring[j + 1]) && segDist(e[0], e[1], ring[j], ring[j + 1]).d < 2.5) gaps.push({ x: e[0], z: e[1], r: 3.5 });
     }
   }
   linearBarrier(kit, ground, physics, ring, 'wall', gaps, panels);
@@ -2438,27 +2557,29 @@ function intersect(a: Pt, b: Pt, c: Pt, d: Pt): Pt | null {
   return [a[0] + r[0] * t, a[1] + r[1] * t];
 }
 
-/** The main gate: two pillars and an arch carrying the campus name, over the road from Lamachaur Marg. */
+/**
+ * The main gate: two pillars and an arch carrying the campus name, across the gate road where it
+ * passes through the campus wall (GATE_SITE), about 22 m in from Lamachaur Marg. One pillar stands
+ * against the guard room, the other on the wall's corner, where the wall along the road meets it.
+ */
 function mainGate(group: THREE.Group, kit: Kit, ground: CampusGround, physics: PhysicsWorld): GateSpot {
-  // Find the campus road leaving the junction and orient the gate across it.
-  let best: { x: number; z: number; ang: number; d: number } | null = null;
-  for (const l of DATA.lines) {
-    if (l.kind !== 'service' && l.kind !== 'residential' && l.kind !== 'footway') continue;
-    for (let i = 0; i < l.pts.length - 1; i += 1) {
-      const r = segDist(GATE[0], GATE[1], l.pts[i], l.pts[i + 1]);
-      if (!best || r.d < best.d) best = { x: r.px, z: r.pz, ang: Math.atan2(l.pts[i + 1][1] - l.pts[i][1], l.pts[i + 1][0] - l.pts[i][0]), d: r.d };
-    }
-  }
-  const toCentre = Math.atan2(-GATE[1], -GATE[0]);
-  const ang = best && best.d < 30 ? best.ang : toCentre;
-  const gx = best && best.d < 30 ? (best.x + GATE[0]) / 2 : GATE[0];
-  const gz = best && best.d < 30 ? (best.z + GATE[1]) / 2 : GATE[1];
-  // Road direction ang; pillars sit either side, across it.
+  const site = GATE_SITE;
+  // Pillars: pw across the road, pd along it. The guard-side one touches the guard room (and
+  // stays off the carriageway); the far one is centred on the wall corner. At most 7 m open.
+  const pw = 0.75;
+  const pd = 1.0;
+  const aG = -site.guard + pw / 2 - 0.05;
+  const aF = Math.min(site.far, aG + pw + 7);
+  const aC = (aG + aF) / 2;
+  const gx = site.x + site.ax * aC;
+  const gz = site.z + site.az * aC;
+  // Road direction ang (into campus); pillars sit either side, across it.
+  const ang = Math.atan2(site.iz, site.ix);
   const px = -Math.sin(ang);
   const pz = Math.cos(ang);
-  // Half the clear opening between the main pillars, and the pillar centres just outside it.
-  const open = 4.4;
-  const span = open + 0.7;
+  // Pillar centres from the middle, and half the clear opening between them.
+  const span = (aF - aG) / 2;
+  const open = span - pw / 2;
   const y = ground.heightAt(gx, gz);
   const ry = -ang;
   const P = (u: number) => [gx + px * u, gz + pz * u] as const;
@@ -2471,21 +2592,25 @@ function mainGate(group: THREE.Group, kit: Kit, ground: CampusGround, physics: P
     kit.cyl('gold', 0.06, w * 0.35, x, base + 0.22 + w * 0.98, z, 8);
     kit.add('gold', new THREE.SphereGeometry(0.11, 10, 8), x, base + 0.22 + w * 0.98 + w * 0.35, z);
   };
-  /** A plastered pillar on a stone plinth, with brick bands and a moulded cap. */
-  const pillar = (u: number, w: number, h: number) => {
+  /** A plastered pillar on a stone plinth, with brick bands and a moulded cap (d along the road, w across it). */
+  const pillar = (u: number, d: number, w: number, h: number) => {
     const [x, z] = P(u);
-    kit.box('stone', w + 0.3, 0.6, w + 0.3, x, y - 0.3, z, ry);
-    kit.box('white', w, h - 0.3, w, x, y + 0.3, z, ry);
-    for (const t of [0.35, 0.72]) kit.box('brick', w + 0.04, 0.22, w + 0.04, x, y + h * t, z, ry);
-    kit.box('white', w + 0.16, 0.18, w + 0.16, x, y + h - 0.18, z, ry);
-    physics.addBox({ x, y: y + h / 2, z, hx: w / 2, hy: h / 2, hz: w / 2, rotY: ry });
-    pagoda(x, z, y + h, w);
+    // Box local x runs along the road, local z across it.
+    kit.box('stone', d + 0.2, 0.6, w + 0.1, x, y - 0.3, z, ry);
+    kit.box('white', d, h - 0.3, w, x, y + 0.3, z, ry);
+    for (const t of [0.35, 0.72]) kit.box('brick', d + 0.04, 0.22, w + 0.04, x, y + h * t, z, ry);
+    kit.box('white', d + 0.16, 0.18, w + 0.16, x, y + h - 0.18, z, ry);
+    physics.addBox({ x, y: y + h / 2, z, hx: d / 2, hy: h / 2, hz: w / 2, rotY: ry });
+    pagoda(x, z, y + h, Math.max(d, w));
   };
   // Main pillars, 6.2 m.
-  for (const s of [-1, 1]) pillar(s * span, 1.4, 6.2);
-  // Name board between them, clear of lorries (4.1 m), with a maroon backing frame.
+  for (const s of [-1, 1]) pillar(s * span, pd, pw, 6.2);
+  // Name board between them, clear of lorries (4.1 m), with a maroon backing frame. The sign keeps
+  // its texture's proportions, so a narrower gate gets a shorter board rather than squashed text.
+  const signW = open * 2 - 0.1;
+  const signH = Math.min(1.3, (signW * 230) / 1400);
   const boardY = y + 4.75;
-  kit.box('red', 0.32, 1.55, open * 2 + 0.2, gx, boardY - 0.78, gz, ry);
+  kit.box('red', 0.32, signH + 0.25, open * 2 + 0.2, gx, boardY - (signH + 0.25) / 2, gz, ry);
   // Segmental arch over the board, springing from the pillars.
   const arcN = 12;
   const rise = 0.9;
@@ -2515,43 +2640,17 @@ function mainGate(group: THREE.Group, kit: Kit, ground: CampusGround, physics: P
     { w: 1400, h: 230, bg: '#7a1f1f', border: '#f2d27a' },
   );
   for (const side of [1, -1]) {
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(open * 2 - 0.1, 1.3), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }));
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }));
     const nx = Math.cos(ang) * side;
     const nz = Math.sin(ang) * side;
     sign.position.set(gx + nx * 0.17, boardY, gz + nz * 0.17);
     sign.rotation.y = Math.atan2(nx, nz);
     group.add(sign);
   }
-  // Pedestrian gates either side: 1.5 m openings, smaller pillars outside them, a lintel over each.
-  const walkOuter = span + 0.7 + 1.5 + 0.45;
-  for (const s of [-1, 1]) {
-    pillar(s * walkOuter, 0.9, 3.4);
-    const [lx, lz] = P(s * (span + 0.7 + 0.75));
-    kit.box('white', 0.45, 0.4, 1.6, lx, y + 2.55, lz, ry);
-    kit.box('brick', 0.5, 0.12, 1.7, lx, y + 2.95, lz, ry);
-  }
-  // Which way along the road is into campus (towards the middle of the map).
-  const into = Math.cos(ang) * -gx + Math.sin(ang) * -gz >= 0 ? 1 : -1;
-  const rx = Math.cos(ang) * into;
-  const rz = Math.sin(ang) * into;
-
-  // Inside the gate: a guard booth to one side, and the boundary wall running off both ways from the
-  // pedestrian gates.
-  {
-    const [bx, bz] = P(walkOuter + 3);
-    const cx = bx + rx * 4.5, cz = bz + rz * 4.5;
-    const by = ground.heightAt(cx, cz);
-    kit.box('white', 2.6, 2.6, 2.6, cx, by, cz, ry);
-    kit.box('concrete', 3.3, 0.16, 3.3, cx, by + 2.6, cz, ry);
-    kit.box('metal', 1.4, 0.9, 2.64, cx, by + 1.15, cz, ry);
-    kit.box('wood', 0.9, 2.0, 2.66, cx + px * 0.5, by, cz + pz * 0.5, ry);
-    physics.addBox({ x: cx, y: by + 1.3, z: cz, hx: 1.3, hy: 1.3, hz: 1.3, rotY: ry });
-    for (const s of [-1, 1]) {
-      const a = P(s * (walkOuter + 0.45));
-      const b = P(s * (walkOuter + 10));
-      linearBarrier(kit, ground, physics, [[a[0], a[1]], [b[0], b[1]]], 'wall');
-    }
-  }
+  // Into campus. The guard room stands against one pillar and the campus wall meets the other,
+  // so the gate needs no booth or wall of its own.
+  const rx = Math.cos(ang);
+  const rz = Math.sin(ang);
 
   // Two iron leaves, hinged on the inner faces of the pillars. Each is one merged mesh in a
   // pivot group, so swinging it is a single rotation.
@@ -2593,7 +2692,8 @@ function mainGate(group: THREE.Group, kit: Kit, ground: CampusGround, physics: P
     const o = Math.max(0, Math.min(1, open));
     for (const l of leaves) l.pivot.rotation.y = l.shut + l.delta * o;
     const closed = o < 0.2;
-    if (closed && !barrier) barrier = physics.addBox({ x: gx, y: y + 1.35, z: gz, hx: hinge, hy: 1.35, hz: 0.2, rotY: -ang });
+    // Local x runs along the road, so the barrier's length (across the opening) is its z.
+    if (closed && !barrier) barrier = physics.addBox({ x: gx, y: y + 1.35, z: gz, hx: 0.2, hy: 1.35, hz: hinge, rotY: ry });
     else if (!closed && barrier) {
       physics.removeCollider(barrier);
       barrier = null;
@@ -3123,4 +3223,117 @@ function mountainMaterial(): THREE.MeshStandardMaterial {
   };
   mountainMat = m;
   return m;
+}
+
+// ==================================================================== Poly Haven props outdoors
+
+/**
+ * Props around campus: flood lights round the sports ground and courts, security cameras high on the
+ * corners of the bigger walk-in blocks (MITRA's eyes), clay planters beside some doorways, manhole
+ * covers along the roads, the cafeteria's tables and monobloc chairs out front, tyres by the
+ * automobile workshop and cement bags by the stores. Each is skipped where its model isn't in.
+ */
+function campusProps(o: {
+  put: (id: PropId, x: number, z: number, ry: number, y?: number) => boolean;
+  ground: CampusGround;
+  physics: PhysicsWorld;
+  footprints: { b: BuildingData; floor: number; top: number }[];
+  walkIn: Map<BuildingData, Entrance>;
+}): void {
+  const { put, ground, physics } = o;
+  const onCampus = (x: number, z: number) => pointInPoly(x, z, DATA.boundary);
+  /** A clear spot near (x, z) off roads, paths and doorways, or null. */
+  const clear = (x: number, z: number, r: number): Pt | null => {
+    const s = clearOfWays(x, z, r);
+    return s && !buildingAt(s[0], s[1]) && Math.hypot(s[0] - x, s[1] - z) < 1.5 ? s : null;
+  };
+  // Flood lights: the corners of the big grounds, the long sides of the courts, aimed at the middle.
+  for (const a of DATA.areas) {
+    if (a.kind !== 'pitch' || !onCampus(a.pts[0][0], a.pts[0][1])) continue;
+    const r = orientedRect(a.pts);
+    const ca = Math.cos(r.angle), sa = Math.sin(r.angle);
+    const big = r.hl > 20;
+    const spots: [number, number][] = big ? [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([u, v]) => [u * (r.hl + 1.6), v * (r.hw + 1.6)]) : [[0, r.hw + 1.4], [0, -(r.hw + 1.4)]];
+    for (const [u, v] of spots) {
+      const s = clear(r.cx + u * ca - v * sa, r.cz + u * sa + v * ca, 0.6);
+      if (!s) continue;
+      if (put('flood_lights', s[0], s[1], Math.atan2(r.cx - s[0], r.cz - s[1]))) physics.addBox({ x: s[0], y: ground.heightAt(s[0], s[1]) + 0.9, z: s[1], hx: 0.35, hy: 0.9, hz: 0.35 });
+    }
+  }
+  // Security cameras: two corners of each walk-in block of two storeys or more, looking out.
+  for (const f of o.footprints) {
+    const b = f.b;
+    if (!b.inside || !b.name || f.top - f.floor < 5.5) continue;
+    const [cx, cz] = centroid(b.pts);
+    for (const k of [0, Math.floor(b.pts.length / 2)]) {
+      const [px, pz] = b.pts[k];
+      const l = Math.hypot(px - cx, pz - cz) || 1;
+      const nx = (px - cx) / l, nz = (pz - cz) / l;
+      put('security_camera_01', px + nx * 0.2, pz + nz * 0.2, Math.atan2(nx, nz), f.floor + Math.min(f.top - f.floor - 0.6, 6.5));
+    }
+  }
+  // Planters either side of about half the doorways, clear of the way in.
+  for (const [b, e] of o.walkIn) {
+    if (!b.name || hash2(Math.round(e.doorX), Math.round(e.doorZ), 31) > 0.5) continue;
+    const ox = Math.sin(e.facing), oz = Math.cos(e.facing);
+    const lx = -Math.cos(e.facing), lz = Math.sin(e.facing);
+    for (const sd of [-1, 1]) {
+      const x = e.doorX + ox * 0.45 + lx * 1.9 * sd, z = e.doorZ + oz * 0.45 + lz * 1.9 * sd;
+      if (!buildingAt(x, z)) put('planter_pot_clay', x, z, e.facing);
+    }
+  }
+  // Manhole covers in the campus roads, every 45 m or so.
+  for (const l of DATA.lines) {
+    if (l.area || !/^(residential|unclassified|service|living_street|tertiary)$/.test(l.kind) || l.surface === 'unpaved' || l.surface === 'gravel') continue;
+    let run = 20;
+    for (let i = 0; i < l.pts.length - 1; i += 1) {
+      const [ax, az] = l.pts[i], [bx, bz] = l.pts[i + 1];
+      const len = Math.hypot(bx - ax, bz - az);
+      for (; run < len; run += 45) {
+        const t = run / len;
+        const side = (Math.round(run) % 2 ? 1 : -1) * l.w * 0.22;
+        const x = ax + (bx - ax) * t - ((bz - az) / len) * side, z = az + (bz - az) * t + ((bx - ax) / len) * side;
+        if (onCampus(x, z)) put('water_manhole_cover', x, z, Math.atan2(bx - ax, bz - az), ground.heightAt(x, z) - 0.035);
+      }
+      run -= len;
+    }
+  }
+  // The cafeteria: round tables with monobloc chairs out front.
+  for (const [b, e] of o.walkIn) {
+    if (!/cafeteria|canteen/i.test(b.name ?? '')) continue;
+    const ox = Math.sin(e.facing), oz = Math.cos(e.facing);
+    const lx = -Math.cos(e.facing), lz = Math.sin(e.facing);
+    for (const lat of [-3.4, 3.4]) {
+      for (const out of [4.2, 7.2]) {
+        const s = clear(e.doorX + ox * out + lx * lat, e.doorZ + oz * out + lz * lat, 1.5);
+        if (!s || !put('round_wooden_table_01', s[0], s[1], 0)) continue;
+        physics.addCylinder(s[0], ground.heightAt(s[0], s[1]), s[1], 0.38, 0.65);
+        for (let c = 0; c < 3; c += 1) {
+          const a = c * ((Math.PI * 2) / 3) + lat;
+          const x = s[0] + Math.sin(a) * 1.0, z = s[1] + Math.cos(a) * 1.0;
+          put('plastic_monobloc_chair_01', x, z, Math.atan2(s[0] - x, s[1] - z));
+        }
+      }
+    }
+    // The menu board by the door.
+    const m = clear(e.doorX + ox * 1.3 + lx * 1.7, e.doorZ + oz * 1.3 + lz * 1.7, 0.6);
+    if (m && put('standing_chalkboard_01', m[0], m[1], e.facing)) physics.addBox({ x: m[0], y: ground.heightAt(m[0], m[1]) + 0.75, z: m[1], hx: 0.46, hy: 0.75, hz: 0.35, rotY: e.facing });
+    break;
+  }
+  // Tyres along the wall by the automobile workshop's door; cement bags stacked by a store's.
+  const beside = (re: RegExp, draw: (x: number, z: number, along: [number, number], facing: number) => void) => {
+    for (const [b, e] of o.walkIn) {
+      if (!re.test(b.name ?? '')) continue;
+      const ox = Math.sin(e.facing), oz = Math.cos(e.facing);
+      const lx = -Math.cos(e.facing), lz = Math.sin(e.facing);
+      draw(e.doorX + ox * 0.5 + lx * 2.6, e.doorZ + oz * 0.5 + lz * 2.6, [lx, lz], e.facing);
+      return;
+    }
+  };
+  beside(/automobile/i, (x, z, [lx, lz], f) => {
+    for (let i = 0; i < 4; i += 1) put('old_tyre', x + lx * i * 0.2, z + lz * i * 0.2, f + Math.PI / 2, ground.heightAt(x, z) + 0.3);
+  });
+  beside(/\bstore\b/i, (x, z, [lx, lz], f) => {
+    for (let c = 0; c < 2; c += 1) for (let h = 0; h < 3 - c; h += 1) put('cement_bag', x + lx * c * 0.5, z + lz * c * 0.5, f + (h % 2 ? 0.08 : -0.05), ground.heightAt(x, z) + h * 0.17);
+  });
 }

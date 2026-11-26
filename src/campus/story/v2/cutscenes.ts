@@ -350,10 +350,11 @@ export const CUTSCENES: Partial<Record<CutsceneId, CutsceneDef>> = {
     shots: [
       {
         dur: 4,
+        // Low beside the guard room, inside the gate (further right is the building behind it).
         path: [
-          { entity: 'gate', off: [7, 1.4, 4], local: true },
-          { entity: 'gate', off: [6.5, 1.2, 5.5], local: true },
-          { entity: 'gate', off: [6, 1.1, 7], local: true },
+          { entity: 'gate', off: [4.4, 1.4, 4], local: true },
+          { entity: 'gate', off: [4.1, 1.2, 5.5], local: true },
+          { entity: 'gate', off: [3.8, 1.1, 7], local: true },
         ],
         look: [{ entity: 'bike', off: [0, 0.8, 0] }, { entity: 'gate', off: [0, 1.5, 0] }],
         ease: 'inOut',

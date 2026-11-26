@@ -3,7 +3,7 @@
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'sprint' | 'jump' | 'interact'
   | 'journal' | 'map' | 'hint' | 'pause' | 'lights' | 'camera' | 'recover' | 'radio' | 'handbrake' | 'crouch' | 'flashlight'
-  | 'aim' | 'fire' | 'reload' | 'holster' | 'inventory' | 'shoulder' | 'nextWeapon' | 'prevWeapon'
+  | 'aim' | 'fire' | 'reload' | 'holster' | 'inventory' | 'shoulder' | 'nextWeapon' | 'prevWeapon' | 'attack'
   | 'weapon1' | 'weapon2' | 'weapon3' | 'weapon4' | 'weapon5' | 'weapon6' | 'weapon7' | 'weapon8';
 
 const BINDINGS: Record<Action, string[]> = {
@@ -27,6 +27,8 @@ const BINDINGS: Record<Action, string[]> = {
   flashlight: ['KeyF'],
   aim: ['MouseRight'],
   fire: ['MouseLeft'],
+  /** Melee (Campus Quest's T-scale): the left button, or F on a trackpad. */
+  attack: ['MouseLeft', 'KeyF'],
   reload: ['KeyR'],
   holster: ['KeyH'],
   inventory: ['Tab'],

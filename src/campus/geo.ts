@@ -206,8 +206,105 @@ function dedupeBuildings(list: BuildingData[]): BuildingData[] {
 
 /** Half-size of the playable square. */
 export const WORLD_HALF = 420;
-/** Where the campus road meets Lamachaur Marg: the main gate on the north side. */
+/** Where the campus road meets Lamachaur Marg, outside the main gate on the north side. */
 export const GATE: Pt = [172.6, -257.3];
+
+/**
+ * The main gate's place: not at the junction but where the gate road crosses the campus wall,
+ * about 22 m in, against the guard room. That room is the small building mapped across the road
+ * there (clearRoads moved it off the carriageway); it is named and furnished as the guard room.
+ */
+export interface GateSite {
+  /** Where the road's centre line crosses the wall line. */
+  x: number;
+  z: number;
+  /** Along the wall line, from the guard room's side to the open side (unit). */
+  ax: number;
+  az: number;
+  /** Across the wall line, into campus (unit). */
+  ix: number;
+  iz: number;
+  /** From the crossing along the wall line: back to the guard room's face, and on to the wall corner. */
+  guard: number;
+  far: number;
+  /** The wall's corners either side (guard side first). */
+  ends: [Pt, Pt];
+  room: BuildingData | null;
+}
+
+export const GATE_SITE: GateSite = findGateSite();
+
+function findGateSite(): GateSite {
+  const near = (p: Pt) => Math.hypot(p[0] - GATE[0], p[1] - GATE[1]) < 1;
+  const road = DATA.lines.find((l) => !l.area && l.pts.length > 1 && (l.kind === 'service' || l.kind === 'residential') && (near(l.pts[0]) || near(l.pts[l.pts.length - 1])));
+  const pts = road ? (near(road.pts[0]) ? road.pts : [...road.pts].reverse()) : [GATE, [0, 0] as Pt];
+  const ring = [...DATA.boundary, DATA.boundary[0]];
+  // The first place the road from the junction meets the wall.
+  let hit: { p: Pt; a: Pt; b: Pt } | null = null;
+  for (let i = 0; i < pts.length - 1 && !hit; i += 1) {
+    for (let j = 0; j < ring.length - 1 && !hit; j += 1) {
+      const p = crossing(pts[i], pts[i + 1], ring[j], ring[j + 1]);
+      if (p) hit = { p, a: ring[j], b: ring[j + 1] };
+    }
+  }
+  if (!hit) {
+    // No wall crossing: at the junction, across the road.
+    const [p0, p1] = pts;
+    const l = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1;
+    const ix = (p1[0] - p0[0]) / l, iz = (p1[1] - p0[1]) / l;
+    return { x: GATE[0], z: GATE[1], ax: -iz, az: ix, ix, iz, guard: 4.8, far: 4.8, ends: [[GATE[0] + iz * 4.8, GATE[1] - ix * 4.8], [GATE[0] - iz * 4.8, GATE[1] + ix * 4.8]], room: null };
+  }
+  const [x, z] = hit.p;
+  let [A, B] = [hit.a, hit.b];
+  const len = Math.hypot(B[0] - A[0], B[1] - A[1]);
+  let ax = (B[0] - A[0]) / len, az = (B[1] - A[1]) / len;
+  // The guard room: a small building standing on the wall line beside the crossing.
+  let room: BuildingData | null = null;
+  let best = Infinity;
+  for (const b of DATA.buildings) {
+    if (Math.abs(polyArea(b.pts)) > 80) continue;
+    const [cx, cz] = centroid(b.pts);
+    const along = (cx - x) * ax + (cz - z) * az;
+    const across = Math.abs(-(cx - x) * az + (cz - z) * ax);
+    const d = Math.hypot(cx - x, cz - z);
+    if (across < 3 && Math.abs(along) < 12 && d < best) {
+      best = d;
+      room = b;
+    }
+  }
+  if (room) {
+    const [cx, cz] = centroid(room.pts);
+    // Keep the guard room on the -a side.
+    if ((cx - x) * ax + (cz - z) * az > 0) {
+      [A, B] = [B, A];
+      ax = -ax;
+      az = -az;
+    }
+    if (!room.name) room.name = 'Guard Room';
+    room.use = 'guard';
+  }
+  let ix = -az, iz = ax;
+  if ((x - GATE[0]) * ix + (z - GATE[1]) * iz < 0) {
+    ix = -ix;
+    iz = -iz;
+  }
+  const toA = Math.hypot(A[0] - x, A[1] - z);
+  const far = Math.hypot(B[0] - x, B[1] - z);
+  const guard = room ? Math.min(toA, ...room.pts.map(([px, pz]) => -((px - x) * ax + (pz - z) * az))) : toA;
+  return { x, z, ax, az, ix, iz, guard, far, ends: [A, B], room };
+}
+
+/** Where segments a-b and c-d cross, if they do. */
+function crossing(a: Pt, b: Pt, c: Pt, d: Pt): Pt | null {
+  const rx = b[0] - a[0], rz = b[1] - a[1];
+  const sx = d[0] - c[0], sz = d[1] - c[1];
+  const den = rx * sz - rz * sx;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((c[0] - a[0]) * sz - (c[1] - a[1]) * sx) / den;
+  const u = ((c[0] - a[0]) * rz - (c[1] - a[1]) * rx) / den;
+  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+  return [a[0] + rx * t, a[1] + rz * t];
+}
 
 export function polyArea(p: Pt[]): number {
   let a = 0;

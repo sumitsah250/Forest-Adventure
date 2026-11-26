@@ -6,6 +6,7 @@
 // of any size and orientation. Big things get one invisible collider each (`solid`), which also
 // reserves their footprint so later `fits` checks keep aisles and doorways clear.
 import type { Furnisher, Kit, Mat, Room, Side } from './kit.ts';
+import { hasProp, type PropId } from '../propModels.ts';
 
 type Ax = 'x' | 'y' | 'z';
 type Wall = 'z0' | 'z1' | 'x0' | 'x1';
@@ -48,6 +49,13 @@ class F {
   }
   get H(): number {
     return this.r.height;
+  }
+
+  /** A Poly Haven model at (x, z), bottom y up, its front toward (dx, dz) of this frame. */
+  prop(id: PropId, x: number, z: number, y: number, dx: number, dz: number): boolean {
+    const du = this.o[2] * dx + this.o[4] * dz;
+    const dv = this.o[3] * dx + this.o[5] * dz;
+    return this.k.prop?.(id, this.U(x, z), this.V(x, z), y, Math.atan2(du, dv)) ?? false;
   }
 
   box(m: Mat, x: number, z: number, y: number, w: number, h: number, d: number): void {
@@ -142,6 +150,8 @@ function guard(r: Room, k: Kit): Kit {
       if (inside(u, v, ax === 'u' ? h / 2 : rr, ax === 'v' ? h / 2 : rr)) k.cyl(m, u, v, y, rad, h, o);
       else WORK_STATS.dropped += 1;
     },
+    // Models: where the kit has them and the spot is in the room (false: the caller draws its own).
+    prop: k.prop && ((id, u, v, y, rot) => inside(u, v, 0, 0) && k.prop!(id, u, v, y, rot)),
   };
 }
 
@@ -344,6 +354,7 @@ function bench(f: F, x: number, z: number, w: number, d: number, top: Mat = 'dar
 
 /** Bench vice on a bench edge; jaws towards +z (dir 1) or -z (dir -1). */
 function vice(f: F, x: number, z: number, dir = 1, y = 0.9): void {
+  if (f.prop('bench_vice_01', x, z, y, 0, dir)) return;
   f.box('machineDark', x, z, y, 0.13, 0.11, 0.22);
   f.box('steel', x, z + dir * 0.12, y + 0.02, 0.17, 0.09, 0.03);
   f.cyl('chrome', x, z + dir * 0.15, y + 0.05, 0.009, 0.26, 'x', 6);
@@ -364,8 +375,10 @@ const viceBench = (w: number, d: number, n: number, top: Mat = 'darkwood'): Item
     pegboard(f, x, z - d / 2, w * 0.85);
   });
 
-const toolChest = (): Item =>
-  item(0.72, 0.48, 1.0, (f, x, z) => {
+const toolChest = (): Item => hasProp('tool_cart')
+  // The rolling tool cart, where the model is in.
+  ? item(1.3, 0.8, 1.0, (f, x, z) => void f.prop('tool_cart', x, z, 0, 0, 1))
+  : item(0.72, 0.48, 1.0, (f, x, z) => {
     f.box('red', x, z, 0.1, 0.72, 0.86, 0.48);
     for (let i = 0; i < 4; i += 1) f.box('chrome', x, z + 0.235, 0.3 + i * 0.17, 0.5, 0.02, 0.012);
     for (const sx of [-0.3, 0.3]) for (const sz of [-0.18, 0.18]) f.cyl('rubber', x + sx, z + sz, 0, 0.045, 0.1, 'y', 6);
@@ -436,6 +449,7 @@ const rack = (w: number, d: number, h: number, fill: Fill, post: Mat = 'metal'):
 /** Stool (not solid). */
 function stool(f: F, x: number, z: number): void {
   if (!f.free(x, z, 0.22)) return;
+  if (f.prop('metal_stool_01', x, z, 0, 0, 1)) return;
   f.cyl('metal', x, z, 0, 0.18, 0.03, 'y', 8);
   f.cyl('metal', x, z, 0.03, 0.025, 0.6, 'y', 6);
   f.cyl('black', x, z, 0.62, 0.17, 0.05, 'y', 10);
@@ -744,7 +758,7 @@ function welding(f: F): void {
     f,
     booths ? () => booth() : (i) => [gasRack(), anvil(), quenchTank(), cupboard('machine')][i % 4],
     booths ? 2.0 : 0.6,
-    (i) => [gasRack(), anvil(), hoodBench(), quenchTank(), gasRack(), cupboard('machine')][i % 6],
+    (i) => [gasRack(), anvil(), hoodBench(), quenchTank(), gasCart(), cupboard('machine')][i % 6],
     0.9,
   );
   if (!booths) return;
@@ -787,6 +801,10 @@ const booth = (): Item =>
   });
 
 /** Oxygen (black) and acetylene (maroon) cylinders chained to the wall. */
+/** Oxygen and acetylene on a trolley (the Poly Haven welding cart), else the wall rack. */
+const gasCart = (): Item =>
+  hasProp('portable_welding_cart') ? item(0.9, 0.7, 1.6, (f, x, z) => void f.prop('portable_welding_cart', x, z, 0, 0, 1)) : gasRack();
+
 const gasRack = (): Item =>
   item(0.95, 0.35, 1.5, (f, x, z) => {
     for (let i = 0; i < 4; i += 1) {

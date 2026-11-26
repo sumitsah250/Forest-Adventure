@@ -101,6 +101,18 @@ export class Player {
   firstPerson = false;
   /** Upper-body flinch when hit (0..1, decays). */
   flinch = 0;
+  /**
+   * Actions (Campus Quest's T-scale swings), all inert by default: a body heading to hold (null:
+   * free) and how fast to turn to it (Infinity: exactly, for a spin), an upper-body turn and
+   * bend, extra crouch, a head target, and how fast the model's clips hand over to the
+   * procedural pose when the action takes the body.
+   */
+  faceYaw: number | null = null;
+  faceRate = 18;
+  torso: { yaw: number; pitch: number; roll: number } | null = null;
+  actionCrouch = 0;
+  actionLook: THREE.Vector3 | null = null;
+  clipFade = 8;
   /** Weapon hold provider (null = free arms). */
   hands: ((a: Animator) => HandTargets | null) | null = null;
   /** Surface override when standing on structures (decks, floors). */
@@ -240,6 +252,12 @@ export class Player {
     this.jumpQueued = true;
   }
 
+  /** A shove (m/s, world x and z): a lunge into a swing, or a knock-back. It fades with the normal acceleration. */
+  push(vx: number, vz: number): void {
+    this.hVel.x += vx;
+    this.hVel.y += vz;
+  }
+
   update(dt: number, input: Input): void {
     this.prevPos.copy(this.position);
     // From the heading as it is now (a script may have set it since the last step: no blend across that).
@@ -275,11 +293,13 @@ export class Player {
 
     // Body heading: toward the direction of travel, or the view when aiming.
     let want = this.facing;
-    if (this.strafe) want = this.yaw;
+    if (this.faceYaw !== null) want = this.faceYaw;
+    else if (this.strafe) want = this.yaw;
     else if (len > 0.1) want = Math.atan2(-wishX, -wishZ);
-    const turnRate = this.strafe ? 18 : this.sprinting ? this.turnRun : this.turnWalk;
+    const turnRate = this.faceYaw !== null ? this.faceRate : this.strafe ? 18 : this.sprinting ? this.turnRun : this.turnWalk;
     const d = angleDelta(this.facing, want);
-    this.facing += d * (1 - Math.exp(-turnRate * dt));
+    if (turnRate === Infinity) this.facing = want;
+    else this.facing += d * (1 - Math.exp(-turnRate * dt));
     this.stepFacing = this.facing;
 
     if (this.grounded) {
@@ -385,14 +405,15 @@ export class Player {
       vel: this.velocity,
       facing: this.renderFacing + Math.PI,
       grounded: this.grounded,
-      crouch: this.crouchT,
+      crouch: Math.max(this.crouchT, this.actionCrouch),
       sprint: this.sprinting,
       aimPitch: this.pitch,
-      aimAmount: Math.max(this.aim, this.hands ? 0.35 : 0),
-      lookAt,
+      aimAmount: Math.max(this.aim, this.hands && !this.torso ? 0.35 : 0),
+      lookAt: lookAt ?? this.actionLook,
       hands: this.hands,
       pose: 'normal',
       flinch: this.flinch,
+      torso: this.torso,
     });
     // The model's own clips while moving empty-handed; weapons, crouching and
     // scripted views stay with the procedural animator (it handles grips and IK).
@@ -400,7 +421,8 @@ export class Player {
       speed: Math.hypot(this.velocity.x, this.velocity.z),
       grounded: this.grounded,
       vy: this.vVel,
-      active: !this.animator.handsActive && this.crouchT < 0.15 && !this.firstPerson,
+      active: !this.animator.handsActive && this.crouchT < 0.15 && this.actionCrouch < 0.15 && !this.firstPerson,
+      fadeOut: this.clipFade,
     });
   }
 

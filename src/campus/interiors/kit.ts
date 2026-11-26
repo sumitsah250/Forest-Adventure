@@ -6,6 +6,8 @@
 // y is height above the room's floor. Nothing they do needs to know where the building is.
 
 import * as THREE from 'three';
+import type { Surface } from '../../render/worldTex.ts';
+import type { PropId } from '../propModels.ts';
 
 /** Material names. Colours and textures are in `palette()`. */
 export type Mat =
@@ -72,6 +74,11 @@ export interface Kit {
   box(mat: Mat, u: number, v: number, y: number, w: number, h: number, d: number, o?: BoxOpts): void;
   /** A cylinder of radius r and length h (see CylOpts for axis and y). */
   cyl(mat: Mat, u: number, v: number, y: number, r: number, h: number, o?: CylOpts): void;
+  /**
+   * A Poly Haven model at (u, v), bottom `y` above the floor, its front turned `rot` from +v (toward +u
+   * is π/2). False when the model isn't loaded: the caller draws its own version.
+   */
+  prop?(id: PropId, u: number, v: number, y: number, rot: number): boolean;
 }
 
 export type Furnisher = (room: Room, k: Kit) => void;
@@ -330,7 +337,33 @@ export function allInteriorMaterials(): THREE.Material[] {
 }
 
 /** Materials whose texture repeats every N metres (others map 0..1 on each face). */
-const METRIC: Partial<Record<Mat, number>> = { floor: 2, tile: 0.9, wood: 1.2, darkwood: 1.2, plywood: 1.2, concrete: 2, brick: 1.2, wall: 3 };
+const METRIC: Partial<Record<Mat, number>> = { floor: 2, tile: 1.2, wood: 1.2, darkwood: 1.2, plywood: 1.2, concrete: 2, brick: 1.8, wall: 3, stair: 1.2 };
+
+/**
+ * Real textures indoors (Poly Haven, loaded by world.ts): terrazzo floors, granite on stairs, counters
+ * and lab benches, brick, and plastered walls that keep their cream paint (the plaster's own tone is
+ * divided out of the colour, its grain and relief kept).
+ */
+export function texturePalette(t: { floor: Surface; tile: Surface; brick: Surface; wall: Surface }): void {
+  const P = palette();
+  const use = (k: Mat, s: Surface, color: THREE.ColorRepresentation, roughness: number, relief = 1) => {
+    const m = P[k] as THREE.MeshStandardMaterial;
+    m.map = s.set.map;
+    m.normalMap = s.set.normalMap;
+    m.normalScale.setScalar(relief);
+    m.roughnessMap = s.set.roughnessMap;
+    m.color.set(color);
+    m.roughness = roughness;
+    m.needsUpdate = true;
+  };
+  use('floor', t.floor, '#ffffff', 0.75, 0.6);
+  use('tile', t.tile, '#ffffff', 0.55);
+  use('stair', t.tile, '#ffffff', 0.7);
+  use('brick', t.brick, '#ffffff', 1);
+  const wall = P.wall as THREE.MeshStandardMaterial;
+  const cream = wall.color.clone().multiplyScalar(1 / Math.max(0.05, t.wall.mean));
+  use('wall', t.wall, cream, 1, 0.5);
+}
 
 // ==================================================================== materials
 

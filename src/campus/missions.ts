@@ -81,7 +81,22 @@ interface Patrol {
   r: number;
   w: number;
   phase: number;
+  /** Diving at the player (its alarm filled): seconds in, and where it started. */
+  dive?: { t: number; from: THREE.Vector3; side: THREE.Vector3 };
 }
+
+function smooth01(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * A spotted drone's dive: this long from leaving its patrol to the zap. It swoops down to chest
+ * height a few metres off (the first DIVE_SWOOP of it), then comes straight in: that last
+ * stretch, within a T-scale's reach, is the window to knock it out.
+ */
+const DIVE_TIME = 1.05;
+const DIVE_SWOOP = 0.55;
 
 export interface MissionResult {
   mission: MissionDef;
@@ -159,6 +174,8 @@ export interface MissionContext {
   bike?: Motorbike;
   /** A step starts (main opens the main gate for the bike chase). */
   onStep?: (st: Step) => void;
+  /** A diving drone's zap lands on the player: effects, the hurt reaction (the heart is taken here). */
+  zap?: (from: THREE.Vector3, to: THREE.Vector3) => void;
 }
 
 /** A chase in progress: distance along the route, and where the target is now. */
@@ -466,7 +483,56 @@ export class Missions {
     for (const k of this.coins) lift(k.obj, 0.9);
   }
 
+  /**
+   * Drones the T-scale could reach now (searchlight patrols, diving or not, and not already
+   * knocked out). A patrol hangs 6 m up: only one diving at you comes within reach.
+   */
+  meleeDrones(out: Drone[]): Drone[] {
+    out.length = 0;
+    for (const pt of this.patrols) if (pt.drone.stun <= 0) out.push(pt.drone);
+    return out;
+  }
+
+  /** Whether a drone is diving at the player right now (the counter is on). */
+  get droneDiving(): boolean {
+    return this.patrols.some((p) => !!p.dive);
+  }
+
+  /**
+   * The T-scale struck a drone. Knocked out mid-dive is the counter: no zap, every alarm
+   * cleared, a reward.
+   */
+  strikeDrone(drone: Drone, dir: THREE.Vector3, power: number): void {
+    const pt = this.patrols.find((p) => p.drone === drone);
+    if (!pt || drone.stun > 0) return;
+    const wasDiving = !!pt.dive;
+    if (pt.dive) {
+      // Carry on from where it is: the knock offset takes over from the dive position.
+      pt.dive = undefined;
+      drone.knock.copy(drone.obj.position).sub(this.tmp.set(drone.ground.x, this.c.ground.heightAt(drone.ground.x, drone.ground.y) + drone.height, drone.ground.y));
+      drone.divePos = null;
+    }
+    drone.strike(dir, power);
+    drone.eyeScale = 1;
+    for (const p of this.patrols) p.drone.alarm = 0;
+    this.alarm = 0;
+    // Knocked out, not slipped away: no "close call" for the alarm dropping.
+    this.closeCall = false;
+    this.c.ui.setSpotted(0);
+    const at = drone.obj.position.clone();
+    if (wasDiving) {
+      const bonus = this.chain(15);
+      this.c.profile.stats.closeCalls += 1;
+      this.c.ui.trick('COUNTER!', `+${bonus}◈`);
+      this.c.reward?.(at, 'medium', bonus);
+    } else this.c.ui.trick('DRONE DOWN!', '');
+  }
+
+  /** The zap that took a heart: back to the edge of the patrol zone a moment later (after the hit has landed). */
+  private repoAfter: { t: number; x: number; z: number; lx: number; lz: number } | null = null;
+
   private clearStep(): void {
+    this.repoAfter = null;
     for (const o of [...this.stepGroup.children]) this.stepGroup.remove(o);
     this.items = [];
     this.coins = [];
@@ -1421,22 +1487,102 @@ export class Missions {
   }
 
   private updateDrones(dt: number, t: number, focus: THREE.Vector3, inKart: boolean): void {
+    // A zap took a heart a moment ago: now back to the edge of the patrol zone.
+    if (this.repoAfter) {
+      this.repoAfter.t -= dt;
+      if (this.repoAfter.t <= 0) {
+        const r = this.repoAfter;
+        this.repoAfter = null;
+        this.c.reposition(r.x, r.z, r.lx, r.lz);
+        return;
+      }
+    }
     let alarm = 0;
+    let diving = this.patrols.find((p) => p.dive) ?? null;
     for (const pt of this.patrols) {
       const a = pt.phase + pt.w * t;
       const x = pt.cx + Math.cos(a) * pt.r;
       const z = pt.cz + Math.sin(a) * pt.r;
       const heading = Math.atan2(-Math.sin(a) * Math.sign(pt.w), Math.cos(a) * Math.sign(pt.w));
-      const inside = Math.hypot(focus.x - x, focus.z - z) < pt.drone.radius + (inKart ? 0.6 : 0);
-      pt.drone.alarm = THREE.MathUtils.clamp(pt.drone.alarm + (inside ? dt * 1.5 : -dt * 0.9), 0, 1);
-      pt.drone.place(x, z, this.c.ground.heightAt(x, z), heading, t);
-      alarm = Math.max(alarm, pt.drone.alarm);
+      const d = pt.drone;
+      const gy = this.c.ground.heightAt(x, z);
+      d.tick(dt);
+      if (pt.dive) {
+        if (this.updateDive(pt, dt, t, focus, x, z, gy)) return;
+        alarm = 1;
+        continue;
+      }
+      // Knocked out by the T-scale: blind until it reboots.
+      const inside = d.stun <= 0 && !this.repoAfter && Math.hypot(focus.x - x, focus.z - z) < d.radius + (inKart ? 0.6 : 0);
+      // While one drone dives the others hold off (one attacker at a time).
+      if (d.stun > 0) d.alarm = 0;
+      else if (!diving) d.alarm = THREE.MathUtils.clamp(d.alarm + (inside ? dt * 1.5 : -dt * 0.9), 0, 1);
+      d.place(x, z, gy, heading, t);
+      alarm = Math.max(alarm, d.alarm);
+      // Alarm full: it dives at you to zap. On foot a well-timed T-scale swing knocks it out first;
+      // in Kalki there is no swinging, so it zaps.
+      if (d.alarm >= 1 && !diving) {
+        const side = new THREE.Vector3(d.obj.position.x - focus.x, 0, d.obj.position.z - focus.z);
+        if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
+        side.normalize();
+        pt.dive = { t: 0, from: d.obj.position.clone(), side };
+        diving = pt;
+        this.c.sound('droneDive');
+      }
     }
     this.alarm = alarm;
     this.c.ui.setSpotted(alarm);
     if (alarm > 0.5) this.bonusFail('unseen');
     this.watchClose(alarm, focus.x, focus.z);
-    // The patrol's centre: the device, or (sweeping drones on a collect step) the nearest item left.
+  }
+
+  /**
+   * One dive: it leaves its patrol, swoops over you and comes in at chest height, eye flashing,
+   * then zaps. True when the zap ended the mission (out of hearts).
+   */
+  private updateDive(pt: Patrol, dt: number, t: number, focus: THREE.Vector3, x: number, z: number, gy: number): boolean {
+    const dv = pt.dive!;
+    const d = pt.drone;
+    dv.t += dt;
+    const f = Math.min(1, dv.t / DIVE_TIME);
+    // It comes from the side it was on: down to chest height three metres off, then straight in
+    // to a metre short of your chest (both follow you if you move).
+    const pos = (d.divePos ??= new THREE.Vector3());
+    const cy = focus.y + 1.35;
+    if (f < DIVE_SWOOP) {
+      // The swoop: a curve from the patrol, over a point above halfway, to the approach point.
+      const e = smooth01(f / DIVE_SWOOP);
+      const u = 1 - e;
+      const ax = focus.x + dv.side.x * 3.2;
+      const az = focus.z + dv.side.z * 3.2;
+      const ctrlY = Math.max(dv.from.y, cy) + 0.8;
+      pos.set(
+        u * u * dv.from.x + 2 * u * e * ((dv.from.x + ax) / 2) + e * e * ax,
+        u * u * dv.from.y + 2 * u * e * ctrlY + e * e * (cy + 0.25),
+        u * u * dv.from.z + 2 * u * e * ((dv.from.z + az) / 2) + e * e * az,
+      );
+    } else {
+      // The lunge: speeding up straight at you.
+      const g = (f - DIVE_SWOOP) / (1 - DIVE_SWOOP);
+      const k = 3.2 - 2.15 * g * g;
+      pos.set(focus.x + dv.side.x * k, cy + 0.25 * (1 - g), focus.z + dv.side.z * k);
+    }
+    d.alarm = 1;
+    // The eye flashes faster as it closes in.
+    d.eyeScale = Math.sin(t * (14 + 30 * f)) > 0 ? 1.8 : 0.6;
+    d.place(x, z, gy, Math.atan2(focus.x - pos.x, focus.z - pos.z), t);
+    if (f < 1) return false;
+    // The zap: a heart gone, and it climbs back to its patrol.
+    const from = pos.clone();
+    pt.dive = undefined;
+    d.knock.copy(pos).sub(this.tmp.set(x, gy + d.height, z));
+    d.divePos = null;
+    d.eyeScale = 1;
+    for (const p of this.patrols) p.drone.alarm = 0;
+    this.c.zap?.(from, new THREE.Vector3(focus.x, focus.y + 1.2, focus.z));
+    if (this.loseHeart('Spotted by a drone!')) return true;
+    // Back to the edge of the patrol zone (the device, or the nearest item left), on the side the
+    // player came from, once the hit has been seen.
     let s: Spot | null = this.device?.spot ?? null;
     if (!s) {
       let best = Infinity;
@@ -1448,17 +1594,15 @@ export class Missions {
         }
       }
     }
-    if (alarm >= 1 && s) {
-      for (const pt of this.patrols) pt.drone.alarm = 0;
-      if (this.loseHeart('Spotted by a drone!')) return;
-      // Back to the edge of the patrol zone, on the side the player came from.
+    if (s) {
       let dx = focus.x - s.x;
       let dz = focus.z - s.z;
       const l = Math.hypot(dx, dz) || 1;
       dx /= l;
       dz /= l;
-      this.c.reposition(s.x + dx * 26, s.z + dz * 26, s.x, s.z);
+      this.repoAfter = { t: 0.8, x: s.x + dx * 26, z: s.z + dz * 26, lx: s.x, lz: s.z };
     }
+    return false;
   }
 
   /**

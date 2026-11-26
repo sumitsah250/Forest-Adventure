@@ -8,6 +8,7 @@
 // quarter turns are used, so nothing depends on which way the building's axes are handed.
 
 import type { Furnisher, Kit, Mat, Room, Side } from './kit.ts';
+import type { PropId } from '../propModels.ts';
 
 const EPS = 1e-6;
 
@@ -82,6 +83,14 @@ class Frame {
 
   uv(f: number, x: number): [number, number] {
     return [this.ou + f * this.fu + x * this.xu, this.ov + f * this.fv + x * this.xv];
+  }
+
+  /** A Poly Haven model at (f, x), bottom y above the floor, its front facing (df, dx) of this frame. */
+  prop(id: PropId, f: number, x: number, y: number, df: number, dx: number): boolean {
+    const [u, v] = this.uv(f, x);
+    const du = df * this.fu + dx * this.xu;
+    const dv = df * this.fv + dx * this.xv;
+    return this.c.k.prop?.(id, u, v, y, Math.atan2(du, dv)) ?? false;
   }
 
   local(u: number, v: number): { f: number; x: number } {
@@ -273,6 +282,13 @@ class Obj {
     if (!this.fits(a, b, sa, sb)) return false;
     this.reserve(a, b, sa, sb, h);
     return true;
+  }
+
+  /** A Poly Haven model at (a, b) of this one, bottom y up, facing this one's way turned `turn` quarter turns. */
+  prop(id: PropId, a: number, b: number, y: number, turn = 0): boolean {
+    const [f, x] = this.pt(a, b);
+    const [df, dx] = FACE[(this.dir + turn) % 4];
+    return this.F.prop(id, f, x, y, df, dx);
   }
 
   /** A thing at (a, b) of this one, turned `turn` quarter turns from this one's facing. */
@@ -586,7 +602,12 @@ function fans(F: Frame, spacing = 3.6, cap = 12): void {
     if (nx >= nf) nx -= 1;
     else nf -= 1;
   }
-  for (let i = 0; i < nf; i += 1) for (let j = 0; j < nx; j += 1) fan(F, (F.D * (i + 0.5)) / nf, -F.W / 2 + (F.W * (j + 0.5)) / nx);
+  for (let i = 0; i < nf; i += 1) for (let j = 0; j < nx; j += 1) {
+    const f = (F.D * (i + 0.5)) / nf;
+    const x = -F.W / 2 + (F.W * (j + 0.5)) / nx;
+    // The ceiling fan model, hung from the ceiling (its own drawn fan where the model is missing).
+    if (!F.prop('ceiling_fan', f, x, F.H, 1, 0)) fan(F, f, x);
+  }
 }
 
 /** A ceiling projector at (f, x), lens toward the front. */
@@ -660,6 +681,12 @@ const classroom: Furnisher = (room, k) => {
   grid(F, { f0: (platform ? pd : 1.6) + 0.8, f1: D - 1.0, w: uw, d: ud, pitch: 1.2, gap: 0.1, side: 0.65, aisle: 0.95, block: uw * 2 + 0.1 }, (f, x) => {
     const o = at(F, f, x, 0);
     F.reserve(f, x, uw, ud, 0.76);
+    // Two school desks with their chairs behind, where the models are in.
+    if (o.prop('SchoolDesk_01', 0.18, -uw / 4, 0) && o.prop('SchoolDesk_01', 0.18, uw / 4, 0)) {
+      o.prop('SchoolChair_01', -0.3, -uw / 4, 0);
+      o.prop('SchoolChair_01', -0.3, uw / 4, 0);
+      return;
+    }
     o.box('wood', ud / 2 - 0.2, 0, 0.72, 0.4, 0.035, uw);
     o.box('wood', ud / 2 - 0.02, 0, 0.42, 0.02, 0.3, uw - 0.06);
     o.box('wood', -(ud / 2 - 0.15), 0, 0.43, 0.3, 0.04, uw);
@@ -894,6 +921,7 @@ const scienceLab: Furnisher = (room, k) => {
     demo.box('wood', 0.1, 0, 0, 0.7, 0.86, dl - 0.1);
     demo.box('black', 0.1, 0, 0.86, 0.75, 0.04, dl);
     apparatus(demo.sub(0.1, 0), kind, 0.9, dl - 0.6);
+    demo.prop('industrial_microscope', 0.1, dl / 2 - 0.3, 0.9);
     stool(demo.sub(-0.5, 0), 'wood', 0.66);
   }
   const L = F.wall('left');
@@ -992,6 +1020,8 @@ const electronicsLab: Furnisher = (room, k) => {
     for (const s of [-1, 1]) o.box('metal', 0.3, s * 0.88, 0, 0.66, 0.74, 0.04);
     o.box('wood', 0.52, 0, 1.12, 0.26, 0.03, 1.7);
     for (const s of [-1, 1]) o.box('metal', 0.62, s * 0.8, 0.78, 0.04, 0.34, 0.04);
+    o.prop('circuit_board', 0.2, 0.05, 0.78);
+    o.prop('retro_multimeter', 0.18, 0.62, 0.78);
     // Oscilloscope and power supply on the shelf, breadboard and meter on the bench.
     o.box('cream', 0.52, -0.45, 1.15, 0.26, 0.18, 0.34);
     o.box('screen', 0.388, -0.5, 1.19, 0.004, 0.1, 0.15);
@@ -1227,6 +1257,11 @@ const office: Furnisher = (room, k) => {
   // Steel almirahs and a bookshelf along the front wall.
   const na = F.run(0.9, 0.45, ch, Math.max(1, Math.min(4, Math.floor(W / 2))), corners, (o) => almirah(o, 0.9, ch));
   F.run(1.0, 0.35, ch, W > 3.5 ? 1 : 0, middle, (o) => bookshelf(o, 1.0, 0.35, ch));
+  for (const wl of ['left', 'right'] as const) {
+    const G = F.wall(wl);
+    if (G.run(1.15, 0.5, 1.55, 1, towardBack(F, G), (o) => void o.prop('drawer_cabinet', 0, 0, 0))) break;
+  }
+  inCorner(F, 0.7, true, (o) => void o.prop('potted_plant_02', 0, 0, 0));
   // Desks, each with a computer and a chair, the staff facing the door.
   const f0 = na ? 1.4 : 0.6;
   const placed = grid(F, { f0, f1: D - 1.1, w: 1.4, d: 1.35, pitch: 2.0, gap: 0.9, side: 0.75, aisle: 1.0, block: 3.0, clear: 0.7 }, (f, x) => {
@@ -1235,7 +1270,7 @@ const office: Furnisher = (room, k) => {
     desk(o.sub(0.32, 0), 0.7, 1.3);
     monitor(o, 0.52, -0.2, 0.76);
     keyboard(o, 0.3, -0.2, 0.76);
-    o.box('paper', 0.35, 0.42, 0.76, 0.3, 0.04 + F.rand() * 0.1, 0.24);
+    if (!o.prop('clipboard', 0.35, 0.42, 0.76)) o.box('paper', 0.35, 0.42, 0.76, 0.3, 0.04 + F.rand() * 0.1, 0.24);
     if (F.rand() < 0.6) o.box(pick(F, ['blue', 'red', 'yellow'] as const), 0.5, 0.35, 0.76, 0.26, 0.05, 0.33);
     officeChair(o.sub(-0.32, 0), 'black');
   });
@@ -1473,8 +1508,9 @@ const library: Furnisher = (room, k) => {
       o.box('darkwood', 0, 0, 1.1, 0.5, 0.03, 0.9);
     })) break;
   }
-  // Books all along the front wall.
-  F.run(1.0, 0.35, sh, Math.floor(W / 1.02), corners, (o) => bookshelf(o, 1.0, 0.35, sh));
+  // Books all along the front wall: the worn wooden shelves where there is height for them.
+  if (sh >= 2.05) F.run(1.4, 0.6, 2.06, Math.floor(W / 1.42), corners, (o) => void (o.prop('wooden_bookshelf_worn', 0, 0, 0) || bookshelf(o, 1.4, 0.6, sh)));
+  else F.run(1.0, 0.35, sh, Math.floor(W / 1.02), corners, (o) => bookshelf(o, 1.0, 0.35, sh));
   // Rows of double stacks in the front part, reading tables in the back part.
   const split = D >= 9 ? D * 0.55 : D >= 6 ? D * 0.45 : 0;
   if (split > 0) {

@@ -4,6 +4,7 @@
 
 import { DATA, WORLD_HALF, centroid } from './geo.ts';
 import { shuffled, type Question } from './questions.ts';
+import '../fonts/fonts.css';
 import { installButton } from '../pwa.ts';
 import { isEnabled } from '../games.ts';
 import type { ModalHost } from './minigames.ts';
@@ -30,6 +31,19 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''):
   if (html) e.innerHTML = html;
   return e;
 };
+
+let titleWasOpened = false;
+/** Whether the title screen has been opened (past "Press any key") in this tab; `set` records that it has. */
+function titleOpened(set = false): boolean {
+  if (set) titleWasOpened = true;
+  try {
+    if (set) sessionStorage.setItem('campus-title-opened', '1');
+    return titleWasOpened || sessionStorage.getItem('campus-title-opened') === '1';
+  } catch {
+    // Storage blocked: remember it for this page only.
+    return titleWasOpened;
+  }
+}
 
 function esc(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -861,35 +875,48 @@ export class CampusUI implements ModalHost {
     graphics?: GraphicsPick;
   }): void {
     const ov = this.open('cq-overlay--title');
-    const box = el('div', 'cq-title');
-    box.innerHTML = `
-      <div class="cq-title__studio">Sumix Developers presents</div>
-      <div class="cq-title__name">CAMPUS QUEST</div>
-      <div class="cq-title__sub">${esc((STORY_CHOICES.find((c) => c.v === STORY_VERSION)?.name ?? '').toUpperCase())}</div>
-      <div class="cq-title__place">IOE Pashchimanchal Campus · Lamachaur, Pokhara</div>
-      <p class="cq-title__blurb">${STORY_BLURB}</p>
-      ${o.profileLine ? `<div class="cq-title__profile">${o.profileLine}</div>` : ''}
-      ${o.daily ? `<div class="cq-daily">${o.daily}</div>` : ''}
-      ${o.goals.length ? `<div class="cq-goals cq-goals--mini"><b>Today</b>${o.goals.map((g) => `<span class="${g.done ? 'done' : ''}">${g.done ? '✓' : `${g.progress}/${g.target}`} ${esc(g.text)}</span>`).join('')}</div>` : ''}`;
-    // Story picker: both stories are playable; picking the other one reloads into it.
+    // Once per visit the title opens like a film (the bars part over the campus) and waits for a key or a tap;
+    // after that (back from a menu, or the reload after picking a story) the menu is open straight away.
+    const splash = !titleOpened() && !DEMO_MODE && !new URLSearchParams(location.search).has('test');
+    ov.classList.add(splash ? 'is-splash' : 'is-open');
+    const touch = document.body.classList.contains('is-touch');
+    ov.innerHTML = `
+      ${splash ? '<div class="cq-shutter cq-shutter--top"></div><div class="cq-shutter cq-shutter--bottom"></div>' : ''}
+      <header class="cq-lbar cq-lbar--top">
+        <span class="cq-lbar__studio">Sumix Developers presents</span>
+        ${o.profileLine ? `<span class="cq-lbar__profile">${o.profileLine}</span>` : ''}
+      </header>
+      <footer class="cq-lbar cq-lbar--bottom">
+        <span class="cq-lbar__start">${touch ? 'Tap to start' : 'Press any key to start'}</span>
+        <span class="cq-lbar__credit">Campus map © OpenStreetMap contributors (ODbL) · Footprints © Microsoft (ODbL) · Elevation: SRTM · The story is fictional; campus officials appear by name as a tribute, in friendly roles only, and the campus has not endorsed this fan game</span>
+      </footer>`;
+    const box = el('div', 'cq-lobby');
+    const brand = el('div', 'cq-lobby__brand', `
+      <h1 class="cq-lobby__name">Campus Quest</h1>
+      <div class="cq-lobby__story">${esc(STORY_CHOICES.find((c) => c.v === STORY_VERSION)?.name ?? '')}</div>
+      <div class="cq-lobby__place">IOE Pashchimanchal Campus, Lamachaur, Pokhara</div>
+      <p class="cq-lobby__blurb cq-lobby__more">${STORY_BLURB}</p>
+      ${o.daily ? `<div class="cq-daily cq-lobby__more">${o.daily}</div>` : ''}
+      ${o.goals.length ? `<div class="cq-goals cq-goals--mini cq-lobby__more"><b>Today</b>${o.goals.map((g) => `<span class="${g.done ? 'done' : ''}">${g.done ? '✓' : `${g.progress}/${g.target}`} ${esc(g.text)}</span>`).join('')}</div>` : ''}`);
+    // Choose your story: both are playable; picking the other one reloads into it.
     if (!DEMO_MODE) {
-      const pick = el('div', 'cq-story-pick');
+      const pick = el('div', 'cq-stories cq-lobby__more');
       pick.setAttribute('role', 'radiogroup');
       pick.setAttribute('aria-label', STORY_PICK);
-      pick.append(el('div', 'cq-story-pick__label', esc(STORY_PICK)));
-      const row = el('div', 'cq-story-pick__row');
+      pick.append(el('div', 'cq-stories__label', esc(STORY_PICK)));
+      const row = el('div', 'cq-stories__row');
       for (const c of STORY_CHOICES) {
         const on = c.v === STORY_VERSION;
-        const b = el('button', `cq-story-pick__opt${on ? ' on' : ''}`, `<b>${esc(c.name)}</b><small>${esc(c.tag)}</small>`);
+        const b = el('button', `cq-story${on ? ' on' : ''}`, `<span class="cq-story__art" style="background-image: url('${c.art}')"></span><span class="cq-story__body"><b>${esc(c.name)}</b><small>${esc(c.tag)}</small><em>${on ? 'Now playing' : 'Play this story'}</em></span>`);
         b.setAttribute('role', 'radio');
         b.setAttribute('aria-checked', String(on));
         if (!on) b.onclick = () => chooseStory(c.v);
         row.append(b);
       }
       pick.append(row);
-      box.append(pick);
+      brand.append(pick);
     }
-    if (o.graphics) box.append(graphicsPicker(o.graphics));
+    const side = el('div', 'cq-lobby__side cq-lobby__more');
     const menu = el('div', 'cq-menu');
     if (o.continueLabel) {
       const c = el('button', 'cq-btn cq-btn--primary', `Continue <small>${esc(o.continueLabel)}</small>`);
@@ -928,9 +955,30 @@ export class CampusUI implements ModalHost {
     back.href = './forest.html';
     if (isEnabled('forest')) menu.append(back);
     menu.append(installButton('cq-btn'));
-    box.append(menu, el('div', 'cq-controls', CONTROLS));
-    box.append(el('div', 'cq-title__credit', 'Campus map © OpenStreetMap contributors (ODbL) · Footprints © Microsoft (ODbL) · Elevation: SRTM · The story is fictional; campus officials appear by name as a tribute, in friendly roles only, and the campus has not endorsed this fan game'));
-    ov.append(box);
+    // The entries come in one after another as the menu opens.
+    [...menu.children].forEach((b, i) => (b as HTMLElement).style.setProperty('--i', String(i)));
+    side.append(menu);
+    if (o.graphics) side.append(graphicsPicker(o.graphics));
+    side.append(el('div', 'cq-controls', CONTROLS));
+    box.append(brand, side);
+    (ov.querySelector('.cq-lbar--bottom') as HTMLElement).before(box);
+
+    if (splash) {
+      const start = (byKey: boolean) => {
+        if (!ov.classList.contains('is-splash')) return;
+        titleOpened(true);
+        ov.classList.replace('is-splash', 'is-open');
+        this.keyHandler = null;
+        // From the keyboard, the next key goes straight to the first entry (Continue or Start).
+        if (byKey) (menu.querySelector('.cq-btn--primary') as HTMLElement | null)?.focus({ preventScroll: true });
+      };
+      ov.addEventListener('click', () => start(false));
+      this.keyHandler = (e) => {
+        if (e.repeat || e.key === 'Tab' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
+        e.preventDefault();
+        start(true);
+      };
+    }
   }
 
   pause(o: { onResume: () => void; onMap: () => void; onRestart: (() => void) | null; onMissions: () => void; onGarage: (() => void) | null; onProgress: () => void; onRadioLog: () => void; onBoard?: (() => void) | null; boardLabel?: string; onMinis?: (() => void) | null; minisLabel?: string; onTitle: () => void; graphics?: GraphicsPick }): void {
@@ -1342,6 +1390,7 @@ const CONTROLS = `
     <tr><td><kbd>Space</kbd></td><td>Jump · Kalki: hold while turning to drift, let go for a mini-turbo</td></tr>
     <tr><td><kbd>E</kbd></td><td>Talk / use / pick up / get in and out of Kalki</td></tr>
     <tr><td><kbd>K</kbd></td><td>Call Kalki to you</td></tr>
+    <tr><td><kbd>Left click</kbd> · <kbd>F</kbd></td><td>Swing your T-scale: tap for a three-hit combo, keep holding to charge a spin, in the air to smash down. Hit a diving drone to knock it out</td></tr>
     <tr><td><kbd>1</kbd>–<kbd>6</kbd></td><td>Answer / pick in puzzles (or click)</td></tr>
     <tr><td><kbd>M</kbd> · <kbd>G</kbd></td><td>Campus map · Garage</td></tr>
     <tr><td><kbd>Hold R</kbd></td><td>Flip Kalki back onto its wheels</td></tr>

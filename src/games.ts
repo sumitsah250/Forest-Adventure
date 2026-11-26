@@ -10,14 +10,14 @@ export interface GameEntry {
   icon: string;
   tag: string;
   blurb: string;
-  /** Install page: the story's name, where it is set and a longer intro. */
+  /** Install page: a line under the title, where it is set and a longer intro. */
   story?: string;
   place?: string;
   intro?: string;
   /** Install page: the in-game trailer filmed by `npm run trailer` (files under public/). */
   trailer?: Trailer;
-  /** Install page: moments of the story on a timeline, each with a still from the trailer. */
-  beats?: StoryBeat[];
+  /** Install page: one story's night on a timeline, each moment with a still from the trailer. */
+  night?: { title: string; intro: string; beats: StoryBeat[] };
   /** Files (or folders, ending in "/") under public/ that the game loads, including ones loaded mid-game. */
   assets: string[];
 }
@@ -51,10 +51,10 @@ export const GAMES: GameEntry[] = [
     name: 'Campus Quest',
     icon: 'icons/campus-512.png',
     tag: 'Story · Dune buggy · Puzzles',
-    blurb: 'Blackout at WRC: the campus AI has locked IOE Pashchimanchal. One night, sixteen missions and a dune buggy called Kalki.',
-    story: 'Blackout at WRC',
+    blurb: 'The campus AI has locked IOE Pashchimanchal. One night, two stories and a dune buggy called Kalki.',
+    story: 'Two stories, one night',
     place: 'IOE Pashchimanchal Campus, Lamachaur, Pokhara',
-    intro: 'The night before the tech fest, the campus AI locks every gate and seizes the exam server. Drive Kalki, crack puzzles, dodge drones and find who did it before the paper leaks at 9 AM.',
+    intro: 'The night before the tech fest, the campus AI locks every gate. Drive Kalki, crack puzzles, dodge drones and find who did it before the exam paper leaks. Play the original, Lockdown Night, or the new story, Blackout at WRC.',
     // Filmed in the game itself; re-film with `npm run trailer` after map or lighting changes.
     trailer: {
       video: `${TRAILER}campus-trailer.webm`,
@@ -66,26 +66,41 @@ export const GAMES: GameEntry[] = [
         { shot: 'dusk', clock: '6:52 PM', line: 'MITRA, the campus AI, cuts the power and locks every gate.', still: `${TRAILER}still-dusk.webp` },
         { shot: 'storm', clock: '8:20 PM', line: 'Then the monsoon breaks.', still: `${TRAILER}still-storm.webp` },
         { shot: 'chase', clock: '10:10 PM', line: 'And MITRA says it was you.', still: `${TRAILER}still-chase.webp` },
-        { shot: 'sunrise', clock: '5:20 AM', line: 'Find who did it before the exam paper leaks at 9 AM.', still: `${TRAILER}still-sunrise.webp` },
+        { shot: 'sunrise', clock: '5:20 AM', line: 'Find who did it before the exam paper leaks.', still: `${TRAILER}still-sunrise.webp` },
       ],
     },
     // Missions from Story 2 (src/campus/story/v2): their clock, title, location and brief.
-    beats: [
-      { clock: '6:52 PM', sky: 'dusk', title: 'Lights Out', place: 'Research and Innovation Centre', text: 'Blackout across campus. Drones in the corridors, and MITRA says it was you.', still: `${TRAILER}still-dusk.webp`, alt: 'The campus from the air as the sun goes down, the hills behind it' },
-      { clock: '7:10 PM', sky: 'dusk', title: 'Pit Stop', place: 'Automobile Workshop II', text: 'Fuel up Kalki, then beat the drones to the Power House.', still: `${TRAILER}still-kalki.webp`, alt: 'Kalki, a black dune buggy with four round lamps, on the football ground at sunset' },
-      { clock: '8:20 PM', sky: 'night', title: 'Landslide', place: 'WRC Parapet', text: 'The monsoon breaks and the hill starts sliding. Sandbags, now.', still: `${TRAILER}still-storm.webp`, alt: 'Rain over the dark campus at night, the mountains behind' },
-      { clock: '10:10 PM', sky: 'night', title: 'Runaway Drone', place: 'East Ring Road', text: 'Catch the drone. Floor it.', still: `${TRAILER}still-chase.webp`, alt: 'Kalki’s headlights on a wet campus road at night, the main gate ahead' },
-      { clock: '5:20 AM', sky: 'dawn', title: 'Before Sunrise', place: 'Exam Section', text: 'Firewall, modules, one last chase. Then sunrise over Machhapuchhre.', still: `${TRAILER}still-sunrise.webp`, alt: 'Sunrise over the campus and the Annapurna range' },
-    ],
+    night: {
+      title: 'One night on campus',
+      intro: 'Blackout at WRC, mission by mission: from the blackout at 6:52 PM to sunrise over Machhapuchhre. Clear your name before the exam paper leaks at 6 AM.',
+      beats: [
+        { clock: '6:52 PM', sky: 'dusk', title: 'Lights Out', place: 'Research and Innovation Centre', text: 'Blackout across campus. Drones in the corridors, and MITRA says it was you.', still: `${TRAILER}still-dusk.webp`, alt: 'The campus from the air as the sun goes down, the hills behind it' },
+        { clock: '7:10 PM', sky: 'dusk', title: 'Pit Stop', place: 'Automobile Workshop II', text: 'Fuel up Kalki, then beat the drones to the Power House.', still: `${TRAILER}still-kalki.webp`, alt: 'Kalki, a black dune buggy with four round lamps, on the football ground at sunset' },
+        { clock: '8:20 PM', sky: 'night', title: 'Landslide', place: 'WRC Parapet', text: 'The monsoon breaks and the hill starts sliding. Sandbags, now.', still: `${TRAILER}still-storm.webp`, alt: 'Rain over the dark campus at night, the mountains behind' },
+        { clock: '10:10 PM', sky: 'night', title: 'Runaway Drone', place: 'East Ring Road', text: 'Catch the drone. Floor it.', still: `${TRAILER}still-chase.webp`, alt: 'Kalki’s headlights on a wet campus road at night, the main gate ahead' },
+        { clock: '5:20 AM', sky: 'dawn', title: 'Before Sunrise', place: 'Exam Section', text: 'Firewall, modules, one last chase. Then sunrise over Machhapuchhre.', still: `${TRAILER}still-sunrise.webp`, alt: 'Sunrise over the campus and the Annapurna range' },
+      ],
+    },
     assets: [
       'assets/models/player/survivor.glb',
       // Sumit, the story's villain (src/campus/story).
       'assets/models/player/sumit_character.glb',
       // Kalki, the dune buggy (src/campus/kart.ts).
       'assets/models/kalki/kalki.glb',
+      // Sumit's motorbike and the Vintage Motorbike display (src/campus/bikeModel.ts).
+      'assets/models/bike/bike.glb',
+      // Furniture, lab and workshop kit, bins, lamps and the like (src/campus/propModels.ts PROP_IDS; decision 58).
+      ...['SchoolDesk_01', 'SchoolChair_01', 'standing_chalkboard_01', 'ceiling_fan', 'wooden_bookshelf_worn', 'drawer_cabinet', 'old_bed_frame',
+        'industrial_microscope', 'retro_multimeter', 'circuit_board', 'metal_stool_01', 'bench_vice_01', 'tool_cart', 'cement_bag', 'old_tyre',
+        'clipboard', 'pot_enamel_01', 'planter_pot_clay', 'plastic_monobloc_chair_01', 'round_wooden_table_01', 'metal_trash_can',
+        'street_lamp_01', 'flood_lights', 'WetFloorSign_01', 'security_camera_01', 'water_manhole_cover', 'potted_plant_02',
+        'portable_welding_cart', 'cardboard_box_01'].map((s) => `assets/models/${s}/${s}.glb`),
       // The drone survey's ground photo and surface classes (src/campus/scanGround.ts). Without them
       // the installed app, offline, fell back to the unsurveyed ground and randomly planted trees.
       'assets/campus/',
+      // The title screen's story cards (src/campus/story.ts STORY_CHOICES).
+      'assets/trailer/still-gate.webp',
+      'assets/trailer/still-storm.webp',
       // Mission props (src/campus/actors.ts).
       'assets/models/binder_notebook/',
       'assets/models/metal_toolbox/',
@@ -96,7 +111,9 @@ export const GAMES: GameEntry[] = [
       'assets/textures/pine_bark/',
       'assets/textures/bark_brown_02/',
       'assets/textures/concrete_floor_worn_001/',
-      'assets/textures/corrugated_iron_02/',
+      // Roads, paths, walls, roofs and floors (src/campus/world.ts surfaces; decision 57).
+      ...['asphalt_02', 'concrete_pavers', 'painted_concrete', 'plastered_wall_03', 'worn_cracked_plaster', 'yellow_plaster', 'peeling_painted_wall',
+        'white_plaster_rough_01', 'corrugated_iron', 'painted_worn_brick', 'brick_wall_02', 'terrazzo_tiles', 'granite_tile'].map((s) => `assets/textures/${s}/`),
     ],
   },
   {

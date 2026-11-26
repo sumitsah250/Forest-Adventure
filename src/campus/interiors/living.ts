@@ -9,6 +9,7 @@
 // axis-aligned and every footprint is exact; nothing is ever drawn outside the clear rectangle.
 
 import type { Furnisher, Kit, Mat, Room, Side } from './kit.ts';
+import { hasProp, type PropId } from '../propModels.ts';
 
 const EPS = 0.004;
 const SIDES: Side[] = ['u0', 'u1', 'v0', 'v1'];
@@ -159,6 +160,12 @@ class F {
 
   uv(x: number, z: number): [number, number] {
     return [this.ou + x * this.xu + z * this.zu, this.ov + x * this.xv + z * this.zv];
+  }
+
+  /** A Poly Haven model at (x, z), bottom y up, its front toward (dx, dz) of this frame. */
+  prop(id: PropId, x: number, z: number, y: number, dx: number, dz: number): boolean {
+    const [u, v] = this.uv(x, z);
+    return this.k.prop?.(id, u, v, y, Math.atan2(dx * this.xu + dz * this.zu, dx * this.xv + dz * this.zv)) ?? false;
   }
 
   /** Room point back to local (x, z). */
@@ -494,9 +501,12 @@ function cot(f: F, R: () => number, o: CotO): void {
   const L = o.len ?? 1.9;
   const D = o.wid ?? 0.9;
   f.solid(0, 0, L, 0.45, D);
-  f.box(o.frame, 0, 0, 0.27, L, 0.06, D);
-  f.box(o.frame, -L / 2 + 0.02, 0, 0, 0.04, 0.85, D);
-  f.box(o.frame, L / 2 - 0.02, 0, 0, 0.04, 0.6, D);
+  // The old iron bed frame where the model is in (its length along x), the drawn one otherwise.
+  if (!f.prop('old_bed_frame', 0, 0, 0, 1, 0)) {
+    f.box(o.frame, 0, 0, 0.27, L, 0.06, D);
+    f.box(o.frame, -L / 2 + 0.02, 0, 0, 0.04, 0.85, D);
+    f.box(o.frame, L / 2 - 0.02, 0, 0, 0.04, 0.6, D);
+  }
   f.box('mattress', 0, 0, 0.33, L - 0.08, 0.12, D - 0.04);
   f.box('pillow', -L / 2 + 0.28, 0, 0.45, 0.34, 0.1, D * 0.62);
   if (o.messy) f.box(o.blanket, 0.2, 0, 0.45, L * 0.55, 0.05, D - 0.2, { rot: (R() - 0.5) * 0.2 });
@@ -607,6 +617,7 @@ function clock(W: Wall, a: number, y: number): void {
 /** A ceiling fan hanging from `top`. */
 function fan(f: F, x: number, z: number, top: number, span: number): void {
   if (top < 2.45 || span < 0.6) return;
+  if (f.prop('ceiling_fan', x, z, top, 0, 1)) return;
   const y = Math.min(top - 0.4, 2.75);
   f.cyl('white', x, z, y + 0.08, 0.013, top - y - 0.08, { seg: 8 });
   f.cyl('white', x, z, y, 0.09, 0.09, { seg: 10 });
@@ -1001,7 +1012,7 @@ const kitchen: Furnisher = (r, k) => {
     W.box('black', sa, 0.32, 0.85, 0.62, 0.07, 0.36);
     W.cyl('steel', sa - 0.15, 0.32, 0.92, 0.08, 0.02, { seg: 10 });
     W.cyl('steel', sa + 0.15, 0.32, 0.92, 0.08, 0.02, { seg: 10 });
-    if (R() < 0.7) W.cyl('steel', sa - 0.15, 0.32, 0.94, 0.11, 0.18, { seg: 10 });
+    if (R() < 0.7 && !W.prop('pot_enamel_01', sa - 0.15, 0.32, 0.94, 0, 1)) W.cyl('steel', sa - 0.15, 0.32, 0.94, 0.11, 0.18, { seg: 10 });
     if (R() < 0.6) W.cyl('black', sa + 0.15, 0.32, 0.94, 0.13, 0.06, { seg: 10 });
     W.cyl('red', sa, 0.3, 0, 0.15, 0.55, { seg: 10 });
     W.cyl('red', sa, 0.3, 0.55, 0.07, 0.08, { seg: 8 });
@@ -1158,6 +1169,7 @@ const washroom: Furnisher = (r, k) => {
       mug(f, pick(R, PLASTIC), 0.15, 0.05);
     }, i ? 'end' : 'start');
   }
+  if (hasProp('WetFloorSign_01') && R() < 0.4) place(rest, 0.4, 0.4, 0.6, (f) => void f.prop('WetFloorSign_01', 0, 0, 0, 0, 1), 'mid');
 };
 
 /** A wash basin on its pedestal with a tap (frame at the basin centre, back to the wall). */
@@ -1659,6 +1671,11 @@ function chairStack(f: F, mat: Mat, n: number): void {
 /** A heap of cardboard cartons. */
 function cartons(f: F, R: () => number): void {
   f.solid(0, 0, 1.0, 0.5, 0.6);
+  if (f.prop('cardboard_box_01', -0.24, 0, 0, 0, 1)) {
+    f.prop('cardboard_box_01', 0.24, -0.02, 0, R() < 0.5 ? 0.1 : -0.1, 1);
+    if (R() < 0.7) f.prop('cardboard_box_01', -0.2, 0.02, 0.33, R() - 0.5, 1);
+    return;
+  }
   f.box('plywood', -0.25, 0, 0, 0.48, 0.42, 0.55);
   f.box('plywood', 0.25, -0.02, 0, 0.46, 0.36 + R() * 0.12, 0.5);
   f.box('plywood', -0.22, 0.02, 0.42, 0.4, 0.3, 0.42);

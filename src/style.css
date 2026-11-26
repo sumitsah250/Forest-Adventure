@@ -365,6 +365,8 @@ input[type='checkbox'] { width: 18px; height: 18px; accent-color: #c9b98a; }
 .tc-btn.on span { color: var(--accent); }
 .tc-fire { background: rgba(120, 38, 22, 0.5); border-color: rgba(230, 140, 110, 0.55); }
 .tc-fire.down { background: rgba(190, 64, 36, 0.62); border-color: #e2836a; }
+.tc-swing { background: rgba(28, 60, 74, 0.55); border-color: rgba(140, 214, 236, 0.6); }
+.tc-swing.down { background: rgba(48, 120, 148, 0.62); border-color: #8fdcf0; }
 .tc-jump, .tc-brake { background: rgba(14, 17, 13, 0.55); }
 .tc-recover.shown { border-color: var(--accent); animation: tc-pulse 1.4s ease-in-out infinite; }
 @keyframes tc-pulse { 50% { box-shadow: 0 0 0 8px rgba(201, 185, 138, 0.18), 0 2px 12px rgba(0, 0, 0, 0.28); } }

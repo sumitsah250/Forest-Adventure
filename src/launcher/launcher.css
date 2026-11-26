@@ -2,34 +2,9 @@
    It opens like a film on Campus Quest's in-game trailer: black letterbox bars carry the studio credit, the story
    clock and the captions. Colours come from the game: its night sky, the IOE gate sign (maroon board, gold
    lettering), MITRA's alarm red and the dawn light. Type: Teko (condensed, with Devanagari for the gate's line)
-   for display, Mukta for reading. Both are served from ./fonts so the installed app works offline. */
+   for display, Mukta for reading (src/fonts, bundled so the installed app works offline). */
 
-@font-face {
-  font-family: 'Teko';
-  src: url('./fonts/teko-latin.woff2') format('woff2');
-  font-weight: 300 700;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+FEFF;
-}
-@font-face {
-  font-family: 'Teko';
-  src: url('./fonts/teko-devanagari.woff2') format('woff2');
-  font-weight: 300 700;
-  font-display: swap;
-  unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20A8, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF;
-}
-@font-face {
-  font-family: 'Mukta';
-  src: url('./fonts/mukta-400-latin.woff2') format('woff2');
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Mukta';
-  src: url('./fonts/mukta-600-latin.woff2') format('woff2');
-  font-weight: 600;
-  font-display: swap;
-}
+@import '../fonts/fonts.css';
 
 :root {
   /* The game's night sky (src/campus/main.ts SKIES.night) and a step up from it. */
@@ -280,18 +255,30 @@ html, body { margin: 0; background: var(--night); color: var(--text); font-famil
   .lx-beat:not(:last-child) .lx-beat__clock::after { display: none; }
 }
 
-/* Landscape phones (the installed app runs landscape): slimmer bars and title so the panel stays on screen. */
+/* Landscape phones (the installed app runs landscape): slimmer bars, and the title and the install / download
+   panel side by side, as on the game's title screen, so everything fits between the bars. */
 @media (orientation: landscape) and (max-height: 520px) {
   .lx-hero { --bar: 40px; }
-  .lx-hero__body { padding-top: 12px; padding-bottom: 16px; width: min(560px, 100%); }
-  .lx-name { font-size: clamp(44px, 15vh, 70px); }
-  .lx-story { font-size: 18px; }
-  .lx-place { margin-top: 8px; font-size: 13px; }
+  .lx-hero__body {
+    width: 100%; padding-top: 12px; padding-bottom: 14px;
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 360px); grid-template-rows: 1fr auto auto auto; column-gap: 28px;
+  }
+  .lx-name { grid-area: 2 / 1; font-size: clamp(44px, 17vh, 76px); }
+  .lx-story { grid-area: 3 / 1; font-size: 18px; }
+  .lx-place { grid-area: 4 / 1; margin-top: 8px; font-size: 13px; }
   .lx-intro { display: none; }
-  .lx-get { margin-top: 12px; gap: 8px; }
-  .lx-get__title { font-size: 24px; }
-  .lx-get__lede { font-size: 13.5px; }
-  .lx-btn, .lx-play { min-height: 46px; }
+  /* On glass: on this side the panel sits over the brightest part of the picture. */
+  .lx-get {
+    grid-area: 1 / 2 / 5 / 3; align-self: end; margin-top: 0; gap: 8px; padding: 12px 14px; border-radius: 8px;
+    background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  .lx-get:not(:has(.lx-get__title:not(:empty))) { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; padding: 0; }
+  .lx-get__title { font-size: 24px; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7); }
+  .lx-get__lede { font-size: 13px; line-height: 1.4; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
+  .lx-dl { padding: 10px 12px; }
+  .lx-dl__pct { font-size: 24px; }
+  .lx-dl__bar { margin: 6px 0; }
+  .lx-btn, .lx-play { min-height: 44px; }
   .lx-caption { font-size: 13px; }
 }
 

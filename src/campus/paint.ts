@@ -58,42 +58,6 @@ function walkWidth(l: LineData): number {
   return Math.max(1.8, l.w);
 }
 
-/**
- * Slab paving as a canvas pattern: ~1.2 m concrete slabs in stretcher bond with darker joints and a
- * little tone variation slab to slab. `k` is canvas pixels per metre.
- */
-function pavingPattern(ctx: CanvasRenderingContext2D, k: number): CanvasPattern | string {
-  const base = '#b9b2a3';
-  const t = Math.max(4, Math.round(k * 1.2));
-  const c = document.createElement('canvas');
-  c.width = c.height = t * 2;
-  const g = c.getContext('2d');
-  if (!g) return base;
-  g.fillStyle = base;
-  g.fillRect(0, 0, t * 2, t * 2);
-  const rng = mulberry32(0x5a1b);
-  for (let row = 0; row < 2; row += 1) {
-    const off = row ? t / 2 : 0;
-    for (let col = -1; col < 2; col += 1) {
-      const v = Math.round((rng() - 0.5) * 18);
-      g.fillStyle = `rgb(${185 + v},${178 + v},${163 + v})`;
-      g.fillRect(col * t + off, row * t, t, t);
-    }
-  }
-  // A 5 cm joint is far thinner than a texture pixel (about 20 cm on Medium, 40 cm on Low): drawn a
-  // whole pixel wide at full strength, the joints made every path a heavy dark ladder. Draw them as
-  // faint as their real width averaged over the pixel, enough to still read as slabs.
-  const j = Math.max(1, Math.round(k * 0.05));
-  const cover = Math.min(1, (k * 0.05) / j);
-  g.fillStyle = `rgba(78,72,62,${Math.max(0.16, 0.5 * cover).toFixed(3)})`;
-  for (let row = 0; row < 2; row += 1) {
-    g.fillRect(0, row * t, t * 2, j);
-    const off = row ? Math.round(t / 2) : 0;
-    for (let x = off; x < t * 2; x += t) g.fillRect(x, row * t, j, t);
-  }
-  return ctx.createPattern(c, 'repeat') ?? base;
-}
-
 /** Nearest point on a mapped line of `kinds` to (x, z), at least `min` metres away. */
 function nearestOn(x: number, z: number, kinds: RegExp, min = 0): { d: number; px: number; pz: number } | null {
   let best: { d: number; px: number; pz: number } | null = null;
@@ -247,7 +211,8 @@ export function paintPlan(size: number, style: Style, scan?: ScanGround): HTMLCa
       ctx.lineWidth = (walkWidth(l) + 0.4) * k;
       ctx.stroke();
     }
-    const paving = pavingPattern(ctx, k);
+    // Plain paving colour: the paver joints come from the real texture laid over it (world.ts).
+    const paving = GROUND.footway;
     for (const l of walks) {
       trace(l.pts, false);
       ctx.strokeStyle = paving;
@@ -396,6 +361,67 @@ function courtLines(ctx: CanvasRenderingContext2D, a: AreaData, k: number, P: (v
     for (const s of [-1, 1]) ctx.strokeRect(s > 0 ? L - 16.5 * k : -L, -20 * k, 16.5 * k, 40 * k);
   }
   ctx.restore();
+}
+
+/**
+ * Where the ground gets real surfaces (world.ts lays textures by it): red where there is asphalt
+ * (roads and paved service roads, car parks), green where there is paving (footpaths, steps, plazas),
+ * blue on the hard courts (basketball, tennis, volleyball, table tennis). Same lines and widths as
+ * the painted ground, so the textures sit exactly on the roads and paths drawn there.
+ */
+export function paintSurfaces(size: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  const k = size / (H * 2);
+  const P = (v: number) => (v + H) * k;
+  const trace = (pts: Pt[], close: boolean) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(P(p[0]), P(p[1])) : ctx.moveTo(P(p[0]), P(p[1]))));
+    if (close) ctx.closePath();
+  };
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'lighter';
+  const COURTS = /^(basketball|tennis|volleyball|table_tennis)$/;
+  for (const a of DATA.areas) {
+    const key = areaKey(a);
+    const col = a.kind === 'parking' ? '#ff0000' : a.kind === 'plaza' ? '#00ff00' : a.kind === 'pitch' && COURTS.test(key) ? '#0000ff' : null;
+    if (!col) continue;
+    trace(a.pts, true);
+    ctx.fillStyle = col;
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  // Paths first, roads over them where they cross.
+  const lines = [...DATA.lines, ...approaches()].map((l) => ({ l, s: lineStyle(l) })).filter((x) => x.s) as { l: LineData; s: NonNullable<ReturnType<typeof lineStyle>> }[];
+  for (const { l, s } of lines) {
+    if (s.key !== 'footway' && s.key !== 'steps') continue;
+    trace(l.pts, !!l.area);
+    ctx.strokeStyle = '#00ff00';
+    ctx.lineWidth = s.w * k;
+    ctx.stroke();
+  }
+  for (const { l, s } of lines) {
+    if (s.key !== 'road' && s.key !== 'residentialRoad' && s.key !== 'service') continue;
+    trace(l.pts, !!l.area);
+    ctx.strokeStyle = '#ff0000';
+    ctx.lineWidth = s.w * k;
+    ctx.stroke();
+    if (l.area) {
+      ctx.fillStyle = '#ff0000';
+      ctx.fill();
+    }
+  }
+  // Nothing under the buildings.
+  ctx.fillStyle = '#000';
+  for (const b of DATA.buildings) {
+    trace(b.pts, true);
+    ctx.fill();
+  }
+  return c;
 }
 
 /** Reads the class canvas back into a code grid. */

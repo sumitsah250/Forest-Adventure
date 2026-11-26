@@ -86,6 +86,26 @@ export class Person {
   }
 
   private wasFar = false;
+  /** Struck (Campus Quest's T-scale): the flinch (0..1), the stumble, and how long they glare back. */
+  private flinch = 0;
+  private stumble = new THREE.Vector3();
+  private glareT = 0;
+  private glare = new THREE.Vector3();
+
+  /**
+   * Hit from (x, z): they flinch, stumble back a step (standing people; walkers stop where they
+   * are), then turn on whoever did it and glare for a couple of seconds.
+   */
+  hit(fromX: number, fromZ: number, power: number): void {
+    const dx = this.pos.x - fromX;
+    const dz = this.pos.z - fromZ;
+    const l = Math.hypot(dx, dz) || 1;
+    this.flinch = 1;
+    if (!this.route) this.stumble.set(dx / l, 0, dz / l).multiplyScalar(1.1 + 0.6 * power);
+    else this.pause = Math.max(this.pause, 2.2);
+    this.glareT = 2.6;
+    this.glare.set(fromX, this.pos.y + 1.55, fromZ);
+  }
 
   update(dt: number, camera: THREE.Vector3, player: THREE.Vector3 | null): void {
     const far = this.pos.distanceToSquared(camera) > 75 * 75;
@@ -100,7 +120,25 @@ export class Person {
       this.anim.reset(this.pos, this.facing);
     }
     let lookAt: THREE.Vector3 | null = null;
-    if (!this.route && player && player.distanceToSquared(this.pos) < 7 * 7) {
+    // A stumble after a hit: a step back that slows to a stop (the feet catch up through the gait).
+    if (this.stumble.lengthSq() > 1e-4) {
+      this.pos.addScaledVector(this.stumble, dt);
+      this.pos.y = this.ground.heightAt(this.pos.x, this.pos.z);
+      this.vel.copy(this.stumble);
+      this.stumble.multiplyScalar(Math.exp(-7 * dt));
+      if (this.stumble.lengthSq() <= 1e-4) {
+        this.stumble.set(0, 0, 0);
+        this.vel.set(0, 0, 0);
+      }
+    }
+    this.flinch = Math.max(0, this.flinch - dt * 2.2);
+    if (this.glareT > 0) {
+      // Turned on whoever hit them, quickly.
+      this.glareT -= dt;
+      lookAt = this.glare;
+      const want = Math.atan2(this.glare.x - this.pos.x, this.glare.z - this.pos.z);
+      this.facing += angleDiff(this.facing, want) * (1 - Math.exp(-9 * dt));
+    } else if (!this.route && player && player.distanceToSquared(this.pos) < 7 * 7) {
       // Turn to face the player when they come close.
       lookAt = this.look.set(player.x, player.y + 1.55, player.z);
       const want = Math.atan2(player.x - this.pos.x, player.z - this.pos.z);
@@ -118,9 +156,21 @@ export class Person {
       if (this.hasGlance) lookAt = this.glance;
     }
     this.anim.update(dt, {
-      pos: this.pos, vel: this.vel, facing: this.facing, grounded: true, crouch: 0, sprint: false,
-      aimPitch: 0, aimAmount: 0, lookAt, hands: null, pose: 'normal', flinch: 0,
+      pos: this.pos, vel: this.vel, facing: this.facing, grounded: true, crouch: this.flinch * 0.25, sprint: false,
+      aimPitch: 0, aimAmount: 0, lookAt, hands: null, pose: 'normal', flinch: this.flinch,
+      torso: this.flinch > 0 ? this.recoil(this.flinch) : null,
     });
+  }
+
+  private recoilT = { yaw: 0, pitch: 0, roll: 0 };
+
+  /** The upper body thrown back by a blow, easing upright as the flinch fades. */
+  private recoil(f: number): { yaw: number; pitch: number; roll: number } {
+    const k = f * f;
+    this.recoilT.pitch = -0.5 * k;
+    this.recoilT.yaw = 0.25 * k;
+    this.recoilT.roll = 0.12 * k;
+    return this.recoilT;
   }
 
   private walk(dt: number): void {

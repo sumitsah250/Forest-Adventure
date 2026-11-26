@@ -57,10 +57,11 @@ export function chooseStory(v: 1 | 2): void {
   location.assign(url.toString());
 }
 
-/** Both stories for the title screen's picker: name and a short tag line. */
-export const STORY_CHOICES: { v: 1 | 2; name: string; tag: string }[] = [
-  { v: 1, name: v1.STORY_NAME, tag: v1.STORY_TAG },
-  { v: 2, name: v2.T.title.name, tag: v2.T.title.tag },
+/** Both stories for the title screen's picker: name, a short tag line and the card's picture (a still from the
+ *  install page's trailer, public/assets/trailer). */
+export const STORY_CHOICES: { v: 1 | 2; name: string; tag: string; art: string }[] = [
+  { v: 1, name: v1.STORY_NAME, tag: v1.STORY_TAG, art: 'assets/trailer/still-gate.webp' },
+  { v: 2, name: v2.T.title.name, tag: v2.T.title.tag, art: 'assets/trailer/still-storm.webp' },
 ];
 /** Heading over the picker. */
 export const STORY_PICK = v2.T.title.pick;

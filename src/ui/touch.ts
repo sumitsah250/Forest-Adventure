@@ -24,10 +24,12 @@ export interface TouchContext {
   lights: boolean;
   /** The vehicle has a boost (shows the Boost button while driving). */
   boost?: boolean;
+  /** A melee weapon (Campus Quest's T-scale): a Swing button under the right thumb on foot. */
+  melee?: boolean;
 }
 
 type ButtonId =
-  | 'jump' | 'crouch' | 'draw' | 'fire' | 'aim' | 'reload' | 'swap' | 'holster'
+  | 'jump' | 'crouch' | 'draw' | 'fire' | 'aim' | 'reload' | 'swap' | 'holster' | 'swing'
   | 'gas' | 'rev' | 'boost' | 'brake' | 'lights' | 'camera' | 'recover' | 'exit'
   | 'steerL' | 'steerR';
 
@@ -41,6 +43,8 @@ const DRIVE: Partial<Record<ButtonId, Slot>> = {
 };
 const LAYOUTS: Record<string, Partial<Record<ButtonId, Slot>>> = {
   foot: { jump: [66, 70, 82], crouch: [180, 46, 62] },
+  // Swing under the thumb (tap for the combo, hold to charge the spin), jump beside it.
+  footMelee: { swing: [66, 70, 86], jump: [178, 52, 64], crouch: [170, 150, 50] },
   footArmed: { jump: [66, 70, 82], crouch: [180, 46, 62], draw: [160, 152, 56] },
   footDrawn: {
     fire: [66, 70, 88], aim: [176, 46, 60], reload: [160, 140, 52], jump: [62, 178, 54],
@@ -56,6 +60,8 @@ const ICONS: Record<string, string> = {
   draw: '<path d="M3 7h17v4h-8l-1.4 7H6.4L7.6 11H3z"/>',
   holster: '<path d="M3 7h17v4h-8l-1.4 7H6.4L7.6 11H3z"/><path d="M3 21 21 3"/>',
   fire: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/>',
+  // A T-scale, swung: the T, and the arc it cuts.
+  swing: '<path d="M5 4h9M9.5 4v13"/><path d="M14.5 20.5a9 9 0 0 0 5.5-11.5"/><path d="M20 13.2 20.2 9l-3.6 2"/>',
   aim: '<circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>',
   reload: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/>',
   swap: '<path d="M4 8h15l-4-4M20 16H5l4 4"/>',
@@ -203,6 +209,7 @@ export class TouchControls {
     make('jump', 'Jump', 'jump');
     make('crouch', 'Crouch', 'crouch', 'toggle');
     make('draw', 'Draw', 'holster');
+    make('swing', 'Swing', 'attack');
     const fire = make('fire', 'Fire', 'fire');
     make('aim', 'Aim', 'aim', 'toggle');
     make('reload', 'Reload', 'reload');
@@ -415,7 +422,7 @@ export class TouchControls {
     if (!onFoot) this.setToggle('crouch', false);
     const key = !onFoot
       ? ctx.needsRecovery ? 'vehicleStuck' : 'vehicle'
-      : ctx.drawn ? 'footDrawn' : ctx.armed ? 'footArmed' : 'foot';
+      : ctx.drawn ? 'footDrawn' : ctx.armed ? 'footArmed' : ctx.melee ? 'footMelee' : 'foot';
     if (key !== this.layoutKey) {
       this.layoutKey = key;
       const layout = LAYOUTS[key];
