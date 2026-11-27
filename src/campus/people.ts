@@ -72,10 +72,45 @@ export function walkSurface(ground: CampusGround, physics: PhysicsWorld): { heig
   };
 }
 
+/** What stands in the middle of many parks (a memorial bust's plinth is 2.4 m square and 2.2 m tall). */
+const MONUMENTS = DATA.points.filter((p) => p.kind === 'statue' || p.kind === 'fountain' || p.kind === 'flagpole' || p.kind === 'watertower');
+/** How far a group's middle stays from a monument: past its plinth, with room for the group around it. */
+const MONUMENT_CLEAR = 4;
+/** Feet higher than this over the ground mean standing on something (a plinth, a bench, a prop). */
+const RAISED = 0.35;
+
 /** Students standing in small groups on lawns and walking campus footpaths. */
 export function populate(scene: THREE.Scene, ground: CampusGround, physics: PhysicsWorld, density: number): Person[] {
   const rng = mulberry32(2025);
   const surface = walkSurface(ground, physics);
+  const raised = (x: number, z: number) => Math.max(0, surface.heightAt(x, z) - ground.standAt(x, z));
+  /**
+   * (x, z) moved out of a monument's way: a park mapped round a statue has the statue at its middle, and
+   * the group stood on the plinth. Out to MONUMENT_CLEAR on the side with open, level ground, clear of
+   * buildings (the way it already lay first).
+   */
+  const clearOfMonuments = (x: number, z: number): [number, number] => {
+    for (const m of MONUMENTS) {
+      const d = Math.hypot(x - m.x, z - m.z);
+      if (d >= MONUMENT_CLEAR) continue;
+      const a0 = d > 0.05 ? Math.atan2(z - m.z, x - m.x) : 0;
+      let best: [number, number] = [x, z];
+      let bestScore = Infinity;
+      for (let k = 0; k < 8; k += 1) {
+        const a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 4);
+        const px = m.x + Math.cos(a) * MONUMENT_CLEAR;
+        const pz = m.z + Math.sin(a) * MONUMENT_CLEAR;
+        const [qx, qz] = clearOfBuildings(px, pz, 1.5);
+        const score = Math.hypot(qx - px, qz - pz) * 2 + raised(qx, qz) * 10 + k * 0.01;
+        if (score < bestScore) {
+          bestScore = score;
+          best = [qx, qz];
+        }
+      }
+      [x, z] = best;
+    }
+    return [x, z];
+  };
   const people: Person[] = [];
   const spots = DATA.areas.filter((a) => (a.kind === 'park' || a.kind === 'plaza') && a.name && pointInPoly(a.pts[0][0], a.pts[0][1], DATA.boundary));
   const groups = Math.round(7 * density);
@@ -87,11 +122,17 @@ export function populate(scene: THREE.Scene, ground: CampusGround, physics: Phys
     cz /= a.pts.length;
     // A lawn or plaza mapped round a building has its middle inside it: the group stands outside.
     [cx, cz] = clearOfBuildings(cx, cz, 1.5);
+    [cx, cz] = clearOfMonuments(cx, cz);
     const n = 2 + Math.floor(rng() * 2);
     for (let i = 0; i < n; i += 1) {
       const ang = (i / n) * Math.PI * 2 + rng();
-      const x = cx + Math.cos(ang) * 0.9;
-      const z = cz + Math.sin(ang) * 0.9;
+      let x = cx + Math.cos(ang) * 0.9;
+      let z = cz + Math.sin(ang) * 0.9;
+      // Anything else raised underfoot (a bench, a prop): a step or two further out, onto the ground.
+      for (let r = 1.4; r <= 3.4 && raised(x, z) > RAISED; r += 0.5) {
+        x = cx + Math.cos(ang) * r;
+        z = cz + Math.sin(ang) * r;
+      }
       // Face the middle of the group.
       people.push(new Person(scene, pick(rng, STUDENTS), surface, physics, x, z, Math.atan2(cx - x, cz - z)));
     }
