@@ -1416,6 +1416,7 @@ const CONTROLS = `
     <tr><td><kbd>M</kbd> · <kbd>G</kbd></td><td>Campus map · Garage</td></tr>
     <tr><td><kbd>Hold R</kbd></td><td>Flip Kalki back onto its wheels</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>Pause</td></tr>
+    <tr><td><kbd>Gamepad</kbd></td><td>Left stick walk (press it to run) · right stick look · <kbd>A</kbd> jump · <kbd>X</kbd> talk / use · <kbd>RT</kbd> swing · <kbd>Y</kbd> map · <kbd>Menu</kbd> pause · in Kalki <kbd>RT</kbd> / <kbd>LT</kbd> drive and brake. In menus the D-pad picks, <kbd>A</kbd> presses, <kbd>B</kbd> goes back</td></tr>
   </table>`;
 
 function confetti(n = 90): HTMLDivElement {

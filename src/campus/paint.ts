@@ -596,7 +596,7 @@ export function paintEarth(size: number, scan?: ScanGround): { rgb: HTMLCanvasEl
   for (const { l, s } of lines) {
     if (s.key !== 'footway' && s.key !== 'steps') continue;
     trace(wctx, l.pts, false);
-    wctx.lineWidth = (s.w + 1.8) * k;
+    wctx.lineWidth = (s.w + 2.4) * k;
     wctx.stroke();
   }
   wctx.filter = 'none';

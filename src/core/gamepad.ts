@@ -18,6 +18,11 @@
 //   L3 (click stick)   run      toggled (like Shift held): a jog that builds into a sprint; off when the stick is let go
 //   R3                 KeyV     shoulder
 //   D-pad              arrows   menus and the map
+//
+// Menus (when the game names its overlay selector in `menus`): while one is open, the D-pad moves a
+// highlight between its buttons, A presses the highlighted one (with none highlighted it confirms, as
+// the keyboard does), and B goes back (the menu's Resume, Back or Close button, else Escape). A menu
+// with no buttons (click to continue) is pressed as a whole.
 
 import type { Input } from './input.ts';
 
@@ -49,14 +54,87 @@ function stick(x: number, y: number, curve: number): { x: number; y: number; m: 
   return { x: (x / r) * m, y: (y / r) * m, m };
 }
 
+/** Buttons a menu can be driven with (index: what it does there). */
+const MENU_BUTTONS = [0, 1, 12, 13, 14, 15];
+const PAD_FOCUS = 'pad-focus';
+
+function shown(e: HTMLElement): boolean {
+  return e.offsetParent !== null || getComputedStyle(e).position === 'fixed';
+}
+
 export class GamepadInput {
   private input: Input;
   private held = new Set<string>();
   private runOn = false;
   private l3Was = false;
   private last = performance.now();
+  private menuWas = new Set<number>();
+  private swallow = new Set<number>();
   /** A pad has been used this session (true after its first button or stick movement). */
   active = false;
+  /** CSS selector of the game's menu and dialog overlays (null: no menu control). */
+  menus: string | null = null;
+
+  /** The open menu (the last one shown): null in play. */
+  private openMenu(): HTMLElement | null {
+    if (!this.menus) return null;
+    const all = Array.from(document.querySelectorAll<HTMLElement>(this.menus)).filter(shown);
+    return all.length ? all[all.length - 1] : null;
+  }
+
+  /** Moves the highlight to the previous (-1) or next (+1) button of the menu. */
+  private step(buttons: HTMLElement[], dir: number): void {
+    const now = buttons.findIndex((b) => b === document.activeElement);
+    const next = buttons[now < 0 ? (dir > 0 ? 0 : buttons.length - 1) : (now + dir + buttons.length) % buttons.length];
+    for (const b of document.querySelectorAll(`.${PAD_FOCUS}`)) b.classList.remove(PAD_FOCUS);
+    next.classList.add(PAD_FOCUS);
+    next.focus({ preventScroll: false });
+  }
+
+  /** A, B and the D-pad while a menu is open. Returns false when there is none (they act as keys). */
+  private menu(b: (i: number) => boolean): boolean {
+    const menu = this.openMenu();
+    if (!menu) {
+      // A button still down as its menu closes (A on "Start") does nothing in play until let go.
+      for (const i of this.menuWas) this.swallow.add(i);
+      this.menuWas.clear();
+      return false;
+    }
+    // The map pans with the arrows: only A and B are taken there.
+    const panning = menu.matches('.cq-overlay--map');
+    const buttons = Array.from(menu.querySelectorAll<HTMLElement>('button:not([disabled]), a.cq-btn, [role="button"]')).filter(shown);
+    for (const i of MENU_BUTTONS) {
+      const down = b(i);
+      const pressed = down && !this.menuWas.has(i);
+      if (down) this.menuWas.add(i);
+      else this.menuWas.delete(i);
+      if (panning && i >= 12) {
+        this.set(BUTTONS[i], down);
+        continue;
+      }
+      // Held keys from play are let go (a menu opened while A was down mustn't keep jumping).
+      if (this.held.has(BUTTONS[i])) this.set(BUTTONS[i], false);
+      if (!pressed) continue;
+      if (i === 1) {
+        // Back: the menu's own way out if it has one (Resume, Back, Close), else Escape.
+        const out = buttons.find((x) => /^\s*(resume|back|close|done)\b/i.test(x.textContent ?? ''));
+        if (out) out.click();
+        else {
+          this.send('keydown', 'Escape');
+          this.send('keyup', 'Escape');
+        }
+      } else if (i === 0) {
+        const focused = buttons.find((x) => x === document.activeElement);
+        if (focused) focused.click();
+        else if (!buttons.length && menu.onclick) menu.click();
+        else {
+          this.send('keydown', 'Space');
+          this.send('keyup', 'Space');
+        }
+      } else if (buttons.length) this.step(buttons, i === 12 || i === 14 ? -1 : 1);
+    }
+    return true;
+  }
 
   constructor(input: Input) {
     this.input = input;
@@ -86,7 +164,16 @@ export class GamepadInput {
       return;
     }
     const b = (i: number) => !!pad.buttons[i]?.pressed;
-    for (const [i, code] of Object.entries(BUTTONS)) this.set(code, b(Number(i)));
+    const inMenu = this.menu(b);
+    for (const [i, code] of Object.entries(BUTTONS)) {
+      const n = Number(i);
+      if (inMenu && MENU_BUTTONS.includes(n)) continue;
+      if (this.swallow.has(n)) {
+        if (b(n)) continue;
+        this.swallow.delete(n);
+      }
+      this.set(code, b(n));
+    }
     const move = stick(pad.axes[0] ?? 0, pad.axes[1] ?? 0, 1.2);
     this.input.padMove.x = move.x;
     this.input.padMove.y = -move.y;

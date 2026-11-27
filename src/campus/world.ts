@@ -133,7 +133,11 @@ const GROUND_POST = /* glsl */ `
     diffuseColor.rgb *= 1.0 - 0.2 * damp - ( 0.8 - 0.35 * muddy ) * pd;
     diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.85, 0.74, 0.6 ), pd * muddy );
     roughnessFactor = mix( roughnessFactor, roughnessFactor * 0.55, damp );
-    roughnessFactor = mix( roughnessFactor, mix( 0.03, 0.12, muddy ), pd );
+    roughnessFactor = mix( roughnessFactor, mix( 0.04, 0.12, muddy ), pd );
+    // The sky this reflects has no buildings or trees in it, so at a low angle a puddle mirrored all of it
+    // and read as a white patch: in its place much of a real puddle's low sky is buildings and trees. The
+    // glancing reflection is held to under half (straight down it is unchanged).
+    pdF90 = mix( 1.0, 0.42, pd );
     if ( pd > 0.01 ) {
       vec2 rip = uRain > 0.01 ? pdRipple( pp, uLitTime ) * uRain : vec2( 0.0 );
       vec3 still = normalize( ( viewMatrix * vec4( rip.x, 1.0, rip.y, 0.0 ) ).xyz );
@@ -261,7 +265,8 @@ function weathering(mat: THREE.MeshStandardMaterial, rect: [number, number, numb
  * Tin roofs grow old (UVs run along the sheets): each stretch of town (about 25 m) has its age, so some
  * roofs are bright new galvanised sheet, some dull and grey, and the oldest rust, in streaks down the
  * sheets where water runs, rust's own colour at the roof's brightness. Paint holds rust back (a strongly
- * coloured roof rusts only in its worst patches). Rain makes the metal glossy.
+ * coloured roof rusts only in its worst patches), and a roof the drone survey saw keeps its photographed
+ * colour. Far off, the sheet's fine detail fades to its average. Rain makes the metal glossy.
  */
 function roofWeathering(mat: THREE.MeshStandardMaterial, rust: THREE.Texture): void {
   patchShader(mat, 'rx', { uWet: RAIN.uWet, tRust: { value: rust } }, {
@@ -270,6 +275,14 @@ function roofWeathering(mat: THREE.MeshStandardMaterial, rust: THREE.Texture): v
     frag: `uniform float uWet;\nuniform sampler2D tRust;\nvarying vec3 vRxPos;\n${WX_NOISE}`,
     fmain: /* glsl */ `
 #ifdef USE_MAP
+    // Far off, the sheet's zinc spangle (fine bright flecks) is finer than a pixel, and seen at a glancing
+    // angle the filtering kept some flecks sharp: on a brightly tinted roof they came out as pink-white
+    // speckle. Past 20 m or so the sheet takes its average colour instead.
+    vec3 flatTin = diffuse * texture2D( map, vMapUv, 6.0 ).rgb;
+#ifdef USE_COLOR
+    flatTin *= vColor.rgb;
+#endif
+    diffuseColor.rgb = mix( diffuseColor.rgb, flatTin, smoothstep( 20.0, 70.0, length( vViewPosition ) ) );
     float age = wxNoise( vRxPos.xz * 0.04 + 7.0 ) * 0.75 + wxNoise( vRxPos.xz * 0.13 ) * 0.25;
     float runs = wxNoise( vec2( vMapUv.x * 6.0, vMapUv.y * 0.8 ) );
     float rust = clamp( ( age - 0.42 ) * 2.4 + ( runs - 0.5 ) * 0.8, 0.0, 1.0 );
@@ -277,6 +290,8 @@ function roofWeathering(mat: THREE.MeshStandardMaterial, rust: THREE.Texture): v
     float hi = max( vColor.r, max( vColor.g, vColor.b ) );
     float sat = ( hi - min( vColor.r, min( vColor.g, vColor.b ) ) ) / max( hi, 1e-3 );
     rust *= 1.0 - 0.7 * smoothstep( 0.25, 0.6, sat );
+    // A surveyed roof keeps what the drone saw (its colour comes scaled well past 1 to undo the sheet's grey).
+    rust *= 1.0 - smoothstep( 1.2, 2.0, hi );
 #endif
     // A little blurred (its fine streaks shimmer at a distance), brought up toward the roof's brightness but
     // never past twice its own, so rust stays rust-brown on a sunlit or a dull roof.
@@ -287,6 +302,11 @@ function roofWeathering(mat: THREE.MeshStandardMaterial, rust: THREE.Texture): v
     diffuseColor.rgb *= 1.0 - 0.18 * smoothstep( 0.3, 0.5, age ) * ( 1.0 - rust );
     roughnessFactor *= 1.0 - 0.45 * uWet * ( 1.0 - 0.5 * rust );
 #endif
+    // Far off, the corrugations are finer than a pixel: their normals glinted pixel by pixel (a sparkle of
+    // sky-coloured specks over the roofs seen from a height). Fade them out and soften the sheen instead.
+    float far = smoothstep( 25.0, 90.0, length( vViewPosition ) );
+    normal = normalize( mix( normal, nonPerturbedNormal, far ) );
+    roughnessFactor = max( roughnessFactor, 0.5 * far );
 `,
   });
 }
@@ -404,7 +424,10 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   // Packed into texture arrays: the ground has more layers than a shader has texture units for.
   worldTex(groundMat, {
     key: 'ground', maskTex: surfMask, maskTex2: earthMask, normals: relief, fade: [32, 60], packed: Math.min(1024, preset.textureSize),
-    post: { key: 'rain', glsl: GROUND_POST, decl: `uniform float uWet;\nuniform float uRain;\nuniform float uLitTime;\n${RIPPLE_GLSL}`, uniforms: { uWet: RAIN.uWet, uRain: RAIN.uRain, uLitTime: LIGHTS.uLitTime } },
+    post: {
+      key: 'rain', glsl: GROUND_POST, decl: `uniform float uWet;\nuniform float uRain;\nuniform float uLitTime;\nfloat pdF90 = 1.0;\n${RIPPLE_GLSL}`,
+      lights: 'material.specularF90 = pdF90;', uniforms: { uWet: RAIN.uWet, uRain: RAIN.uRain, uLitTime: LIGHTS.uLitTime },
+    },
     layers: [
       { surface: surf.asphalt_02, scale: 4, mode: 'detail', weight: edge('r'), albedo: 0.9 },
       { surface: surf.concrete_pavers, scale: 1.7, mode: 'detail', weight: edge('g'), relief: 1.2 },
@@ -415,7 +438,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       // texture's clods, stones and relief; the trodden edges and the leaves bring their own colour.
       { surface: surf.park_dirt, scale: 3, mode: 'colour', weight: earth, relief: 1.1 },
       { surface: surf.stony_dirt_path, scale: 2.2, mode: 'colour', weight: gravel, relief: 1.2 },
-      { surface: surf.park_dirt, scale: 3, mode: 'replace', weight: worn, albedo: 0.75, relief: 0.8 },
+      { surface: surf.park_dirt, scale: 3, mode: 'replace', weight: worn, albedo: 0.88, relief: 0.8 },
       { surface: surf.dry_decay_leaves, scale: 2, mode: 'replace', weight: leaves, albedo: 0.85, relief: 0.9 },
     ],
   });

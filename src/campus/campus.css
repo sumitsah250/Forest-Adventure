@@ -227,6 +227,9 @@ kbd {
 .cq-spot.hot b { color: #ff4a4a; }
 .cq-spot.hot i { background: #ff4a4a; }
 
+/* The button a gamepad's D-pad has picked in a menu (core/gamepad.ts). */
+.cq-overlay .pad-focus, .cq-overlay .pad-focus:focus { outline: 3px solid var(--cq-gold, #ffd24a); outline-offset: 3px; }
+
 /* Sprint stamina: a thin bar low in the middle, only while it drains or refills. */
 .cq-stamina {
   position: absolute; left: 50%; bottom: 26px; width: 140px; height: 5px; margin-left: -70px; border-radius: 3px;

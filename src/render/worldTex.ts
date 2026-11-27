@@ -75,8 +75,10 @@ export interface WorldTexOptions {
    * lighting): it may change diffuseColor, roughnessFactor, metalnessFactor and normal, and use everything
    * above (wtM, wtM2, wtMask, wtUv, wtNoise, wtHash, vWtPos). `decl` goes at file scope (functions, uniforms
    * declared there), `uniforms` are bound to the program, `key` names the variant for the program cache.
+   * `lights` runs once three.js has set up the lit material (it may change material.specularF90 and the
+   * like); it reaches `glsl` through file-scope variables declared in `decl`.
    */
-  post?: { glsl: string; decl?: string; uniforms?: Record<string, { value: unknown }>; key: string };
+  post?: { glsl: string; decl?: string; lights?: string; uniforms?: Record<string, { value: unknown }>; key: string };
   /** Relief from the normal maps (off on phones). */
   normals?: boolean;
   /** Fade the layers out between these distances from the camera (m): past it their grain can't be seen and nothing is read. */
@@ -291,6 +293,7 @@ export function worldTex(mat: THREE.MeshStandardMaterial, o: WorldTexOptions): v
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${rough}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${relief}`);
     if (o.post) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `{\n${o.post.glsl}\n}\n#include <emissivemap_fragment>`);
+    if (o.post?.lights) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\n${o.post.lights}`);
   };
   mat.customProgramCacheKey = () => `${prevKey()}|wt:${o.key}:${o.normals ? 1 : 0}:${o.packed ? 'p' : ''}:${o.maskTex2 ? 'm2' : ''}:${o.post?.key ?? ''}`;
   mat.needsUpdate = true;

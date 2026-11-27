@@ -156,6 +156,8 @@ async function boot(): Promise<void> {
   resize();
   window.addEventListener('resize', resize);
   const input = new Input(canvas);
+  // Every menu, dialogue and card is a .cq-overlay (ui.ts open()): a gamepad drives them too.
+  input.gamepad.menus = '.cq-overlay';
 
   // The player's body, Sumit's (the story's villain), Kalki and Sumit's motorbike load alongside the world.
   const playerModel = Promise.all([loadPlayerModel(), loadCharacterModel('sumit')]);
