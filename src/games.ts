@@ -94,7 +94,7 @@ export const GAMES: GameEntry[] = [
         'industrial_microscope', 'retro_multimeter', 'circuit_board', 'metal_stool_01', 'bench_vice_01', 'tool_cart', 'cement_bag', 'old_tyre',
         'clipboard', 'pot_enamel_01', 'planter_pot_clay', 'plastic_monobloc_chair_01', 'round_wooden_table_01', 'metal_trash_can',
         'street_lamp_01', 'flood_lights', 'WetFloorSign_01', 'security_camera_01', 'water_manhole_cover', 'potted_plant_02',
-        'portable_welding_cart', 'cardboard_box_01'].map((s) => `assets/models/${s}/${s}.glb`),
+        'portable_welding_cart', 'cardboard_box_01', 'potted_plant_04'].map((s) => `assets/models/${s}/${s}.glb`),
       // The drone survey's ground photo and surface classes (src/campus/scanGround.ts). Without them
       // the installed app, offline, fell back to the unsurveyed ground and randomly planted trees.
       'assets/campus/',
@@ -113,7 +113,8 @@ export const GAMES: GameEntry[] = [
       'assets/textures/concrete_floor_worn_001/',
       // Roads, paths, walls, roofs and floors (src/campus/world.ts surfaces; decision 57).
       ...['asphalt_02', 'concrete_pavers', 'painted_concrete', 'plastered_wall_03', 'worn_cracked_plaster', 'yellow_plaster', 'peeling_painted_wall',
-        'white_plaster_rough_01', 'corrugated_iron', 'painted_worn_brick', 'brick_wall_02', 'terrazzo_tiles', 'granite_tile'].map((s) => `assets/textures/${s}/`),
+        'white_plaster_rough_01', 'corrugated_iron', 'painted_worn_brick', 'brick_wall_02', 'terrazzo_tiles', 'granite_tile', 'grass_ground',
+        'park_dirt', 'stony_dirt_path', 'dry_decay_leaves', 'rusty_corrugated_iron'].map((s) => `assets/textures/${s}/`),
     ],
   },
   {

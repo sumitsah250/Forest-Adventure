@@ -214,7 +214,7 @@ export class Vehicle {
     let exitRequested = false;
     if (!this.occupied) return { exitRequested };
     const axes = input.moveAxes();
-    this.phys.input = { throttle: axes.y, steer: axes.x, handbrake: input.held('handbrake') };
+    this.phys.input = { throttle: input.throttle(), steer: axes.x, handbrake: input.held('handbrake') };
     if (input.pressed('lights')) this.setLights(!this.lightsOn);
     if (input.pressed('camera')) this.cameraMode = this.cameraMode === 'chase' ? 'cockpit' : 'chase';
     if (input.pressed('interact')) exitRequested = true;

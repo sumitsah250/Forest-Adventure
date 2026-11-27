@@ -71,6 +71,10 @@ export class ThirdPersonCamera {
   closeness = 3;
   /** Small additive shake (recoil, impacts). */
   shake = 0;
+  /** Landing dip (0: off): the view sinks a few centimetres as the legs take a landing, and springs back. */
+  landKick = 0;
+  private dipY = 0;
+  private dipV = 0;
   /** See the header: exact horizontal follow, soft pull-in for thin obstacles, spring ease-out. */
   smoothFollow = false;
   readonly forward = new THREE.Vector3();
@@ -93,6 +97,13 @@ export class ThirdPersonCamera {
   /** Snap (no smoothing) on the next update, e.g. after a teleport. */
   reset(): void {
     this.ready = false;
+    this.dipY = 0;
+    this.dipV = 0;
+  }
+
+  /** A landing as hard as `strength` (0..1). */
+  land(strength: number): void {
+    this.dipV -= strength * this.landKick * 1.6;
   }
 
   private isThin(c: RAPIER.Collider): boolean {
@@ -189,6 +200,14 @@ export class ThirdPersonCamera {
     // Stay above the ground when looking up from low positions.
     const g = this.terrain.heightAt(camPos.x, camPos.z) + 0.25;
     if (camPos.y < g) camPos.y = g;
+    if (this.dipV !== 0 || this.dipY !== 0) {
+      // A damped spring (about 2 Hz, barely overshooting): at most 7 cm for the hardest landing.
+      const h = Math.min(Math.max(dt, 0), 0.05);
+      this.dipV += (-this.dipY * 160 - this.dipV * 18) * h;
+      this.dipY += this.dipV * h;
+      if (Math.abs(this.dipY) < 1e-4 && Math.abs(this.dipV) < 1e-3) this.dipY = this.dipV = 0;
+      camPos.y += this.dipY * (1 - scope);
+    }
     if (this.shake > 0) {
       camPos.x += (Math.random() - 0.5) * this.shake * 0.05;
       camPos.y += (Math.random() - 0.5) * this.shake * 0.05;

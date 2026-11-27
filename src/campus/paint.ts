@@ -388,6 +388,9 @@ function courtLines(ctx: CanvasRenderingContext2D, a: AreaData, k: number, P: (v
   ctx.restore();
 }
 
+/** The hard courts (painted surfaces, never grass). */
+const COURTS = /^(basketball|tennis|volleyball|table_tennis|badminton)$/;
+
 /**
  * Where the ground gets real surfaces (world.ts lays textures by it): red where there is asphalt
  * (roads and paved service roads, car parks), green where there is paving (footpaths, steps, plazas),
@@ -408,7 +411,6 @@ export function paintSurfaces(size: number): HTMLCanvasElement {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, size, size);
   ctx.globalCompositeOperation = 'lighter';
-  const COURTS = /^(basketball|tennis|volleyball|table_tennis|badminton)$/;
   for (const a of DATA.areas) {
     const key = areaKey(a);
     const col = a.kind === 'parking' ? '#ff0000' : a.kind === 'plaza' ? '#00ff00' : a.kind === 'pitch' && COURTS.test(key) ? '#0000ff' : null;
@@ -447,6 +449,211 @@ export function paintSurfaces(size: number): HTMLCanvasElement {
     ctx.fill();
   }
   return c;
+}
+
+/**
+ * Where the ground is grass (world.ts lays the grass texture by it): white on every natural surface
+ * the drone survey found (green lawn, scrub, and the fields beyond its edge), grey on its bare earth (the
+ * dry-season lawns it reads as soil get a thinner coat), black on its paving and roads; without the
+ * survey, the mapped grassy areas. Then black under the mapped roads, paths, tracks, plazas, car parks,
+ * courts, water and buildings, at the same widths as paintSurfaces.
+ */
+export function paintGrass(size: number, scan?: ScanGround): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  const k = size / (H * 2);
+  const P = (v: number) => (v + H) * k;
+  const trace = (pts: Pt[], close: boolean) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(P(p[0]), P(p[1])) : ctx.moveTo(P(p[0]), P(p[1]))));
+    if (close) ctx.closePath();
+  };
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, size, size);
+  if (scan?.surface) {
+    // One pixel per survey cell, smoothed up to the mask's size (cell centres on the survey grid).
+    const n = scan.n;
+    const cells = document.createElement('canvas');
+    cells.width = cells.height = n;
+    const cx = cells.getContext('2d')!;
+    const img = cx.createImageData(n, n);
+    const COAT: Record<number, number> = { [SURF.none]: 255, [SURF.grass]: 255, [SURF.scrub]: 255, [SURF.dirt]: 150 };
+    for (let i = 0; i < n * n; i += 1) {
+      const v = COAT[scan.surface[i]] ?? 0;
+      img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
+      img.data[i * 4 + 3] = 255;
+    }
+    cx.putImageData(img, 0, 0);
+    const m = (H * 2) / n;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(cells, P(-H - m / 2), P(-H - m / 2), n * m * k, n * m * k);
+  } else {
+    ctx.fillStyle = '#fff';
+    trace(DATA.boundary, true);
+    ctx.fill();
+    for (const a of DATA.areas) {
+      if (CLS_OF[a.kind] !== CLS.grass) continue;
+      trace(a.pts, true);
+      ctx.fill();
+    }
+  }
+  ctx.fillStyle = '#000';
+  for (const a of DATA.areas) {
+    const hard = a.kind === 'parking' || a.kind === 'plaza' || a.kind === 'water' || (a.kind === 'pitch' && COURTS.test(areaKey(a)));
+    if (!hard) continue;
+    trace(a.pts, true);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#000';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const { l, s } of [...DATA.lines, ...approaches()].map((l) => ({ l, s: lineStyle(l) }))) {
+    if (!s || s.key === 'drain') continue;
+    trace(l.pts, !!l.area);
+    ctx.lineWidth = s.w * k;
+    ctx.stroke();
+    if (l.area) ctx.fill();
+  }
+  for (const b of DATA.buildings) {
+    trace(b.pts, true);
+    ctx.fill();
+  }
+  return c;
+}
+
+/**
+ * Where the ground is bare (world.ts lays earth, gravel and worn turf by it), as two canvases at `size`:
+ * `rgb` red on packed earth (the bare patches the drone survey found, the WRC ground, which is hard-packed
+ * earth, and the house plots), green on gravel (unpaved tracks and service roads), blue left for leaf
+ * litter (painted under the trees once they are planted); `wear` white along the edges of the footpaths
+ * and steps, where the lawn is trodden to earth by people stepping off the paving. Nothing under roads,
+ * paving, courts, water or buildings, at the same widths as paintSurfaces.
+ */
+export function paintEarth(size: number, scan?: ScanGround): { rgb: HTMLCanvasElement; wear: HTMLCanvasElement } {
+  const k = size / (H * 2);
+  const P = (v: number) => (v + H) * k;
+  const canvas = () => {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d', { willReadFrequently: true })!;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, size, size);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    return { c, ctx };
+  };
+  const { c, ctx } = canvas();
+  const trace = (g: CanvasRenderingContext2D, pts: Pt[], close: boolean) => {
+    g.beginPath();
+    pts.forEach((p, i) => (i ? g.lineTo(P(p[0]), P(p[1])) : g.moveTo(P(p[0]), P(p[1]))));
+    if (close) g.closePath();
+  };
+  const lines = [...DATA.lines, ...approaches()].map((l) => ({ l, s: lineStyle(l) })).filter((x) => x.s) as { l: LineData; s: NonNullable<ReturnType<typeof lineStyle>> }[];
+  ctx.globalCompositeOperation = 'lighter';
+  if (scan?.surface) {
+    // The survey's bare cells, one pixel each, smoothed up to the mask's size (as paintGrass does).
+    const n = scan.n;
+    const cells = document.createElement('canvas');
+    cells.width = cells.height = n;
+    const cx = cells.getContext('2d')!;
+    const img = cx.createImageData(n, n);
+    for (let i = 0; i < n * n; i += 1) {
+      img.data[i * 4] = scan.surface[i] === SURF.dirt ? 255 : 0;
+      img.data[i * 4 + 3] = 255;
+    }
+    cx.putImageData(img, 0, 0);
+    const m = (H * 2) / n;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(cells, P(-H - m / 2), P(-H - m / 2), n * m * k, n * m * k);
+  }
+  for (const a of DATA.areas) {
+    const key = areaKey(a);
+    const earth = key === 'soccer' ? '#ff0000' : a.kind === 'residential' ? '#990000' : null;
+    if (!earth) continue;
+    trace(ctx, a.pts, true);
+    ctx.fillStyle = earth;
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  for (const { l, s } of lines) {
+    if (s.key !== 'track') continue;
+    trace(ctx, l.pts, !!l.area);
+    ctx.strokeStyle = '#00ff00';
+    ctx.lineWidth = s.w * k;
+    ctx.stroke();
+    if (l.area) {
+      ctx.fillStyle = '#00ff00';
+      ctx.fill();
+    }
+  }
+  // Trodden lawn beside the footpaths: a soft band a metre or so wide each side.
+  const { c: wear, ctx: wctx } = canvas();
+  wctx.filter = `blur(${Math.max(1, 0.5 * k)}px)`;
+  wctx.strokeStyle = '#fff';
+  for (const { l, s } of lines) {
+    if (s.key !== 'footway' && s.key !== 'steps') continue;
+    trace(wctx, l.pts, false);
+    wctx.lineWidth = (s.w + 1.8) * k;
+    wctx.stroke();
+  }
+  wctx.filter = 'none';
+  // Nothing on hard ground or under buildings (both canvases).
+  for (const g of [ctx, wctx]) {
+    g.fillStyle = '#000';
+    g.strokeStyle = '#000';
+    for (const a of DATA.areas) {
+      const hard = a.kind === 'parking' || a.kind === 'plaza' || a.kind === 'water' || (a.kind === 'pitch' && COURTS.test(areaKey(a)));
+      if (!hard) continue;
+      trace(g, a.pts, true);
+      g.fill();
+    }
+    for (const { l, s } of lines) {
+      if (s.key === 'drain' || (g === ctx && s.key === 'track')) continue;
+      trace(g, l.pts, !!l.area);
+      g.lineWidth = s.w * k;
+      g.stroke();
+      if (l.area) g.fill();
+    }
+    for (const b of DATA.buildings) {
+      trace(g, b.pts, true);
+      g.fill();
+    }
+  }
+  return { rgb: c, wear };
+}
+
+/**
+ * Leaf litter under the trees (blue in paintEarth's mask): a soft disc under each crown, densest at the
+ * trunk, out to about the crown's edge. `out` is the packed mask's data (rows bottom-up, RGBA).
+ */
+export function paintLeaves(out: Uint8Array, size: number, trees: { x: number; z: number; r: number }[]): void {
+  const k = size / (H * 2);
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const t of trees) {
+    const x = (t.x + H) * k;
+    const y = (t.z + H) * k;
+    const r = Math.max(1.5, t.r * 1.15) * k;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(255,255,255,0.75)');
+    g.addColorStop(0.6, 'rgba(255,255,255,0.4)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  const d = ctx.getImageData(0, 0, size, size).data;
+  for (let y = 0; y < size; y += 1) {
+    const from = y * size * 4;
+    const to = (size - 1 - y) * size * 4;
+    for (let x = 0; x < size * 4; x += 4) out[to + x + 2] = d[from + x];
+  }
 }
 
 /** Reads the class canvas back into a code grid. */

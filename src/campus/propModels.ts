@@ -17,7 +17,7 @@ export const PROP_IDS = [
   'industrial_microscope', 'retro_multimeter', 'circuit_board', 'metal_stool_01', 'bench_vice_01', 'tool_cart', 'cement_bag', 'old_tyre',
   'clipboard', 'pot_enamel_01', 'planter_pot_clay', 'plastic_monobloc_chair_01', 'round_wooden_table_01', 'metal_trash_can',
   'street_lamp_01', 'flood_lights', 'WetFloorSign_01', 'security_camera_01', 'water_manhole_cover', 'potted_plant_02',
-  'portable_welding_cart', 'cardboard_box_01',
+  'portable_welding_cart', 'cardboard_box_01', 'potted_plant_04',
 ] as const;
 export type PropId = (typeof PROP_IDS)[number];
 
@@ -83,6 +83,26 @@ export function hasProp(id: PropId): boolean {
 /** Size of a prop's model (m): x across, y up, z deep. */
 export function propSize(id: PropId): THREE.Vector3 {
   return defs.get(id)?.size ?? new THREE.Vector3(1, 1, 1);
+}
+
+/**
+ * One instance of every model part (full and light), for the shader warm-up behind the loading
+ * screen: most props only reach the scene when a building's interior is built near the camera,
+ * and compiling their shaders then stalled the first frames after loading.
+ */
+export function propWarmers(): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [];
+  for (const def of defs.values()) {
+    for (const p of new Set([...def.parts, ...def.far])) {
+      const im = new THREE.InstancedMesh(p.geometry, p.material, 1);
+      im.setMatrixAt(0, new THREE.Matrix4());
+      im.castShadow = true;
+      im.receiveShadow = true;
+      im.frustumCulled = false;
+      out.push(im);
+    }
+  }
+  return out;
 }
 
 /** Lamp glass and bulbs: 0 off, 1 full (the campus power after dark). */

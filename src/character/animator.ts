@@ -64,6 +64,8 @@ export interface AnimInput {
    * The head counters it to keep looking ahead.
    */
   torso?: { yaw: number; pitch: number; roll: number } | null;
+  /** How hard the character is breathing (0..1, after a sprint): faster, deeper breaths, bent forward a little when stopped. */
+  exertion?: number;
 }
 
 export type GroundFn = (x: number, z: number, fromY: number) => number;
@@ -133,6 +135,10 @@ export class Animator {
   handsActive = false;
   /** Called when a foot lands (side, world position, strength 0..1). */
   onFootPlant: ((side: 1 | -1, pos: THREE.Vector3, strength: number) => void) | null = null;
+  /** Called at the start of each breath in and out (strength: the exertion, 0..1). */
+  onBreath: ((inhale: boolean, strength: number) => void) | null = null;
+  private exertion = 0;
+  private breathIn = true;
   readonly legLen: number;
   private readonly hipJointDrop: number;
   /** World transform of the character root for this frame. */
@@ -267,7 +273,14 @@ export class Animator {
     this.rig.root.position.copy(s.pos);
     this.rig.root.rotation.set(0, s.facing, 0);
     this.sitFeet = s.sitFeet ?? null;
-    this.breathe += dt;
+    // Breathing: about 15 breaths a minute at rest, up to about 40 after a hard sprint.
+    this.exertion = THREE.MathUtils.damp(this.exertion, s.exertion ?? 0, 2, dt);
+    this.breathe += dt * (1 + 1.75 * this.exertion);
+    const inhale = Math.sin(this.breathe * 1.6) > 0;
+    if (inhale !== this.breathIn) {
+      this.breathIn = inhale;
+      this.onBreath?.(inhale, this.exertion);
+    }
     for (const k of ['sit', 'surrender', 'down'] as const) this.poseBlend[k] = THREE.MathUtils.damp(this.poseBlend[k], s.pose === k ? 1 : 0, 5, dt);
 
     const hv = _v1.set(s.vel.x, 0, s.vel.z);
@@ -402,10 +415,12 @@ export class Animator {
     this.setRot('hips', hipQ);
 
     // ------------------------------------------------ spine, chest, head
-    const breath = Math.sin(this.breathe * 1.6) * 0.012;
+    const breath = Math.sin(this.breathe * 1.6) * (0.012 + 0.03 * this.exertion);
     const aimP = THREE.MathUtils.clamp(s.aimPitch, -1.1, 1.0) * s.aimAmount;
     const flinch = s.flinch;
-    const spinePitch = this.lean.x * 0.55 + crouch * 0.14 - aimP * 0.3 + flinch * 0.12;
+    // Catching breath after a run: bent forward a little from the waist while standing.
+    const winded = this.exertion * 0.13 * (1 - Math.min(1, speed / 1.2)) * (1 - s.aimAmount);
+    const spinePitch = this.lean.x * 0.55 + crouch * 0.14 - aimP * 0.3 + flinch * 0.12 + winded;
     const chestPitch = this.lean.x * 0.3 + breath - aimP * 0.35 + flinch * 0.1;
     const counter = -hipYaw * 1.6;
     const kneel = this.poseBlend.surrender;

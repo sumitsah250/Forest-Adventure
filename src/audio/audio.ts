@@ -122,6 +122,14 @@ export class AudioEngine implements SfxApi {
   }
 
   private ducked = false;
+  /** The vehicle bus (engines, tyres, wind past the driver, backfires): 1 as built, lower for a game that wants it quieter. */
+  private vehLevel = 1;
+
+  setVehicleLevel(v: number): void {
+    this.vehLevel = v;
+    this.veh.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.veh.gain.value = this.ducked ? 0.08 * v : v;
+  }
 
   /**
    * While a message, puzzle or cutscene is on screen: vehicles drop almost to silence and the
@@ -131,7 +139,7 @@ export class AudioEngine implements SfxApi {
     if (on === this.ducked) return;
     this.ducked = on;
     const t = this.ctx.currentTime;
-    this.veh.gain.setTargetAtTime(on ? 0.08 : 1, t, on ? 0.15 : 0.4);
+    this.veh.gain.setTargetAtTime((on ? 0.08 : 1) * this.vehLevel, t, on ? 0.15 : 0.4);
     this.amb.gain.setTargetAtTime(on ? 0.45 : 0.9, t, on ? 0.2 : 0.6);
   }
 
@@ -910,6 +918,19 @@ export class AudioEngine implements SfxApi {
         this.tone(out, t, 120, 60, 0.18, 0.6);
         this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 600, dur: 0.15, vol: 0.6 });
         break;
+      case 'bodyFall':
+        // Someone hitting the ground flat: a heavy, dull thump, then cloth and grit scuffing as they slide.
+        this.tone(out, t, 92, 48, 0.22, 0.75);
+        this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 420, dur: 0.2, vol: 0.85 });
+        this.burst(out, t + 0.01, { buf: this.pink, type: 'bandpass', freq: 900, q: 0.7, dur: 0.1, vol: 0.22 });
+        for (let i = 0; i < 4; i += 1) this.burst(out, t + 0.08 + i * 0.07 + Math.random() * 0.03, { buf: this.pink, type: 'bandpass', freq: 1800 + Math.random() * 1400, q: 1.2, dur: 0.07, vol: 0.12 - i * 0.02 });
+        break;
+      case 'carBump':
+        // Kalki's nose into a person: a padded thud through the frame and a rattle of the body panels.
+        this.tone(out, t, 130, 70, 0.16, 0.55);
+        this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 520, dur: 0.16, vol: 0.7 });
+        for (let i = 0; i < 5; i += 1) this.burst(out, t + 0.03 + i * 0.035, { type: 'bandpass', freq: 2400 + Math.random() * 1800, q: 3, dur: 0.03, vol: 0.12 });
+        break;
       case 'paper':
         for (let i = 0; i < 4; i += 1) this.burst(out, t + i * 0.07, { type: 'highpass', freq: 3500, dur: 0.08, vol: 0.25 });
         break;
@@ -1267,6 +1288,26 @@ export class AudioEngine implements SfxApi {
     o.start(t);
     o.stop(t + 0.45);
     for (let i = 0; i < 8; i += 1) this.burst(out, t + i * 0.045 + Math.random() * 0.03, { type: 'highpass', freq: 4000 + Math.random() * 3000, dur: 0.025, vol: 0.4 });
+  }
+
+  /**
+   * The player's own breathing after a run (strength 0..1): silent at rest, a soft draw in and a
+   * harder huff out once winded. Not placed in the world (it is the listener's own breath).
+   */
+  breath(inhale: boolean, strength: number): void {
+    if (!this.started || strength < 0.32) return;
+    const k = Math.min(1, (strength - 0.3) / 0.7);
+    const out = this.ctx.createGain();
+    out.gain.value = 0.16 * k * (0.85 + Math.random() * 0.3);
+    out.connect(this.sfx);
+    const t = this.ctx.currentTime + 0.01;
+    // Shorter as the breathing quickens (about 40 a minute at its hardest).
+    const len = 0.5 - 0.18 * k;
+    if (inhale) this.burst(out, t, { buf: this.pink, type: 'bandpass', freq: 1500 + Math.random() * 300, q: 0.9, dur: len, vol: 0.55, attack: len * 0.5 });
+    else {
+      this.burst(out, t, { buf: this.pink, type: 'bandpass', freq: 850 + Math.random() * 200, q: 0.7, dur: len * 0.8, vol: 0.9, attack: 0.025 });
+      this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 380, dur: len * 0.5, vol: 0.35 * k, attack: 0.02 });
+    }
   }
 
   /** Being hit: a dull thump and a breath. */

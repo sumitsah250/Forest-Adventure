@@ -2,11 +2,18 @@
 // locals). Uses the shared procedural humanoid and IK gait. Standing people turn
 // to face the player and look at them when they come close; otherwise they glance
 // around now and then.
+//
+// Struck (Campus Quest): a light blow makes them flinch and stagger back, then glare. A heavy one
+// (or a vehicle) knocks them off their feet: they turn to the blow, go over backwards like a felled
+// tree (accelerating, arms thrown up), land with a bounce, lie sprawled a moment, push up through
+// a crouch, glare, and walk back to where they were. A vehicle coming straight at them gets a
+// jump aside. The slide and the jump only move the drawn body (an offset from `pos`), so a story
+// character's spot and a walker's path never change.
 
 import * as THREE from 'three';
 import type { Humanoid, Outfit } from './humanoid.ts';
 import { createCharacter } from './playerModel.ts';
-import { Animator } from './animator.ts';
+import { Animator, type HandTargets } from './animator.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
 import { range } from '../world/rng.ts';
 
@@ -17,6 +24,40 @@ export interface Ground {
 
 /** Walking route: a polyline of [x, z] points. */
 export type RoutePt = [number, number];
+
+/** What knocked someone down (the host picks the sound and what they say). */
+export type DownCause = 'scale' | 'vehicle';
+
+/** Going over (s), the bounce on landing (s), and getting up (s). */
+const FALL = 0.42;
+const BOUNCE = 0.18;
+const RISE = 0.8;
+/** How far back they go (rad from upright): flat on their back, head just off the ground. */
+const TILT = 1.45;
+/** The jump aside from a vehicle (s, m). */
+const DODGE = 0.42;
+const DODGE_DIST = 1.9;
+/** Walking back to their spot (m/s). */
+const BACK_SPEED = 1.25;
+
+const ZERO = new THREE.Vector3();
+
+/** A pair of wrist targets (character space: +X left, +Z forward, origin at the feet). */
+function handsPair(lx: number, y: number, z: number, dir: [number, number, number], thumb: [number, number, number]): [THREE.Vector3, THREE.Vector3, THREE.Vector3] {
+  return [new THREE.Vector3(lx, y, z), new THREE.Vector3(...dir).normalize(), new THREE.Vector3(...thumb).normalize()];
+}
+/** Arm poses of a fall: hanging, thrown up and forward, sprawled out on the ground, pushing up on the knees, guarding the face. */
+const ARMS = {
+  hang: handsPair(0.22, 0.86, 0.06, [0, -1, 0.1], [0, 0, 1]),
+  flail: handsPair(0.36, 1.58, 0.32, [0.35, 0.55, 0.75], [0, 1, -0.2]),
+  sprawl: handsPair(0.62, 1.3, 0.02, [0.95, 0.1, 0.1], [0, 0, 1]),
+  knees: handsPair(0.2, 0.62, 0.32, [0.1, -0.6, 0.8], [-0.4, 0, 0.9]),
+  guard: handsPair(0.16, 1.5, 0.3, [-0.3, 0.7, 0.5], [0, 0, 1]),
+  // Sitting: hands resting on the thighs, and one up in front as they talk.
+  lap: handsPair(0.15, 0.66, 0.3, [0.05, -0.35, 1], [-0.8, 0.4, 0.2]),
+  talk: handsPair(0.2, 0.93, 0.36, [-0.2, 0.35, 1], [0.3, 1, 0]),
+};
+type ArmPose = keyof typeof ARMS;
 
 export class Person {
   readonly rig: Humanoid;
@@ -37,6 +78,11 @@ export class Person {
   private glanceT = Math.random() * 3;
   private hasGlance = false;
   readonly name: string;
+
+  /** Host hooks (Campus Quest's main): the thump and dust as someone lands, a word once they are up, a shout as they jump aside. */
+  static onLand: ((p: Person, at: THREE.Vector3, cause: DownCause, force: number) => void) | null = null;
+  static onUp: ((p: Person, cause: DownCause) => void) | null = null;
+  static onDodge: ((p: Person) => void) | null = null;
 
   constructor(scene: THREE.Scene, outfit: Outfit, ground: Ground, physics: PhysicsWorld, x: number, z: number, facing: number, name = '') {
     this.rig = createCharacter(outfit);
@@ -79,9 +125,12 @@ export class Person {
   place(x: number, z: number, facing: number): void {
     this.route = null;
     this.oneWay = false;
+    this.seat = null;
+    this.sitK = 0;
     this.pos.set(x, this.ground.heightAt(x, z), z);
     this.facing = facing;
     this.homeFacing = facing;
+    this.settle();
     this.anim.reset(this.pos, facing);
   }
 
@@ -92,34 +141,204 @@ export class Person {
   private glareT = 0;
   private glare = new THREE.Vector3();
 
+  /** Knocked down: seconds in (-1: on their feet), why, how hard, how long they lie there. */
+  private downT = -1;
+  private cause: DownCause = 'scale';
+  private force = 1;
+  private lieFor = 1.2;
+  /** The way they go over (unit, level), how fast they slide that way, how high a vehicle throws them. */
+  private fallDir = new THREE.Vector3();
+  private slideV = 0;
+  private airH = 0;
+  private landed = false;
+  /** Where the body is drawn relative to `pos` (the slide, the jump aside); it walks back to 0. */
+  private offset = new THREE.Vector3();
+  private offset0 = new THREE.Vector3();
+  private returning = false;
+  /** Jumping aside: seconds in (-1: not), from and to (offsets). */
+  private dodgeT = -1;
+  private dodgeTo = new THREE.Vector3();
+  private vis = new THREE.Vector3();
+  private land = new THREE.Vector3();
+  private euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private hands: HandTargets = {
+    left: { pos: new THREE.Vector3(), dir: new THREE.Vector3(), thumb: new THREE.Vector3() },
+    right: { pos: new THREE.Vector3(), dir: new THREE.Vector3(), thumb: new THREE.Vector3() },
+    leftPole: new THREE.Vector3(1, -0.4, -0.5),
+    rightPole: new THREE.Vector3(-1, -0.4, -0.5),
+  };
+  private torsoT = { yaw: 0, pitch: 0, roll: 0 };
+
+  /** Sat on a bench: the character origin there (the ground under the hips) and the way they face. Null: on their feet. */
+  private seat: { at: THREE.Vector3; facing: number } | null = null;
+  /** 0 standing at `pos` (the bench's front edge) .. 1 sat down. */
+  private sitK = 0;
+  /** Who they sit and talk with: they look at them, and now and then talk with a hand. */
+  friends: Person[] = [];
+  private talkT = 0;
+  private talkK = 0;
+  private readonly sitFeet = { y: 0.11, z: 0.5 };
+  private headV = new THREE.Vector3();
+
   /**
-   * Hit from (x, z): they flinch, stumble back a step (standing people; walkers stop where they
-   * are), then turn on whoever did it and glare for a couple of seconds.
+   * Sits on a bench: the character origin at (x, y, z), the ground under the hips (the sit pose
+   * puts the pelvis 0.53 m over it), facing `facing`. Whatever gets them up (a blow, a vehicle),
+   * they go from the seat, come back to stand at its front edge (`pos`), and sit down again.
    */
-  hit(fromX: number, fromZ: number, power: number): void {
-    const dx = this.pos.x - fromX;
-    const dz = this.pos.z - fromZ;
+  sit(x: number, y: number, z: number, facing: number): void {
+    this.place(x + Math.sin(facing) * 0.62, z + Math.cos(facing) * 0.62, facing);
+    this.seat = { at: new THREE.Vector3(x, y, z), facing };
+    this.sitK = 1;
+    this.anim.reset(this.seat.at, facing);
+  }
+
+  /** Their head, where someone talking to them looks. */
+  get head(): THREE.Vector3 {
+    const at = this.drawnPos;
+    return this.headV.set(at.x, at.y + 1.55 - (this.seat ? 0.37 * this.sitK : 0), at.z);
+  }
+
+  /** Off their feet or getting up (or jumping clear of a vehicle). */
+  get down(): boolean {
+    return this.downT >= 0;
+  }
+
+  /** Doing something that a new reaction shouldn't cut into (falling, lying, getting up, jumping aside). */
+  get busy(): boolean {
+    return this.downT >= 0 || this.dodgeT >= 0;
+  }
+
+  /** Where the body is drawn (`pos` plus the slide or jump aside; on the seat when sat). */
+  get drawnPos(): THREE.Vector3 {
+    if (this.seat && this.sitK > 0 && !this.busy) return this.vis.lerpVectors(this.pos, this.seat.at, smooth(this.sitK));
+    return this.vis.copy(this.pos).add(this.offset);
+  }
+
+  /**
+   * Hit from (x, z): a light blow (power 1) makes them flinch, stumble back a step (standing
+   * people; walkers stop where they are), then turn on whoever did it and glare. A heavy one
+   * (power 2) knocks them down, along the blow (`dirX`, `dirZ`) when it is given.
+   */
+  hit(fromX: number, fromZ: number, power: number, dirX?: number, dirZ?: number): void {
+    const dx = this.pos.x + this.offset.x - fromX;
+    const dz = this.pos.z + this.offset.z - fromZ;
     const l = Math.hypot(dx, dz) || 1;
+    if (power >= 2) {
+      this.knockDown(dirX ?? dx / l, dirZ ?? dz / l, 2.6 + 0.4 * power, 'scale', fromX, fromZ);
+      return;
+    }
+    if (this.busy) return;
     this.flinch = 1;
-    if (!this.route) this.stumble.set(dx / l, 0, dz / l).multiplyScalar(1.1 + 0.6 * power);
+    // Sat down: a start where they sit, then the glare.
+    if (this.seat) this.talkT = 0;
+    else if (!this.route) this.stumble.set(dx / l, 0, dz / l).multiplyScalar(1.1 + 0.6 * power);
     else this.pause = Math.max(this.pause, 2.2);
     this.glareT = 2.6;
     this.glare.set(fromX, this.pos.y + 1.55, fromZ);
   }
 
+  /**
+   * Knocked off their feet, going over along (dx, dz) (unit, level) at `speed` m/s: further the
+   * faster, and off the ground past ~4 m/s (a vehicle). They face where it came from as they go.
+   */
+  knockDown(dx: number, dz: number, speed: number, cause: DownCause, fromX?: number, fromZ?: number): void {
+    if (this.downT >= 0 && this.downT < FALL + BOUNCE) return;
+    this.leaveSeat();
+    const l = Math.hypot(dx, dz) || 1;
+    this.fallDir.set(dx / l, 0, dz / l);
+    this.facing = Math.atan2(-this.fallDir.x, -this.fallDir.z);
+    this.downT = 0;
+    this.cause = cause;
+    this.force = speed;
+    this.slideV = cause === 'vehicle' ? Math.min(7, speed * 0.55) : speed;
+    this.airH = cause === 'vehicle' ? Math.min(0.85, Math.max(0, speed - 4) * 0.11) : 0;
+    this.lieFor = cause === 'vehicle' ? 1.6 + Math.random() * 0.6 : 0.9 + Math.random() * 0.5;
+    this.landed = false;
+    this.offset0.copy(this.offset);
+    this.dodgeT = -1;
+    this.returning = false;
+    this.stumble.set(0, 0, 0);
+    this.flinch = 1;
+    this.glareT = 0;
+    const gx = fromX ?? this.pos.x + this.offset.x - this.fallDir.x * 4;
+    const gz = fromZ ?? this.pos.z + this.offset.z - this.fallDir.z * 4;
+    this.glare.set(gx, this.pos.y + 1.55, gz);
+    if (this.route) this.pause = Math.max(this.pause, 0.5);
+  }
+
+  /** A vehicle at (x, z) coming along (vx, vz): they jump clear, to whichever side of its path they stand on. */
+  dodge(fromX: number, fromZ: number, vx: number, vz: number): void {
+    if (this.busy) return;
+    const l = Math.hypot(vx, vz) || 1;
+    // Left of its path, or right.
+    const nx = -vz / l;
+    const nz = vx / l;
+    const side = Math.sign((this.pos.x + this.offset.x - fromX) * nx + (this.pos.z + this.offset.z - fromZ) * nz) || (Math.random() < 0.5 ? -1 : 1);
+    this.leaveSeat();
+    this.offset0.copy(this.offset);
+    this.dodgeTo.set(nx * side, 0, nz * side).multiplyScalar(DODGE_DIST).add(this.offset);
+    this.dodgeT = 0;
+    this.returning = false;
+    this.stumble.set(0, 0, 0);
+    this.facing = Math.atan2(fromX - this.pos.x, fromZ - this.pos.z);
+    this.glare.set(fromX, this.pos.y + 1.2, fromZ);
+    Person.onDodge?.(this);
+  }
+
+  /** Back on their feet at `pos` at once (placed by the story, or out of sight). */
+  private settle(): void {
+    this.downT = -1;
+    this.dodgeT = -1;
+    this.returning = false;
+    this.offset.set(0, 0, 0);
+    if (this.seat) {
+      this.sitK = 1;
+      this.facing = this.seat.facing;
+    }
+    this.rig.root.rotation.set(0, this.facing, 0);
+  }
+
+  /** Up off the seat (knocked off it, or jumping clear): the body starts where they sat. */
+  private leaveSeat(): void {
+    if (!this.seat || this.sitK <= 0) return;
+    const k = smooth(this.sitK);
+    this.offset.set((this.seat.at.x - this.pos.x) * k, 0, (this.seat.at.z - this.pos.z) * k);
+    this.sitK = 0;
+    this.talkT = 0;
+    this.talkK = 0;
+  }
+
   update(dt: number, camera: THREE.Vector3, player: THREE.Vector3 | null): void {
     const far = this.pos.distanceToSquared(camera) > 75 * 75;
     this.rig.root.visible = !far;
-    if (this.route) this.walk(dt);
-    if (far) this.wasFar = true;
-    if (far || dt <= 0) return;
+    if (this.route && !this.busy && !this.returning) this.walk(dt);
+    if (far) {
+      // Whatever happened, it is over by the time anyone looks again.
+      if (this.busy || this.returning) this.settle();
+      this.wasFar = true;
+      return;
+    }
+    if (dt <= 0) return;
     if (this.wasFar) {
       // Back in view after walking unseen: the feet were still planted where they were last drawn,
       // metres behind, and the legs stretched back to them for the first steps. Stand afresh.
       this.wasFar = false;
-      this.anim.reset(this.pos, this.facing);
+      this.anim.reset(this.drawnPos, this.facing);
+    }
+    if (this.downT >= 0) {
+      this.updateDown(dt);
+      return;
+    }
+    if (this.dodgeT >= 0) {
+      this.updateDodge(dt);
+      return;
+    }
+    if (this.seat && !this.returning) {
+      this.updateSeated(dt, player);
+      return;
     }
     let lookAt: THREE.Vector3 | null = null;
+    let vel = this.vel;
     // A stumble after a hit: a step back that slows to a stop (the feet catch up through the gait).
     if (this.stumble.lengthSq() > 1e-4) {
       this.pos.addScaledVector(this.stumble, dt);
@@ -136,8 +355,22 @@ export class Person {
       // Turned on whoever hit them, quickly.
       this.glareT -= dt;
       lookAt = this.glare;
-      const want = Math.atan2(this.glare.x - this.pos.x, this.glare.z - this.pos.z);
+      const want = Math.atan2(this.glare.x - this.pos.x - this.offset.x, this.glare.z - this.pos.z - this.offset.z);
       this.facing += angleDiff(this.facing, want) * (1 - Math.exp(-9 * dt));
+    } else if (this.returning) {
+      // Walking back to their spot (or their path) after a fall or a jump aside.
+      const back = this.offset.length();
+      if (back < 0.04) {
+        this.offset.set(0, 0, 0);
+        this.returning = false;
+        this.vel.set(0, 0, 0);
+      } else {
+        const step = Math.min(back, BACK_SPEED * dt);
+        vel = this.look.copy(this.offset).multiplyScalar(-BACK_SPEED / back);
+        this.offset.multiplyScalar((back - step) / back);
+        const want = Math.atan2(vel.x, vel.z);
+        this.facing += angleDiff(this.facing, want) * (1 - Math.exp(-8 * dt));
+      }
     } else if (!this.route && player && player.distanceToSquared(this.pos) < 7 * 7) {
       // Turn to face the player when they come close.
       lookAt = this.look.set(player.x, player.y + 1.55, player.z);
@@ -155,11 +388,179 @@ export class Person {
       }
       if (this.hasGlance) lookAt = this.glance;
     }
+    const at = this.drawnPos;
+    at.y = this.offset.lengthSq() > 0 ? this.ground.heightAt(at.x, at.z) : this.pos.y;
     this.anim.update(dt, {
-      pos: this.pos, vel: this.vel, facing: this.facing, grounded: true, crouch: this.flinch * 0.25, sprint: false,
+      pos: at, vel, facing: this.facing, grounded: true, crouch: this.flinch * 0.25, sprint: false,
       aimPitch: 0, aimAmount: 0, lookAt, hands: null, pose: 'normal', flinch: this.flinch,
       torso: this.flinch > 0 ? this.recoil(this.flinch) : null,
     });
+  }
+
+  /** Falling, lying and getting up. */
+  private updateDown(dt: number): void {
+    this.downT += dt;
+    const t = this.downT;
+    const fall = Math.min(1, t / FALL);
+    // Over backwards like a felled tree: slow to start, fast at the end (gravity).
+    let tilt = TILT * fall * fall;
+    if (t > FALL && t < FALL + BOUNCE) tilt -= 0.09 * Math.sin((Math.PI * (t - FALL)) / BOUNCE);
+    // Thrown along the blow, sliding to a stop on the ground.
+    const k = 3.4;
+    const slide = (this.slideV / k) * (1 - Math.exp(-k * t));
+    this.offset.copy(this.fallDir).multiplyScalar(slide).add(this.offset0);
+    const lift = this.airH > 0 && t < FALL ? 4 * this.airH * fall * (1 - fall) : 0;
+    let crouch = 0.28 * Math.sin(Math.PI * fall);
+    let pitch = -0.25 * fall;
+    let arms: [ArmPose, ArmPose, number] = t < FALL ? ['hang', 'flail', Math.min(1, t / 0.14)] : ['flail', 'sprawl', Math.min(1, (t - FALL) / 0.16)];
+    const at = this.drawnPos;
+    at.y = this.ground.heightAt(at.x, at.z);
+    if (!this.landed && t >= FALL) {
+      this.landed = true;
+      // The middle of the back, where they hit the ground.
+      this.land.copy(at).addScaledVector(this.fallDir, 0.8);
+      Person.onLand?.(this, this.land, this.cause, this.force);
+    }
+    const lieEnd = FALL + BOUNCE + this.lieFor;
+    if (t > lieEnd) {
+      const u = Math.min(1, (t - lieEnd) / RISE);
+      const e = u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2;
+      tilt = TILT * (1 - e);
+      // Up through a crouch, leaning over the knees, hands pushing on them.
+      crouch = Math.sin(Math.PI * u) * 0.85;
+      pitch = Math.sin(Math.PI * u) * 0.6;
+      arms = u < 0.55 ? ['sprawl', 'knees', Math.min(1, u / 0.3)] : ['knees', 'hang', (u - 0.55) / 0.45];
+      if (u >= 1) {
+        this.downT = -1;
+        this.flinch = 0;
+        this.glareT = 2.0;
+        this.returning = this.offset.lengthSq() > 0.04;
+        this.rig.root.rotation.set(0, this.facing, 0);
+        this.anim.reset(at, this.facing);
+        Person.onUp?.(this, this.cause);
+        return;
+      }
+    }
+    // The body goes as one piece: the feet stay under it, the whole figure tips back from the heels.
+    this.anim.reset(at, this.facing);
+    this.anim.update(dt, {
+      pos: at, vel: ZERO, facing: this.facing, grounded: true, crouch, sprint: false,
+      aimPitch: 0, aimAmount: 0, lookAt: null, hands: this.arms(...arms), pose: 'normal', flinch: 0,
+      torso: this.torso(0, pitch, 0),
+    });
+    this.euler.set(-tilt, this.facing, 0, 'YXZ');
+    this.rig.root.quaternion.setFromEuler(this.euler);
+    this.rig.root.position.set(at.x, at.y + lift, at.z);
+  }
+
+  /** Jumping clear of a vehicle: a quick crouch, a hop to the side, hands up, landing bent. */
+  private updateDodge(dt: number): void {
+    this.dodgeT += dt;
+    const u = Math.min(1, this.dodgeT / DODGE);
+    const e = 1 - (1 - u) ** 3;
+    this.offset.lerpVectors(this.offset0, this.dodgeTo, e);
+    const at = this.drawnPos;
+    at.y = this.ground.heightAt(at.x, at.z);
+    const hop = Math.sin(Math.PI * Math.min(1, u * 1.15)) * 0.24;
+    const crouch = u < 0.15 ? u / 0.15 * 0.45 : 0.45 * (1 - u);
+    this.anim.reset(at, this.facing);
+    this.anim.update(dt, {
+      pos: at, vel: ZERO, facing: this.facing, grounded: true, crouch, sprint: false,
+      aimPitch: 0, aimAmount: 0, lookAt: this.glare, hands: this.arms('hang', 'guard', Math.min(1, u / 0.25)), pose: 'normal', flinch: 0.6,
+      torso: this.torso(0, -0.2 * Math.sin(Math.PI * u), 0),
+    });
+    this.rig.root.position.y = at.y + hop;
+    if (u >= 1) {
+      this.dodgeT = -1;
+      this.glareT = 1.6;
+      this.returning = true;
+    }
+  }
+
+  /**
+   * Sat on the bench (or sitting back down: from standing at its front edge onto the seat).
+   * Talking: they look at a friend, now and then away, and sometimes a hand comes up as they
+   * speak, the shoulders turned a little towards whoever they look at. Someone close (the
+   * player) gets a look; a blow gets a start and a glare from where they sit.
+   */
+  private updateSeated(dt: number, player: THREE.Vector3 | null): void {
+    const s = this.seat!;
+    this.sitK = Math.min(1, this.sitK + dt / 0.8);
+    const k = smooth(this.sitK);
+    this.flinch = Math.max(0, this.flinch - dt * 2.2);
+    this.facing += angleDiff(this.facing, s.facing) * (1 - Math.exp(-6 * dt));
+    let lookAt: THREE.Vector3;
+    if (this.glareT > 0) {
+      this.glareT -= dt;
+      lookAt = this.glare;
+    } else if (player && player.distanceToSquared(this.pos) < 6 * 6) {
+      lookAt = this.look.set(player.x, player.y + 1.55, player.z);
+    } else {
+      this.glanceT -= dt;
+      if (this.glanceT <= 0) {
+        this.glanceT = 1.4 + Math.random() * 3.2;
+        const f = this.friends.length && Math.random() < 0.8 ? this.friends[Math.floor(Math.random() * this.friends.length)] : null;
+        if (f) this.glance.copy(f.head);
+        else {
+          const a = s.facing + (Math.random() - 0.5) * 1.6;
+          this.glance.set(s.at.x + Math.sin(a) * 3, s.at.y + 0.9 + Math.random() * 0.7, s.at.z + Math.cos(a) * 3);
+        }
+        if (Math.random() < 0.3) this.talkT = 1.2 + Math.random() * 2.2;
+      }
+      lookAt = this.glance;
+    }
+    this.talkT -= dt;
+    this.talkK = THREE.MathUtils.damp(this.talkK, this.talkT > 0 && k > 0.9 ? 1 : 0, 5, dt);
+    const at = this.drawnPos;
+    const yaw = THREE.MathUtils.clamp(angleDiff(this.facing, Math.atan2(lookAt.x - at.x, lookAt.z - at.z)), -1.2, 1.2) * 0.3 * k;
+    const r = this.flinch > 0 ? this.recoil(this.flinch) : null;
+    this.anim.update(dt, {
+      pos: at, vel: ZERO, facing: this.facing, grounded: true, crouch: 0, sprint: false,
+      aimPitch: 0, aimAmount: 0, lookAt, hands: this.seatedHands(k), pose: k > 0.25 ? 'sit' : 'normal', flinch: this.flinch,
+      sitFeet: this.sitFeet, torso: this.torso(yaw + (r?.yaw ?? 0), 0.06 * k + (r?.pitch ?? 0), r?.roll ?? 0),
+    });
+  }
+
+  /** Seated hands: from hanging (standing) to resting on the thighs as they sit, the left one up when they talk. */
+  private seatedHands(k: number): HandTargets {
+    const H = ARMS.hang;
+    const L = ARMS.lap;
+    const T = ARMS.talk;
+    const l = this.hands.left!;
+    const r = this.hands.right!;
+    r.pos.lerpVectors(H[0], L[0], k);
+    r.dir.lerpVectors(H[1], L[1], k).normalize();
+    r.thumb.lerpVectors(H[2], L[2], k).normalize();
+    l.pos.copy(r.pos).lerp(T[0], this.talkK);
+    l.dir.copy(r.dir).lerp(T[1], this.talkK).normalize();
+    l.thumb.copy(r.thumb).lerp(T[2], this.talkK).normalize();
+    r.pos.x = -r.pos.x;
+    r.dir.x = -r.dir.x;
+    r.thumb.x = -r.thumb.x;
+    return this.hands;
+  }
+
+  /** Both wrists between two arm poses (mirrored for the right hand). */
+  private arms(a: ArmPose, b: ArmPose, f: number): HandTargets {
+    const k = THREE.MathUtils.clamp(f, 0, 1);
+    const A = ARMS[a];
+    const B = ARMS[b];
+    const l = this.hands.left!;
+    const r = this.hands.right!;
+    l.pos.lerpVectors(A[0], B[0], k);
+    l.dir.lerpVectors(A[1], B[1], k).normalize();
+    l.thumb.lerpVectors(A[2], B[2], k).normalize();
+    r.pos.set(-l.pos.x, l.pos.y, l.pos.z);
+    r.dir.set(-l.dir.x, l.dir.y, l.dir.z);
+    r.thumb.set(-l.thumb.x, l.thumb.y, l.thumb.z);
+    return this.hands;
+  }
+
+  private torso(yaw: number, pitch: number, roll: number): { yaw: number; pitch: number; roll: number } {
+    this.torsoT.yaw = yaw;
+    this.torsoT.pitch = pitch;
+    this.torsoT.roll = roll;
+    return this.torsoT;
   }
 
   private recoilT = { yaw: 0, pitch: 0, roll: 0 };
@@ -212,6 +613,11 @@ export class Person {
     const want = Math.atan2(this.vel.x, this.vel.z);
     this.facing += angleDiff(this.facing, want) * (1 - Math.exp(-8 * dt));
   }
+}
+
+/** Smoothstep (0..1). */
+function smooth(t: number): number {
+  return t * t * (3 - 2 * t);
 }
 
 function angleDiff(a: number, b: number): number {

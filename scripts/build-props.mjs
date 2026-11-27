@@ -36,6 +36,8 @@ const MODELS = [
   // From the models library: what a campus has.
   ['WetFloorSign_01', 1000], ['security_camera_01', 1500, { err: 0.012 }], ['water_manhole_cover', 800],
   ['potted_plant_02', 4000, { err: 0.05 }], ['portable_welding_cart', 3000], ['cardboard_box_01', 600],
+  // TCC Park's garden: the little zebra succulent in its white bowl, grown to a garden pot (decision 63).
+  ['potted_plant_04', 5000, { scale: 2.5, err: 0.008 }],
 ];
 
 /** Finds a model's .gltf anywhere in the packs. */

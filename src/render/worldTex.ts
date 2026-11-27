@@ -6,22 +6,26 @@
 // upright faces along the wall (horizontal along it, vertical up it), so a texture keeps its true
 // size on every face, rotated or not, with matching normal-map axes. A layer either keeps the
 // surface's own colour and adds the texture's light and dark and its relief ('detail': painted
-// walls keep their paint), or takes the texture's colour ('replace': asphalt, brick). Its weight
-// is a GLSL expression: a mask texture, the brightness of the material's own map, noise patches.
+// walls keep their paint), keeps the surface's colour on average but takes the texture's colour
+// variation too ('colour': the drone photo's lawns get green blades and brown soil, still the
+// photo's green or worn brown overall), or takes the texture's colour ('replace': asphalt, brick).
+// Its weight is a GLSL expression: a mask texture, the brightness of the material's own map, noise patches.
 
 import * as THREE from 'three';
 import type { PbrSet } from './textures.ts';
 
-/** A PBR set plus the mean linear luminance of its colour map (for detail layers). */
+/** A PBR set plus the mean linear luminance and colour of its colour map (for detail and colour layers). */
 export interface Surface {
   set: PbrSet;
   mean: number;
+  rgb: [number, number, number];
 }
 
-/** Mean linear luminance of a set's colour map, measured on a small copy of the image. */
+/** Mean linear luminance and colour of a set's colour map, measured on a small copy of the image. */
 export function surfaceOf(set: PbrSet): Surface {
   const img = set.map.image as CanvasImageSource & { width: number; height: number };
   let mean = 0.35;
+  let rgb: [number, number, number] = [0.35, 0.35, 0.35];
   try {
     const c = document.createElement('canvas');
     c.width = c.height = 16;
@@ -29,20 +33,22 @@ export function surfaceOf(set: PbrSet): Surface {
     g.drawImage(img, 0, 0, 16, 16);
     const d = g.getImageData(0, 0, 16, 16).data;
     const lin = (v: number) => Math.pow(v / 255, 2.2);
-    let s = 0;
-    for (let i = 0; i < d.length; i += 4) s += 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
-    mean = Math.max(0.02, s / (d.length / 4));
+    const n = d.length / 4;
+    const s = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k += 1) s[k] += lin(d[i + k]);
+    rgb = s.map((v) => Math.max(0.01, v / n)) as [number, number, number];
+    mean = Math.max(0.02, 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]);
   } catch {
     // An image that can't be read back: a typical mid grey.
   }
-  return { set, mean };
+  return { set, mean, rgb };
 }
 
 export interface WorldLayer {
   surface: Surface;
   /** Metres per repeat of the texture. */
   scale: number;
-  mode: 'detail' | 'replace';
+  mode: 'detail' | 'colour' | 'replace';
   /** Replace: multiplies the texture's colour. */
   tint?: THREE.ColorRepresentation;
   /** How much of the colour, relief and roughness to apply (0..1; defaults 1, 1, 1). */
@@ -62,12 +68,106 @@ export interface WorldTexOptions {
   mapMask?: [number, number];
   /** A mask texture sampled at the material's map UV (exposed as wtM). */
   maskTex?: THREE.Texture;
+  /** A second mask, the same way (exposed as wtM2). */
+  maskTex2?: THREE.Texture;
+  /**
+   * Shader code run after the layers, once colour, roughness and the normal are final (before emission and
+   * lighting): it may change diffuseColor, roughnessFactor, metalnessFactor and normal, and use everything
+   * above (wtM, wtM2, wtMask, wtUv, wtNoise, wtHash, vWtPos). `decl` goes at file scope (functions, uniforms
+   * declared there), `uniforms` are bound to the program, `key` names the variant for the program cache.
+   */
+  post?: { glsl: string; decl?: string; uniforms?: Record<string, { value: unknown }>; key: string };
   /** Relief from the normal maps (off on phones). */
   normals?: boolean;
   /** Fade the layers out between these distances from the camera (m): past it their grain can't be seen and nothing is read. */
   fade?: [number, number];
   /** Program cache key: materials with the same options share one program. */
   key: string;
+  /**
+   * Read the layers from two texture arrays built from their surfaces at this many pixels square
+   * (colour with roughness in alpha, and the normal maps) instead of three textures each: two texture
+   * units for any number of layers, and two reads per layer instead of three. For a material with many
+   * layers (the ground): a fragment shader has only 16 texture units, and three.js takes several of
+   * them itself (environment, its DFG table, shadow maps). Costs a copy of each surface.
+   */
+  packed?: number;
+}
+
+interface Pack {
+  colour: THREE.DataArrayTexture;
+  normal: THREE.DataArrayTexture | null;
+}
+
+const packs = new Map<string, Pack>();
+const surfaceIds = new WeakMap<Surface, number>();
+let nextSurfaceId = 0;
+function surfaceId(s: Surface): number {
+  let id = surfaceIds.get(s);
+  if (id === undefined) {
+    id = nextSurfaceId++;
+    surfaceIds.set(s, id);
+  }
+  return id;
+}
+
+/**
+ * The surfaces as texture-array slices, in order: colour (sRGB) with roughness in alpha, and the
+ * normal maps. Rows run bottom-up, as an image texture is uploaded, so slices and maps line up.
+ */
+function pack(surfaces: Surface[], size: number, normals: boolean): Pack {
+  const key = `${surfaces.map(surfaceId).join(',')}|${size}|${normals ? 1 : 0}`;
+  const hit = packs.get(key);
+  if (hit) return hit;
+  const n = surfaces.length;
+  const colour = new Uint8Array(size * size * 4 * n);
+  const normal = normals ? new Uint8Array(size * size * 4 * n) : null;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  const read = (t: THREE.Texture) => {
+    g.clearRect(0, 0, size, size);
+    g.drawImage(t.image as CanvasImageSource, 0, 0, size, size);
+    return g.getImageData(0, 0, size, size).data;
+  };
+  surfaces.forEach((s, layer) => {
+    const d = read(s.set.map);
+    const r = read(s.set.roughnessMap);
+    const nm = normal ? read(s.set.normalMap) : null;
+    for (let y = 0; y < size; y += 1) {
+      const from = y * size * 4;
+      const to = (layer * size + size - 1 - y) * size * 4;
+      for (let x = 0; x < size * 4; x += 4) {
+        colour[to + x] = d[from + x];
+        colour[to + x + 1] = d[from + x + 1];
+        colour[to + x + 2] = d[from + x + 2];
+        colour[to + x + 3] = r[from + x + 1];
+        if (normal && nm) {
+          normal[to + x] = nm[from + x];
+          normal[to + x + 1] = nm[from + x + 1];
+          normal[to + x + 2] = nm[from + x + 2];
+          normal[to + x + 3] = 255;
+        }
+      }
+    }
+  });
+  const make = (data: Uint8Array, srgb: boolean) => {
+    const t = new THREE.DataArrayTexture(data, size, size, n);
+    t.format = THREE.RGBAFormat;
+    t.type = THREE.UnsignedByteType;
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = surfaces[0].set.map.anisotropy;
+    t.needsUpdate = true;
+    return t;
+  };
+  const p = { colour: make(colour, true), normal: normal ? make(normal, false) : null };
+  packs.set(key, p);
+  return p;
 }
 
 const COMMON_FRAG = /* glsl */ `
@@ -90,15 +190,31 @@ export function worldTex(mat: THREE.MeshStandardMaterial, o: WorldTexOptions): v
   const L = o.layers;
   const f = (v: number) => v.toFixed(4);
   const uniforms: Record<string, { value: unknown }> = {};
+  // Packed: one array slice per distinct surface.
+  const slices = o.packed ? [...new Set(L.map((l) => l.surface))] : [];
+  const arrays = o.packed ? pack(slices, o.packed, !!o.normals) : null;
   L.forEach((l, i) => {
-    uniforms[`wtD${i}`] = { value: l.surface.set.map };
-    uniforms[`wtR${i}`] = { value: l.surface.set.roughnessMap };
-    if (o.normals) uniforms[`wtN${i}`] = { value: l.surface.set.normalMap };
+    if (!arrays) {
+      uniforms[`wtD${i}`] = { value: l.surface.set.map };
+      uniforms[`wtR${i}`] = { value: l.surface.set.roughnessMap };
+      if (o.normals) uniforms[`wtN${i}`] = { value: l.surface.set.normalMap };
+    }
     const t = new THREE.Color(l.tint ?? '#ffffff');
     uniforms[`wtT${i}`] = { value: new THREE.Vector3(t.r, t.g, t.b) };
   });
+  if (arrays) {
+    uniforms.wtArrC = { value: arrays.colour };
+    if (arrays.normal) uniforms.wtArrN = { value: arrays.normal };
+  }
   if (o.maskTex) uniforms.wtMaskTex = { value: o.maskTex };
-  const decl = L.map((_, i) => `uniform sampler2D wtD${i};\nuniform sampler2D wtR${i};\nuniform vec3 wtT${i};\n${o.normals ? `uniform sampler2D wtN${i};\n` : ''}`).join('') + (o.maskTex ? 'uniform sampler2D wtMaskTex;\n' : '');
+  if (o.maskTex2) uniforms.wtMaskTex2 = { value: o.maskTex2 };
+  if (o.post?.uniforms) Object.assign(uniforms, o.post.uniforms);
+  const decl = (arrays
+    ? `uniform sampler2DArray wtArrC;\n${arrays.normal ? 'uniform sampler2DArray wtArrN;\n' : ''}${L.map((_, i) => `uniform vec3 wtT${i};\n`).join('')}`
+    : L.map((_, i) => `uniform sampler2D wtD${i};\nuniform sampler2D wtR${i};\nuniform vec3 wtT${i};\n${o.normals ? `uniform sampler2D wtN${i};\n` : ''}`).join(''))
+    + (o.maskTex ? 'uniform sampler2D wtMaskTex;\n' : '')
+    + (o.maskTex2 ? 'uniform sampler2D wtMaskTex2;\n' : '')
+    + (o.post?.decl ?? '');
 
   // Colour: where each layer applies and what it does to the surface. A layer's maps are read only
   // where it applies (most of the ground is neither road nor path), with the UV gradients taken
@@ -113,13 +229,24 @@ export function worldTex(mat: THREE.MeshStandardMaterial, o: WorldTexOptions): v
   vec2 wtDy = dFdy( wtUv );
   float wtMask = 1.0;
   vec4 wtM = vec4( 0.0 );
+  vec4 wtM2 = vec4( 0.0 );
 `;
   if (o.fade) albedo += `  wtMask = 1.0 - smoothstep( ${f(o.fade[0])}, ${f(o.fade[1])}, distance( vWtPos, cameraPosition ) );\n`;
   if (o.mapMask) albedo += `#ifdef USE_MAP\n  wtMask *= smoothstep( ${f(o.mapMask[0])}, ${f(o.mapMask[1])}, wtLum( sampledDiffuseColor.rgb ) );\n#endif\n`;
   if (o.maskTex) albedo += '#ifdef USE_MAP\n  wtM = texture2D( wtMaskTex, vMapUv );\n#endif\n';
+  if (o.maskTex2) albedo += '#ifdef USE_MAP\n  wtM2 = texture2D( wtMaskTex2, vMapUv );\n#endif\n';
   L.forEach((l, i) => {
     const a = l.albedo ?? 1;
     const s = f(l.scale);
+    const k = slices.indexOf(l.surface).toFixed(1);
+    const read = arrays
+      ? `vec4 cr = textureGrad( wtArrC, vec3( uv, ${k} ), gx, gy );
+    vec3 c = cr.rgb;
+    wtRv${i} = cr.a;
+    ${arrays.normal ? `wtNv${i} = textureGrad( wtArrN, vec3( uv, ${k} ), gx, gy ).xy * 2.0 - 1.0;` : ''}`
+      : `vec3 c = textureGrad( wtD${i}, uv, gx, gy ).rgb;
+    wtRv${i} = textureGrad( wtR${i}, uv, gx, gy ).g;
+    ${o.normals ? `wtNv${i} = textureGrad( wtN${i}, uv, gx, gy ).xy * 2.0 - 1.0;` : ''}`;
     albedo += /* glsl */ `
   float wtW${i} = clamp( ${l.weight ?? 'wtMask'}, 0.0, 1.0 );
   float wtRv${i} = 0.8;
@@ -128,12 +255,12 @@ export function worldTex(mat: THREE.MeshStandardMaterial, o: WorldTexOptions): v
     vec2 uv = wtUv / ${s};
     vec2 gx = wtDx / ${s};
     vec2 gy = wtDy / ${s};
-    vec3 c = textureGrad( wtD${i}, uv, gx, gy ).rgb;
-    wtRv${i} = textureGrad( wtR${i}, uv, gx, gy ).g;
-    ${o.normals ? `wtNv${i} = textureGrad( wtN${i}, uv, gx, gy ).xy * 2.0 - 1.0;` : ''}
+    ${read}
     ${l.mode === 'detail'
     ? `diffuseColor.rgb *= mix( 1.0, wtLum( c ) / ${f(l.surface.mean)}, ${f(a)} * wtW${i} );`
-    : `diffuseColor.rgb = mix( diffuseColor.rgb, c * wtT${i}, ${f(a)} * wtW${i} );`}
+    : l.mode === 'colour'
+      ? `diffuseColor.rgb *= mix( vec3( 1.0 ), c / vec3( ${l.surface.rgb.map(f).join(', ')} ), ${f(a)} * wtW${i} );`
+      : `diffuseColor.rgb = mix( diffuseColor.rgb, c * wtT${i}, ${f(a)} * wtW${i} );`}
   }
 `;
   });
@@ -163,7 +290,8 @@ export function worldTex(mat: THREE.MeshStandardMaterial, o: WorldTexOptions): v
       .replace('#include <map_fragment>', `#include <map_fragment>\n${albedo}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${rough}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${relief}`);
+    if (o.post) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `{\n${o.post.glsl}\n}\n#include <emissivemap_fragment>`);
   };
-  mat.customProgramCacheKey = () => `${prevKey()}|wt:${o.key}:${o.normals ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `${prevKey()}|wt:${o.key}:${o.normals ? 1 : 0}:${o.packed ? 'p' : ''}:${o.maskTex2 ? 'm2' : ''}:${o.post?.key ?? ''}`;
   mat.needsUpdate = true;
 }

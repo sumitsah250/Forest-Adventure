@@ -18,9 +18,9 @@ import { AudioEngine } from '../audio/audio.ts';
 import { TouchControls } from '../ui/touch.ts';
 import type { TerrainData } from '../world/terrain.ts';
 import { DATA, GATE, GATE_SITE, WORLD_HALF, centroid, pointInPoly } from './geo.ts';
-import { CampusGround } from './ground.ts';
+import { CampusGround, CLS } from './ground.ts';
 import { buildCampus } from './world.ts';
-import { crowd, populate, type Person } from './people.ts';
+import { crowd, populate, Person } from './people.ts';
 import { GATE_ROAD } from './story/routes.ts';
 import { openShareCard } from './share.ts';
 import { decide, offerSkip, runMini, runPuzzle } from './minigames.ts';
@@ -37,7 +37,7 @@ import { loadCharacterModel, loadPlayerModel } from '../character/playerModel.ts
 import { CampusUI, type GarageState, type MissionCard } from './ui.ts';
 import { Missions, type MissionResult } from './missions.ts';
 import { Extras } from './extras.ts';
-import { ACCUSATION, BUG_SNIPPETS, INTERLUDES, SHARD_RIDDLES, WRONG_ACCUSATION, type InterludeDef, CLUES, CUTSCENES, DEBUG_MODE, DEMO_MODE, FEST_BANNER, KART_HOME, MISSIONS, MISSION_COUNT, NPCS, STORY_VERSION, V2_TEXT, VOICES, WEATHER, powerLevel, type CutEvent, type ItemModel, type MissionDef, type Sky, type Where } from './story.ts';
+import { ACCUSATION, BUG_SNIPPETS, INTERLUDES, SHARD_RIDDLES, WRONG_ACCUSATION, type InterludeDef, CLUES, CUTSCENES, DEBUG_MODE, DEMO_MODE, FEST_BANNER, KART_HOME, MISSIONS, MISSION_COUNT, NPCS, STORY_CHOICES, STORY_VERSION, V2_TEXT, VOICES, WEATHER, powerLevel, type CutEvent, type ItemModel, type MissionDef, type Sky, type Where } from './story.ts';
 import { LocationCard, addToBoard, leaderboard, nameEntry } from './screens.ts';
 import { DebugPanel } from './debug.ts';
 import { Cutscenes } from './cutscene.ts';
@@ -45,6 +45,7 @@ import { Subtitles } from './dialogue.ts';
 import { Portraits } from './portraits.ts';
 import { CampusScreens, DoorCut, DroneEyes, Motorbike, MudSlide, Tarp, festBanner } from './props.ts';
 import { loadBikeModel } from './bikeModel.ts';
+import { propWarmers } from './propModels.ts';
 import { ClueBook } from './clues.ts';
 import { openBoard } from './evidence.ts';
 import { createPlayerHumanoid } from '../character/playerModel.ts';
@@ -68,7 +69,8 @@ const params = new URLSearchParams(location.search);
 
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const uiRoot = document.getElementById('ui') as HTMLDivElement;
-const loading = createLoadingScreen(uiRoot, 'campus');
+// The loading screen names the story being loaded, as the title screen does after it.
+const loading = createLoadingScreen(uiRoot, 'campus', { story: STORY_CHOICES.find((c) => c.v === STORY_VERSION)?.name });
 const progress = (f: number, text: string) => loading.set(f, text);
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
@@ -222,6 +224,15 @@ async function boot(): Promise<void> {
   player.accelStop = 9;
   player.turnWalk = 8.5;
   player.turnRun = 6.5;
+  // How a person moves: Shift is a jog that builds into a sprint over a second; a sprint lasts about twelve
+  // seconds before the player is winded and breathing hard; sharp turns brake first; stairs and slopes slow
+  // the climb; a sprint takes a stride or two to pull up; a hard landing dips the view.
+  player.jogSpeed = 3.4;
+  player.staminaOn = true;
+  player.turnBrake = 1;
+  player.slopeSpeed = true;
+  player.accelStopFast = 2.8;
+  player.tpc.landKick = 1;
   // Smoothness: ease the drawn body over stair steps; exact camera follow, soft pull-in past trunks.
   player.smoothSteps = true;
   player.tpc.smoothFollow = true;
@@ -250,9 +261,15 @@ async function boot(): Promise<void> {
   // Each passer-by is a dozen draw calls; phones get a smaller crowd.
   const people: Person[] = populate(scene, ground, physics, preset.vegetationDensity * (touchDevice ? 0.6 : 1));
   const audio = new AudioEngine();
+  // Kalki's engine, tyres and wind sat on top of everything else while driving: the vehicle bus runs
+  // about 5 dB lower here (the forest game keeps its truck as it was).
+  audio.setVehicleLevel(0.55);
   audio.setVolume(settings.masterVolume);
   player.onStep = (e) => audio.footstep(e.surface, e.intensity, player.renderPos);
   player.onLand = (e) => audio.footstep(e.surface, e.intensity, player.renderPos);
+  player.onBreath = (inhale, strength) => {
+    if (state === 'play' && mode === 'foot') audio.breath(inhale, strength);
+  };
   const ui = new CampusUI(uiRoot, world.mapCanvas);
   const sound = new CampusSound(audio);
   ui.onSound = (n, g) => audio.play(n, undefined, g ?? 1);
@@ -572,6 +589,61 @@ async function boot(): Promise<void> {
   // ------------------------------------------------------------------ kart helpers
   const inKart = () => mode === 'kart';
   const focus = () => (mode === 'kart' ? kart.position : player.renderPos);
+
+  /**
+   * The ground under the player, before the physics steps: a step against the clock keeps the pace it was
+   * tuned for (no winding), and rain makes grass, paths and bare earth slippery and a little slower
+   * (floors indoors stay dry).
+   */
+  const footing = () => {
+    player.tireless = missions.timer !== null;
+    const cls = ground.classAt(player.position.x, player.position.z);
+    const w = cls === CLS.building ? 0 : wet;
+    const soft = cls === CLS.grass || cls === CLS.soil || cls === CLS.path;
+    player.groundSpeed = 1 - w * (cls === CLS.soil ? 0.12 : soft ? 0.06 : 0);
+    player.groundGrip = 1 - w * (soft ? 0.35 : 0.12);
+  };
+
+  /**
+   * Where the player's head turns: the person, item or device in reach; a passer-by close in front (held
+   * until they pass, so the head doesn't flick from face to face in a crowd); or, after standing still a
+   * moment, where the camera looks (to the side and ahead, never back over the shoulder).
+   */
+  const headAt = new THREE.Vector3();
+  let glance: Person | null = null;
+  let idleT = 0;
+  const playerLook = (dt: number): THREE.Vector3 | null => {
+    idleT = player.speed < 0.3 ? idleT + dt : 0;
+    if (state !== 'play' || player.aim > 0.3 || player.faceYaw !== null) return (glance = null);
+    const at = missions.lookPoint(headAt);
+    if (at) return at;
+    const p = player.renderPos;
+    const fx = -Math.sin(player.facing);
+    const fz = -Math.cos(player.facing);
+    const ahead = (q: Person, range: number) => {
+      const dx = q.pos.x - p.x;
+      const dz = q.pos.z - p.z;
+      const d = Math.hypot(dx, dz);
+      return d > 0.5 && d < range && (dx * fx + dz * fz) / d > 0.25;
+    };
+    if (glance && !ahead(glance, 4.5)) glance = null;
+    if (!glance) {
+      let bd = 3.5;
+      for (const q of people) {
+        const d = Math.hypot(q.pos.x - p.x, q.pos.z - p.z);
+        if (d < bd && ahead(q, 3.5)) {
+          bd = d;
+          glance = q;
+        }
+      }
+    }
+    if (glance) return headAt.copy(glance.head);
+    if (idleT > 1.2) {
+      const v = player.viewForward(headAt);
+      if (v.x * fx + v.z * fz > -0.15) return headAt.set(p.x + v.x * 10, p.y + 1.6 + v.y * 10, p.z + v.z * 10);
+    }
+    return null;
+  };
   const enterKart = () => {
     if (mode !== 'foot') return;
     mode = 'kart';
@@ -801,7 +873,35 @@ async function boot(): Promise<void> {
     }
     return t;
   };
-  let lastBark = -1;
+  const lastLine = new Map<string[], number>();
+  /** A line from `list`, never the same one twice running. */
+  const pickLine = (list: string[]): string => {
+    let k = Math.floor(Math.random() * list.length);
+    if (k === lastLine.get(list)) k = (k + 1) % list.length;
+    lastLine.set(list, k);
+    return list[k];
+  };
+  /** Knocked over, as they go; once up again (by a T-scale, by Kalki); jumping clear of Kalki. */
+  const OOF = ['Ooof!', 'Aaah!', 'Aiya!', 'Whoa—!'];
+  const UP_SCALE = ['My back...', 'Was that necessary?!', "I'm telling the HoD!", 'Ow! My viva is tomorrow!', 'Go practise orthographic!', 'Bistarai, dai!'];
+  const UP_KART = ['Who taught you to drive?!', 'This is a footpath!', 'Aama! My leg!', 'Kalki! Slow down!', "I'm reporting this buggy!"];
+  const DODGE = ['Oi! Watch it!', 'Woah!', 'Slow down!', 'Ke ho yo?!', 'Are you blind?!'];
+  // People going over: a thump and a ring of dust where they land (felt if it is close), a word once up.
+  Person.onLand = (p, at, cause, force) => {
+    audio.play('bodyFall', at, cause === 'vehicle' ? 1.1 : 0.9);
+    for (let i = 0; i < 18; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 1.2 + Math.random() * 1.8;
+      sparks.emit(at, sv.set(Math.cos(a) * s, 0.3 + Math.random() * 0.9, Math.sin(a) * s), DUST, 0.35 + Math.random() * 0.3, 3);
+    }
+    if (at.distanceToSquared(player.position) < 64) {
+      shakeAmp = Math.max(shakeT > 0 ? shakeAmp : 0, Math.min(0.3, 0.12 + force * 0.02));
+      shakeLen = shakeT = 0.18;
+    }
+    void p;
+  };
+  Person.onUp = (p, cause) => barks.say(p.drawnPos, pickLine(cause === 'vehicle' ? UP_KART : UP_SCALE));
+  Person.onDodge = (p) => barks.say(p.drawnPos, pickLine(DODGE));
   const tscale = new TScale({
     player, physics,
     targets: (out) => {
@@ -819,10 +919,13 @@ async function boot(): Promise<void> {
         out.push(t);
       }
       for (const p of people) {
-        if (!p.rig.root.visible || (p.pos.x - px) ** 2 + (p.pos.z - pz) ** 2 > 36) continue;
+        // Someone already on the ground (or getting up) is left alone; the rest are where they are drawn.
+        if (!p.rig.root.visible || p.down) continue;
+        const at = p.drawnPos;
+        if ((at.x - px) ** 2 + (at.z - pz) ** 2 > 36) continue;
         const t = meleeFor(p, 'person');
-        t.a.set(p.pos.x, p.pos.y + 0.35, p.pos.z);
-        t.b.set(p.pos.x, p.pos.y + 1.6, p.pos.z);
+        t.a.set(at.x, p.pos.y + 0.35, at.z);
+        t.b.set(at.x, p.pos.y + 1.6, at.z);
         t.r = 0.28;
         out.push(t);
       }
@@ -837,13 +940,15 @@ async function boot(): Promise<void> {
         return;
       }
       const p = t.key as Person;
-      p.hit(player.position.x, player.position.z, power);
+      const heavy = power >= 2;
+      p.hit(player.position.x, player.position.z, power, dir.x, dir.z);
       audio.meleeHit('body', power, at);
-      for (let i = 0; i < 8; i += 1) sparks.emit(at, sv.set((Math.random() - 0.5) * 2.5, 0.5 + Math.random() * 2, (Math.random() - 0.5) * 2.5), DUST, 0.25 + Math.random() * 0.2, 6);
-      let k = Math.floor(Math.random() * BARKS.length);
-      if (k === lastBark) k = (k + 1) % BARKS.length;
-      lastBark = k;
-      barks.say(p.pos, BARKS[k]);
+      for (let i = 0; i < (heavy ? 14 : 8); i += 1) sparks.emit(at, sv.set(dir.x * (heavy ? 2.5 : 0) + (Math.random() - 0.5) * 2.5, 0.5 + Math.random() * 2, dir.z * (heavy ? 2.5 : 0) + (Math.random() - 0.5) * 2.5), DUST, 0.25 + Math.random() * 0.2, 6);
+      // A knock-down: a beat of slow motion as they go over; they say their piece once they are up.
+      if (heavy) {
+        slowmo(0.32);
+        barks.say(p.drawnPos, pickLine(OOF));
+      } else barks.say(p.drawnPos, pickLine(BARKS));
     },
     wall: (material, at, normal, power) => {
       audio.meleeHit(material, power, at);
@@ -1256,6 +1361,58 @@ async function boot(): Promise<void> {
       location.replace(url.toString());
     },
   };
+  /**
+   * Kalki and people. Anyone in its path with time to see it coming (a quarter to most of a second
+   * away, at 4 m/s or more) jumps clear; anyone it reaches goes over along its way (thrown, and off
+   * the ground at speed), and the buggy takes the bump. At a crawl it only nudges them.
+   */
+  const KART_HL = 1.5;
+  const KART_HW = 0.85;
+  const kartMeetsPeople = () => {
+    const body = kart.vehicle.phys.body;
+    const v = body.linvel();
+    const sp = Math.hypot(v.x, v.z);
+    if (sp < 1.2) return;
+    const kp = kart.position;
+    const b = kart.vehicle.phys.basis();
+    const vx = v.x / sp;
+    const vz = v.z / sp;
+    let bumped = false;
+    for (const p of people) {
+      if (!p.rig.root.visible || p.down) continue;
+      const at = p.drawnPos;
+      const rx = at.x - kp.x;
+      const rz = at.z - kp.z;
+      if (rx * rx + rz * rz > 144 || Math.abs(at.y - kp.y) > 2.5) continue;
+      // In the buggy's own frame: along its length, across it.
+      const along = rx * b.fx + rz * b.fz;
+      const across = rx * b.fz - rz * b.fx;
+      if (Math.abs(along) < KART_HL + 0.3 && Math.abs(across) < KART_HW + 0.3) {
+        if (sp < 3) {
+          if (!p.busy) p.hit(kp.x, kp.z, 1);
+          continue;
+        }
+        // Thrown along its way and a little to the side they stood on.
+        const side = Math.sign(rx * -vz + rz * vx) || 1;
+        p.knockDown(vx + -vz * side * 0.45, vz + vx * side * 0.45, sp, 'vehicle', kp.x, kp.z);
+        barks.say(p.drawnPos, pickLine(OOF));
+        audio.play('carBump', at, Math.min(1.3, 0.6 + sp * 0.05));
+        bumped = true;
+        continue;
+      }
+      if (sp < 4 || p.busy) continue;
+      const ahead = rx * vx + rz * vz;
+      const lat = Math.abs(rx * vz - rz * vx);
+      const eta = (ahead - KART_HL) / sp;
+      if (ahead > 0 && lat < KART_HW + 0.7 && eta > 0.25 && eta < 0.9) p.dodge(kp.x, kp.z, v.x, v.z);
+    }
+    if (bumped) {
+      body.setLinvel({ x: v.x * 0.84, y: v.y, z: v.z * 0.84 }, true);
+      shakeAmp = Math.max(shakeT > 0 ? shakeAmp : 0, 0.35);
+      shakeLen = shakeT = 0.2;
+    }
+  };
+
   const toTitle = () => {
     if (started && missions.def) saveProfile(profile);
     state = 'title';
@@ -1587,6 +1744,8 @@ async function boot(): Promise<void> {
     warm.add(...(await Promise.all(kinds.map((k) => itemModel(k)))), coinModel(), shardModel());
     const drone = new Drone(3);
     warm.add(drone.obj, drone.light, new CheckRing(0, 0, 0, 0).obj);
+    // Furniture and props of buildings not yet built (their interiors stream in near the camera).
+    warm.add(...propWarmers());
     warm.position.copy(camera.position);
     scene.add(warm);
     const hidden: THREE.Object3D[] = [];
@@ -1639,10 +1798,21 @@ async function boot(): Promise<void> {
     void demoLoop();
   };
 
-  void loading.done();
+  // Behind the loading screen the campus is first drawn as the title screen shows it (the afternoon sky
+  // straight away, the title camera) for a few frames: the first frames take seconds on some machines
+  // (textures and buffers going up to the GPU, the sky light baking), and the loading screen's finish
+  // must not stall on them. The title screen then opens out of its closing bars, so it waits for them
+  // (its own shutters would otherwise part underneath while the campus is still lighting up).
+  if (!DEMO_MODE) setSky(AFTERNOON, true);
+  progress(0.99, 'Opening the gates');
+  const framesDrawn = (n: number) => new Promise<void>((done) => {
+    const next = () => (--n <= 0 ? done() : requestAnimationFrame(next));
+    requestAnimationFrame(next);
+  });
+  const loaded = framesDrawn(4).then(() => loading.done());
   if (DEMO_MODE) void demoLoop();
-  else if (STORY_VERSION === 2 && !profile.name) void askName(true).then(toTitle);
-  else toTitle();
+  else if (STORY_VERSION === 2 && !profile.name) void loaded.then(() => askName(true)).then(toTitle);
+  else void loaded.then(toTitle);
 
   // ------------------------------------------------------------------ debug panel (?debug=1 only)
   let debugWeather: 'clear' | 'drizzle' | 'storm' | null = null;
@@ -1812,6 +1982,7 @@ async function boot(): Promise<void> {
       }
       // Esc is handled through the pointer-lock release; P pauses directly.
       if (input.pressed('KeyP')) openPause();
+      if (mode === 'foot') footing();
       acc += dt;
       let steps = 0;
       while (acc >= FIXED_DT && steps < 6) {
@@ -1841,7 +2012,8 @@ async function boot(): Promise<void> {
     const adt = state === 'play' ? dt : 0;
     kart.update(adt, alpha, time);
     if (mode === 'kart') kart.seatDriver(player, adt || 1e-3);
-    else player.animate(adt, alpha, null);
+    else player.animate(adt, alpha, playerLook(adt));
+    ui.setStamina(state === 'play' && mode === 'foot' ? player.stamina : null, player.winded);
     tscale.afterAnimate(adt, time);
 
     if (state === 'title') {
@@ -1960,7 +2132,7 @@ async function boot(): Promise<void> {
     ui.setFlash(flash);
     // Wet ground follows the rain slowly (it takes a while to dry).
     wet += (rain.level - wet) * Math.min(1, rdt * (rain.level > wet ? 0.35 : 0.08));
-    world.setWet(wet);
+    world.setWet(wet, rain.level);
     // Night lighting: how dark it is, and campus power easing up to the story's level.
     const dark = THREE.MathUtils.clamp((3.05 - atmosphere.state.sunIntensity) / 1.7, 0, 1);
     // The survivor's outfit is near black: from dusk on he became a black cut-out against the lit campus.
@@ -1989,6 +2161,7 @@ async function boot(): Promise<void> {
       }
     }
 
+    if (state === 'play') kartMeetsPeople();
     for (const p of people) p.update(state === 'title' ? dt : adt, camera.position, state === 'play' ? focus() : null);
 
     // Missions take E first; otherwise E gets in / out of Kalki.

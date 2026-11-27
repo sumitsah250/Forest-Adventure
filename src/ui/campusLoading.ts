@@ -1,11 +1,17 @@
-// Campus Quest loading screen: "restoring power". The campus sits blacked out under
-// Machhapuchhre at night; as the game loads, windows across the skyline switch on one by
-// one and the power meter fills. When it is ready the whole campus lights up and the
-// screen fades into the game.
+// Campus Quest loading screen: "restoring power", shot as the opening frame of the title screen.
 //
-// Everything that moves animates transform or opacity only, so the browser keeps it running
-// on the compositor while the main thread is busy building the world. Window switching
-// happens only when progress changes (a handful of class toggles).
+// The same letterbox bars, type and colours as the title screen (src/campus/campus.css, the lobby):
+// the studio line in the top bar, the title lockup top-left in Teko, the story in alarm red, the
+// place in gold. Between the bars the campus sits blacked out under Machhapuchhre at night; its
+// windows are the progress bar: they switch on, each with a fluorescent stutter, as the game loads.
+// The bottom bar carries the step, the percentage and a hairline of gold.
+//
+// Ready: every light comes on in a wave from the west wing to the east, the bars close to black,
+// and the title screen opens out of that black with its own shutters (main.ts waits for `done`).
+//
+// Everything that moves animates transform or opacity only, so the browser keeps it running on
+// the compositor while the main thread is busy building the world. Windows switch only when
+// progress changes (a handful of class toggles).
 
 import './campusLoading.css';
 import type { LoadingScreen } from './loadingScreen.ts';
@@ -36,30 +42,46 @@ const TIPS = [
   'Each mission hides two bonus objectives. Replays count.',
   'Fresh daily goals every day, and the chiya streak pays more each morning.',
   'Race your own ghost in the Kalki Time Trial on the ring road.',
-  'A drone filled its alarm and missed you? That is a close call, and it pays.',
+  'Swing your T-scale at a diving drone just before it zaps you: a counter clears every alarm.',
   'Press K to call Kalki to you. Press M when every corridor looks the same.',
 ];
 
-const SEGMENTS = 24;
+/** Timings of the finish (ms): the wave of lights, a beat to see it, the bars closing, the fade. */
+const WAVE = 520;
+const HOLD = 260;
+const CLOSE = 520;
+const FADE = 200;
 
 function stars(r: () => number): string {
   const dots: string[] = [];
   for (let i = 0; i < 110; i++) {
     const a = (0.2 + r() * 0.8).toFixed(2);
-    dots.push(`${(r() * 100).toFixed(2)}vw ${(r() * 48).toFixed(2)}vh 0 ${r() > 0.92 ? 1 : 0}px rgba(235,240,255,${a})`);
+    dots.push(`${(r() * 100).toFixed(2)}vw ${(r() * 46).toFixed(2)}vh 0 ${r() > 0.92 ? 1 : 0}px rgba(235,240,255,${a})`);
   }
   return dots.join(',');
 }
 
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
 interface Win {
   el: HTMLElement;
+  /** Order in which it comes on while loading (0..1). */
   at: number;
+  /** Across the skyline (0..1): its moment in the final wave. */
+  x: number;
 }
 
-export function createCampusLoading(parent: HTMLElement): LoadingScreen {
+export interface CampusLoadingOptions {
+  /** The story being loaded, under the title (e.g. "Blackout at WRC"). */
+  story?: string;
+}
+
+export function createCampusLoading(parent: HTMLElement, o: CampusLoadingOptions = {}): LoadingScreen {
   const r = rng(2044);
   const root = document.createElement('div');
   root.className = 'lc';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const touch = matchMedia('(hover: none), (pointer: coarse)').matches;
 
   // Skyline: blocks across the width, tallest near the middle, each with a grid of windows.
   let skyline = '';
@@ -69,64 +91,70 @@ export function createCampusLoading(parent: HTMLElement): LoadingScreen {
   while (x < 100) {
     const w = 6 + r() * 9;
     const mid = 1 - Math.abs(x + w / 2 - 50) / 60;
-    const h = 9 + r() * 10 + mid * 12;
+    const h = 30 + r() * 30 + mid * 38;
     const cols = Math.max(2, Math.round(w / 2.1));
-    const rows = Math.max(2, Math.round(h / 4.6));
+    const rows = Math.max(2, Math.round(h / 13));
     let wins = '';
     for (let i = 0; i < cols * rows; i++) wins += `<i class="${r() > 0.7 ? 'c' : ''}"></i>`;
-    const tall = !mast && h > 24;
+    const tall = !mast && h > 80;
     if (tall) mast = true;
     const sign = k === 3 ? '<b class="lc__sign">WRC</b>' : '';
-    skyline += `<div class="lc__b" style="left:${x.toFixed(1)}%;width:${w.toFixed(1)}%;height:${h.toFixed(1)}vh;--z:${(r() * 0.1).toFixed(2)}">${tall ? '<span class="lc__mast"><i></i></span>' : ''}${sign}<div class="lc__w" style="grid-template-columns:repeat(${cols},1fr)">${wins}</div></div>`;
+    skyline +=
+      `<div class="lc__b" style="left:${x.toFixed(1)}%;width:${w.toFixed(1)}%;height:${Math.min(100, h).toFixed(1)}%" data-x="${((x + w / 2) / 100).toFixed(3)}">` +
+      `${tall ? '<span class="lc__mast"><i></i></span>' : ''}${sign}` +
+      `<div class="lc__w" style="grid-template-columns:repeat(${cols},1fr);grid-template-rows:repeat(${rows},1fr)">${wins}</div></div>`;
     x += w + 0.4 + r() * 1.6;
     k += 1;
   }
   // Lights of the town beyond the wall (it never lost power).
   let town = '';
-  for (let i = 0; i < 46; i++) town += `<i style="left:${(r() * 100).toFixed(1)}%;bottom:${(r() * 5).toFixed(1)}vh;--o:-${(r() * 6).toFixed(1)}s"></i>`;
-
-  const word = (w: string, cls: string, offset: number) =>
-    `<span class="lc__word ${cls}">${[...w].map((c, i) => `<span style="--i:${i + offset}">${c}</span>`).join('')}</span>`;
+  for (let i = 0; i < 46; i++) town += `<i style="left:${(r() * 100).toFixed(1)}%;bottom:${(r() * 30).toFixed(1)}%;--o:-${(r() * 6).toFixed(1)}s"></i>`;
 
   root.innerHTML = `
-    <div class="lc__sky"></div>
-    <div class="lc__stars" style="box-shadow:${stars(r)}"></div>
-    <div class="lc__moon"></div>
-    <svg class="lc__peaks" viewBox="0 0 1600 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-      <defs><linearGradient id="lc-snow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9d6f0"/><stop offset="0.28" stop-color="#7d8fb6"/><stop offset="0.6" stop-color="#2e3d63"/><stop offset="1" stop-color="#1a2544"/></linearGradient></defs>
-      <path d="${PEAKS}" fill="url(#lc-snow)"/>
-    </svg>
-    <div class="lc__haze"></div>
-    <div class="lc__town">${town}</div>
-    <div class="lc__skyline">${skyline}</div>
-    <div class="lc__ground"></div>
-    <div class="lc__center">
-      <div class="lc__studio">Sumix Developers presents</div>
-      <h1 class="lc__title" aria-label="Campus Quest">${word('CAMPUS', '', 0)}${word('QUEST', 'lc__word--accent', 6)}</h1>
-      <div class="lc__neon">Blackout at WRC</div>
-      <p class="lc__place">IOE Pashchimanchal Campus · Lamachaur, Pokhara</p>
-    </div>
-    <div class="lc__foot">
-      <div class="lc__meta">
-        <span class="lc__bolt" aria-hidden="true">⚡</span>
-        <span class="lc__status">Restoring power</span>
-        <span class="lc__pct">0<small>%</small></span>
+    <header class="lc__bar lc__bar--top">
+      <span>Sumix Developers presents</span>
+      <span class="lc__hint">${touch ? 'Tap' : 'Click'} a building to flip its breaker</span>
+    </header>
+    <div class="lc__scene">
+      <div class="lc__sky"></div>
+      <div class="lc__stars" style="box-shadow:${stars(r)}"></div>
+      <div class="lc__moon"></div>
+      <svg class="lc__peaks" viewBox="0 0 1600 300" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+        <defs><linearGradient id="lc-snow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9d6f0"/><stop offset="0.28" stop-color="#7d8fb6"/><stop offset="0.6" stop-color="#2e3d63"/><stop offset="1" stop-color="#1a2544"/></linearGradient></defs>
+        <path d="${PEAKS}" fill="url(#lc-snow)"/>
+      </svg>
+      <div class="lc__haze"></div>
+      <div class="lc__town">${town}</div>
+      <div class="lc__skyline">${skyline}</div>
+      <div class="lc__brand">
+        <h1 class="lc__name">Campus Quest</h1>
+        ${o.story ? `<div class="lc__story">${esc(o.story)}</div>` : ''}
+        <div class="lc__place">IOE Pashchimanchal Campus, Lamachaur, Pokhara</div>
+        <p class="lc__tip"><b>Senior's advice</b><span></span></p>
       </div>
-      <div class="lc__meter" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">${'<span></span>'.repeat(SEGMENTS)}</div>
-      <p class="lc__tip"><b>Senior's advice</b><span></span></p>
     </div>
-    <div class="lc__hint">Tap a building to flip its breaker</div>`;
+    <footer class="lc__bar lc__bar--bottom">
+      <div class="lc__line" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+      <span class="lc__status">Restoring power</span>
+      <span class="lc__pct">0%</span>
+    </footer>
+    <div class="lc__shut lc__shut--top"></div>
+    <div class="lc__shut lc__shut--bottom"></div>`;
   parent.appendChild(root);
 
   const status = root.querySelector('.lc__status') as HTMLSpanElement;
   const pct = root.querySelector('.lc__pct') as HTMLSpanElement;
-  const meter = root.querySelector('.lc__meter') as HTMLDivElement;
-  const segs = [...meter.children] as HTMLElement[];
+  const line = root.querySelector('.lc__line') as HTMLDivElement;
+  const fill = line.firstElementChild as HTMLElement;
   const tip = root.querySelector('.lc__tip') as HTMLParagraphElement;
   const tipText = tip.querySelector('span') as HTMLSpanElement;
 
   // Windows switch on in a fixed random order as loading progresses (a few stay dark until the end).
-  const wins: Win[] = [...root.querySelectorAll<HTMLElement>('.lc__w i')].map((el) => ({ el, at: r() }));
+  const wins: Win[] = [];
+  for (const b of root.querySelectorAll<HTMLElement>('.lc__b')) {
+    const bx = Number(b.dataset.x);
+    for (const el of b.querySelectorAll<HTMLElement>('.lc__w i')) wins.push({ el, at: r(), x: bx });
+  }
   wins.sort((a, b) => a.at - b.at);
   let lit = 0;
 
@@ -138,8 +166,8 @@ export function createCampusLoading(parent: HTMLElement): LoadingScreen {
       tipIndex = (tipIndex + 1) % TIPS.length;
       tipText.textContent = TIPS[tipIndex];
       tip.classList.remove('out');
-    }, 380);
-  }, 5200);
+    }, 220);
+  }, 5600);
 
   // Tap toy: flip a building's breaker (all its windows flash on for a moment).
   const onTap = (e: PointerEvent) => {
@@ -157,17 +185,17 @@ export function createCampusLoading(parent: HTMLElement): LoadingScreen {
     const f = Math.max(shown, Math.min(1, fraction));
     shown = f;
     const n = Math.round(f * 100);
-    pct.firstChild!.textContent = String(n);
-    meter.setAttribute('aria-valuenow', String(n));
+    pct.textContent = `${n}%`;
+    line.setAttribute('aria-valuenow', String(n));
+    fill.style.transform = `scaleX(${f})`;
     status.textContent = text;
-    const on = Math.round(f * SEGMENTS);
-    segs.forEach((s, i) => {
-      s.classList.toggle('on', i < on);
-      s.classList.toggle('next', i === on && on < SEGMENTS);
-    });
-    // 85% of the windows come on while loading; the rest wait for "ready".
+    // 85% of the windows come on while loading, each a moment after the last; the rest wait for "ready".
     const want = Math.floor(f * 0.85 * wins.length);
-    for (; lit < want; lit++) wins[lit].el.classList.add('on');
+    for (let i = 0; lit < want; lit++, i++) {
+      const w = wins[lit].el;
+      if (!reduce) w.style.animationDelay = `${Math.min(420, i * 24 + Math.random() * 60).toFixed(0)}ms`;
+      w.classList.add('on');
+    }
   };
 
   return {
@@ -176,21 +204,31 @@ export function createCampusLoading(parent: HTMLElement): LoadingScreen {
     fail(message: string) {
       window.clearInterval(tipTimer);
       root.classList.add('lc--error');
-      status.textContent = message;
+      status.textContent = 'The power did not come back';
+      tip.innerHTML = `<b>Could not start</b><span>${esc(message)}</span>`;
+      tip.classList.remove('out');
     },
     done() {
       set(1, 'Power restored');
       window.clearInterval(tipTimer);
       root.removeEventListener('pointerdown', onTap);
       root.style.pointerEvents = 'none';
+      // The last windows come on in a wave from west to east.
+      for (let i = lit; i < wins.length; i++) {
+        const w = wins[i];
+        if (!reduce) w.el.style.animationDelay = `${(w.x * WAVE).toFixed(0)}ms`;
+        w.el.classList.add('on');
+      }
+      lit = wins.length;
+      root.classList.add('lc--live');
+      const close = reduce ? 0 : WAVE + HOLD;
       return new Promise((resolve) => {
-        // Every light on at once, a beat to enjoy it, then fade into the game.
-        root.classList.add('lc--live');
-        window.setTimeout(() => root.classList.add('lc--done'), 650);
+        window.setTimeout(() => root.classList.add('lc--close'), close);
+        window.setTimeout(() => root.classList.add('lc--done'), close + CLOSE);
         window.setTimeout(() => {
           root.remove();
           resolve();
-        }, 1600);
+        }, close + CLOSE + FADE);
       });
     },
   };

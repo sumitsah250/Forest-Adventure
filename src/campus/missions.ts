@@ -278,6 +278,18 @@ export class Missions {
   }
 
   /** Where a character stands and which way they face (for cutscene cameras); null if unknown. */
+  /** Where the player looks: the person to talk to, or the item or device in reach (null: nothing in reach). */
+  lookPoint(out: THREE.Vector3): THREE.Vector3 | null {
+    const n = this.near;
+    if (!n) return null;
+    if (n.kind === 'npc') {
+      const p = this.npcs.get(n.npc)?.p;
+      return p ? out.copy(p.head) : null;
+    }
+    const obj = n.kind === 'item' ? n.item.obj : this.device?.obj;
+    return obj ? obj.getWorldPosition(out) : null;
+  }
+
   npcSpot(id: string): { pos: THREE.Vector3; facing: () => number } | null {
     const n = this.npcs.get(id);
     return n ? { pos: n.p.pos, facing: () => n.p.facing } : null;

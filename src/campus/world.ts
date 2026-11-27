@@ -22,8 +22,9 @@ import {
   type BuildingData, type Pt,
 } from './geo.ts';
 import { CLS, type CampusGround } from './ground.ts';
-import { approaches, classGrid, paintPlan, paintSurfaces } from './paint.ts';
+import { approaches, classGrid, paintEarth, paintGrass, paintLeaves, paintPlan, paintSurfaces } from './paint.ts';
 import { loadScanGround, scanGround } from './scanGround.ts';
+import { RING, SEAT_DEPTH, arcSolid, atlasPlane, gardenFonts, inGarden, paintStoneAtlas, tccGarden, type AtlasRegion } from './garden.ts';
 import { InteriorStreamer, buildShell, planEnterable, type EnterableBuild, type RoofInfo } from './interior.ts';
 import { Batch, palette, setInteriorPower, texturePalette } from './interiors/kit.ts';
 import { programFor, type Use } from './interiors/program.ts';
@@ -65,7 +66,8 @@ export interface CampusWorld {
    */
   setLights(power: number, night: number): void;
   /** Rain on the ground, 0..1: glossier and darker. */
-  setWet(f: number): void;
+  /** How wet everything is (0..1, slow to dry) and how hard it is raining now (0..1: rings on the puddles). */
+  setWet(f: number, rain?: number): void;
   /** Walk-in building interiors (contents built near the camera). */
   interiors: InteriorStreamer;
   /** (x, z) moved sideways out of any walk-in doorway's approach lane (unchanged when clear). */
@@ -76,6 +78,69 @@ export interface CampusWorld {
 
 /** Shared by every building material: one uniform write per frame, no recompiles. */
 const LIGHTS = { uPower: { value: 0 }, uNight: { value: 0 }, uLitTime: { value: 0 } };
+/** Rain on the campus (setWet): how wet everything is (0..1, slow) and how hard it is raining now (0..1). */
+const RAIN = { uWet: { value: 0 }, uRain: { value: 0 } };
+
+/**
+ * Rain rings on standing water: drops land in a jittered grid (about 40 cm apart, three offset layers), each
+ * ring spreading out and fading over about a second. Returns the slope of the water's surface (x, z).
+ */
+const RIPPLE_GLSL = /* glsl */ `
+vec2 pdRipple( vec2 p, float t ) {
+  vec2 acc = vec2( 0.0 );
+  for ( int k = 0; k < 3; k ++ ) {
+    vec2 q = p * 2.6 + vec2( float( k ) * 0.37, float( k ) * 0.71 );
+    vec2 cell = floor( q );
+    vec2 f = fract( q ) - 0.5 - ( vec2( wtHash( cell + 3.1 ), wtHash( cell + 5.7 ) ) - 0.5 ) * 0.5;
+    float ph = fract( t * 0.85 + wtHash( cell + float( k ) * 17.0 ) );
+    float r = length( f );
+    float ring = ph * 0.55;
+    float w = ( 1.0 - ph ) * exp( - pow( ( r - ring ) * 16.0, 2.0 ) );
+    acc += ( f / max( r, 1e-3 ) ) * w * sin( ( r - ring ) * 50.0 );
+  }
+  return acc * 0.35;
+}
+`;
+
+/**
+ * The ground after the rain, and its oil: run after the ground's layers (worldTex post). Oil and tyre grime
+ * darken the asphalt in blotches, a little glossier. With rain, the hard ground (asphalt, paving, courts,
+ * packed earth, gravel) goes dark and damp and puddles gather in its low spots, growing as it gets wetter:
+ * near-mirror standing water (it reflects the sky, street lamps and lit windows), flat, ringed by drops while
+ * it rains. The lawns and leaf litter soak it up.
+ */
+const GROUND_POST = /* glsl */ `
+  vec2 pp = vWtPos.xz;
+  float oilA = smoothstep( 0.3, 0.7, wtM.r );
+  if ( oilA > 0.01 ) {
+    float o1 = wtNoise( pp * 0.55 + 41.0 ) * 0.7 + wtNoise( pp * 2.3 + 9.0 ) * 0.3;
+    float oil = smoothstep( 0.64, 0.8, o1 ) * oilA;
+    diffuseColor.rgb *= 1.0 - 0.36 * oil;
+    roughnessFactor *= 1.0 - 0.35 * oil;
+  }
+  if ( uWet > 0.02 ) {
+    float paved = max( max( smoothstep( 0.3, 0.7, wtM.r ), smoothstep( 0.3, 0.7, wtM.g ) ), smoothstep( 0.3, 0.7, wtM.b ) );
+    float soil = max( smoothstep( 0.25, 0.7, wtM2.r ), smoothstep( 0.3, 0.7, wtM2.g ) );
+    float hard = max( paved, soil );
+    // On earth and gravel the water is muddy: browner, and not quite a mirror.
+    float muddy = soil * ( 1.0 - paved );
+    float pn = wtNoise( pp * 0.29 + 13.0 ) * 0.64 + wtNoise( pp * 1.1 + 2.0 ) * 0.32 + wtNoise( pp * 4.3 ) * 0.04;
+    float lvl = 0.75 - 0.13 * uWet;
+    float pd = smoothstep( lvl, lvl + 0.04, pn ) * hard * smoothstep( 0.2, 0.6, uWet );
+    float damp = smoothstep( lvl - 0.09, lvl, pn ) * hard * uWet;
+    // Under standing water the ground is dark (what shows is the water's reflection), its rim damp.
+    // (Clear water hides nearly all of it; muddy water keeps a brown body of its own.)
+    diffuseColor.rgb *= 1.0 - 0.2 * damp - ( 0.8 - 0.35 * muddy ) * pd;
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.85, 0.74, 0.6 ), pd * muddy );
+    roughnessFactor = mix( roughnessFactor, roughnessFactor * 0.55, damp );
+    roughnessFactor = mix( roughnessFactor, mix( 0.03, 0.12, muddy ), pd );
+    if ( pd > 0.01 ) {
+      vec2 rip = uRain > 0.01 ? pdRipple( pp, uLitTime ) * uRain : vec2( 0.0 );
+      vec3 still = normalize( ( viewMatrix * vec4( rip.x, 1.0, rip.y, 0.0 ) ).xyz );
+      normal = normalize( mix( normal, still, pd ) );
+    }
+  }
+`;
 /** Town houses outside the campus wall never lost power. */
 const TOWN_POWER = { value: 1 };
 
@@ -116,6 +181,116 @@ function windowGlow(mat: THREE.MeshStandardMaterial, rect: [number, number, numb
   mat.customProgramCacheKey = () => `window-glow-${rect.join(',')}`;
 }
 
+/** Value noise for the weathering patches (own names: on phones the walls have no worldTex, whose noise this mirrors). */
+const WX_NOISE = /* glsl */ `
+float wxHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+float wxNoise( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( wxHash( i ), wxHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( wxHash( i + vec2( 0.0, 1.0 ) ), wxHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+}
+float wxLum( vec3 c ) { return dot( c, vec3( 0.2126, 0.7152, 0.0722 ) ); }
+`;
+
+/**
+ * Chains a shader patch onto a material (after any it has): `vert` and `frag` go at file scope, `vmain`
+ * after the vertex position is known, `fmain` once colour, roughness and the normal are final.
+ */
+function patchShader(mat: THREE.MeshStandardMaterial, key: string, uniforms: Record<string, { value: unknown }>, p: { vert: string; vmain: string; frag: string; fmain: string }): void {
+  const prev = mat.onBeforeCompile;
+  const prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev.call(mat, shader, renderer);
+    Object.assign(shader.uniforms, uniforms);
+    // The window seed attribute is declared once (the window glow may have it already).
+    const vert = shader.vertexShader.includes('attribute float aWind;') ? p.vert.replace('attribute float aWind;', '') : p.vert;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${vert}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${p.vmain}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${p.frag}`)
+      .replace('#include <emissivemap_fragment>', `{\n${p.fmain}\n}\n#include <emissivemap_fragment>`);
+  };
+  mat.customProgramCacheKey = () => `${prevKey()}|${key}`;
+  mat.needsUpdate = true;
+}
+
+/**
+ * Monsoon weathering on walls with windows (facade UVs: u in bays, v in storeys from the ground floor;
+ * `rect` is the window in a bay's tile: u0, sill, u1, head). Rain running off every sill leaves dark
+ * streaks down the wall below it, heaviest at the sill's two ends and fading over a couple of metres; at
+ * the foot of the wall, the splash band: dirt thrown up off the ground, green-black algae on the shady
+ * north faces. How grimy varies block to block. Rain darkens the plaster a little, the splash band most.
+ * Outside faces only: inside faces of the same walls carry no window seed (aWind 0).
+ */
+function weathering(mat: THREE.MeshStandardMaterial, rect: [number, number, number, number], key: string): void {
+  const [u0, s, u1, h] = rect.map((v) => v.toFixed(4));
+  patchShader(mat, `wx:${key}`, { uWet: RAIN.uWet }, {
+    vert: 'attribute float aWind;\nvarying float vWxOut;\nvarying vec3 vWxPos;\nvarying vec3 vWxNrm;',
+    vmain: 'vWxOut = step( 0.01, aWind );\nvWxPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\nvWxNrm = normalize( mat3( modelMatrix ) * objectNormal );',
+    frag: `uniform float uWet;\nvarying float vWxOut;\nvarying vec3 vWxPos;\nvarying vec3 vWxNrm;\n${WX_NOISE}`,
+    fmain: /* glsl */ `
+#ifdef USE_MAP
+  if ( vWxOut > 0.5 ) {
+    vec2 wuv = vMapUv;
+    float fu = fract( wuv.x );
+    float fv = fract( wuv.y );
+    // Distance down from the sill above (storeys): under this storey's window, or above its head (under the next one's).
+    float d = fv < ${s} ? ${s} - fv : ( fv > ${h} ? ${s} + 1.0 - fv : -1.0 );
+    float inU = smoothstep( ${u0} - 0.03, ${u0} + 0.02, fu ) * smoothstep( ${u1} + 0.03, ${u1} - 0.02, fu );
+    float ends = max( exp( - pow( ( fu - ${u0} - 0.03 ) * 18.0, 2.0 ) ), exp( - pow( ( fu - ${u1} + 0.03 ) * 18.0, 2.0 ) ) );
+    float bay = floor( wuv.x ) * 7.13 + floor( wuv.y + step( ${h}, fv ) ) * 3.71;
+    float st = wxNoise( vec2( fu * 52.0 + bay * 11.0, d * 1.8 + bay ) );
+    float streak = d >= 0.0 ? inU * ( 0.3 + 0.7 * ends ) * smoothstep( 0.38, 0.72, st ) * ( 1.0 - smoothstep( 0.02, 0.6, d ) ) : 0.0;
+    float grime = 0.45 + 0.55 * wxNoise( vWxPos.xz * 0.03 + 5.0 );
+    float band = 1.0 - smoothstep( 0.0, 0.16 + 0.08 * wxNoise( vec2( wuv.x * 3.0, 1.0 ) ), wuv.y );
+    float splash = band * ( 0.55 + 0.45 * wxNoise( vec2( wuv.x * 6.0, wuv.y * 9.0 ) ) );
+    float north = smoothstep( 0.1, 0.8, - vWxNrm.z );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.6, 0.6, 0.57 ), streak * grime );
+    diffuseColor.rgb *= mix( vec3( 1.0 ), mix( vec3( 0.78, 0.72, 0.62 ), vec3( 0.5, 0.58, 0.44 ), north * 0.85 ), splash * grime );
+    diffuseColor.rgb *= 1.0 - uWet * ( 0.1 + 0.18 * band );
+    roughnessFactor *= 1.0 - 0.25 * uWet;
+  }
+#endif
+`,
+  });
+}
+
+/**
+ * Tin roofs grow old (UVs run along the sheets): each stretch of town (about 25 m) has its age, so some
+ * roofs are bright new galvanised sheet, some dull and grey, and the oldest rust, in streaks down the
+ * sheets where water runs, rust's own colour at the roof's brightness. Paint holds rust back (a strongly
+ * coloured roof rusts only in its worst patches). Rain makes the metal glossy.
+ */
+function roofWeathering(mat: THREE.MeshStandardMaterial, rust: THREE.Texture): void {
+  patchShader(mat, 'rx', { uWet: RAIN.uWet, tRust: { value: rust } }, {
+    vert: 'varying vec3 vRxPos;',
+    vmain: 'vRxPos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
+    frag: `uniform float uWet;\nuniform sampler2D tRust;\nvarying vec3 vRxPos;\n${WX_NOISE}`,
+    fmain: /* glsl */ `
+#ifdef USE_MAP
+    float age = wxNoise( vRxPos.xz * 0.04 + 7.0 ) * 0.75 + wxNoise( vRxPos.xz * 0.13 ) * 0.25;
+    float runs = wxNoise( vec2( vMapUv.x * 6.0, vMapUv.y * 0.8 ) );
+    float rust = clamp( ( age - 0.42 ) * 2.4 + ( runs - 0.5 ) * 0.8, 0.0, 1.0 );
+#ifdef USE_COLOR
+    float hi = max( vColor.r, max( vColor.g, vColor.b ) );
+    float sat = ( hi - min( vColor.r, min( vColor.g, vColor.b ) ) ) / max( hi, 1e-3 );
+    rust *= 1.0 - 0.7 * smoothstep( 0.25, 0.6, sat );
+#endif
+    // A little blurred (its fine streaks shimmer at a distance), brought up toward the roof's brightness but
+    // never past twice its own, so rust stays rust-brown on a sunlit or a dull roof.
+    vec3 rc = texture2D( tRust, vMapUv, 1.5 ).rgb;
+    diffuseColor.rgb = mix( diffuseColor.rgb, rc * clamp( wxLum( diffuseColor.rgb ) / max( wxLum( rc ), 0.02 ), 0.6, 2.0 ) * 0.8, rust );
+    metalnessFactor = mix( metalnessFactor, 0.05, rust );
+    roughnessFactor = mix( roughnessFactor, 0.92, rust );
+    diffuseColor.rgb *= 1.0 - 0.18 * smoothstep( 0.3, 0.5, age ) * ( 1.0 - rust );
+    roughnessFactor *= 1.0 - 0.45 * uWet * ( 1.0 - 0.5 * rust );
+#endif
+`,
+  });
+}
+
 export interface WorldOptions {
   ground: CampusGround;
   physics: PhysicsWorld;
@@ -148,10 +323,10 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
 
   // ------------------------------------------------------------------ surfaces
   // Poly Haven surfaces (CC0, scripts/build-textures.mjs): asphalt and pavers on the ground, plaster,
-  // brick and paint on walls, corrugated iron on roofs, terrazzo and granite indoors. Phones get them
-  // at their texture cap and without the relief maps (one shader path fewer per pixel).
+  // brick and paint on walls, corrugated iron on roofs, terrazzo and granite indoors, grass on the
+  // lawns. Phones get them at their texture cap and without the relief maps (one shader path fewer per pixel).
   o.progress(0.03, 'Laying asphalt and plaster');
-  const SURFACES = ['asphalt_02', 'concrete_pavers', 'painted_concrete', 'plastered_wall_03', 'worn_cracked_plaster', 'yellow_plaster', 'peeling_painted_wall', 'white_plaster_rough_01', 'corrugated_iron', 'painted_worn_brick', 'brick_wall_02', 'terrazzo_tiles', 'granite_tile'] as const;
+  const SURFACES = ['asphalt_02', 'concrete_pavers', 'painted_concrete', 'plastered_wall_03', 'worn_cracked_plaster', 'yellow_plaster', 'peeling_painted_wall', 'white_plaster_rough_01', 'corrugated_iron', 'painted_worn_brick', 'brick_wall_02', 'terrazzo_tiles', 'granite_tile', 'grass_ground', 'park_dirt', 'stony_dirt_path', 'dry_decay_leaves'] as const;
   const surf = Object.fromEntries(await Promise.all(SURFACES.map(async (s) => [s, surfaceOf(await loadPbr(s))] as const))) as Record<(typeof SURFACES)[number], Surface>;
   const relief = preset.textureSize >= 1024;
   // Poly Haven models (scripts/build-props.mjs): furniture and kit indoors, bins, lamps, flood
@@ -162,6 +337,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const FIELD: Partial<Record<PropId, [number, number]>> = {
     metal_trash_can: [90, 60], street_lamp_01: [130, 90], flood_lights: [170, 24], security_camera_01: [70, 40], planter_pot_clay: [60, 80],
     water_manhole_cover: [55, 40], round_wooden_table_01: [70, 12], plastic_monobloc_chair_01: [70, 40], old_tyre: [60, 30], cement_bag: [60, 48],
+    potted_plant_04: [60, 8],
   };
   /** One outdoor prop (false when its model isn't in). */
   const put = (id: PropId, x: number, z: number, ry: number, y = ground.heightAt(x, z)): boolean => {
@@ -207,26 +383,53 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const groundObj = groundMesh(ground, groundTex, detail);
   const groundMat = groundObj.material as THREE.MeshStandardMaterial;
   // Real surfaces where the plan has them: asphalt on roads and car parks, pavers on paths and plazas,
-  // worn paint on the hard courts. Each keeps the colour painted there (road tone, markings, court
-  // colours) and adds the texture's grain, joints and cracks, and its relief and sheen.
-  const surfMask = new THREE.CanvasTexture(paintSurfaces(preset.textureSize >= 1024 ? 2048 : 1024));
-  surfMask.anisotropy = 4;
+  // worn paint on the hard courts, grass on the lawns. Each keeps the colour painted there (road tone,
+  // markings, court colours, the photo's green or worn brown) and adds the texture's grain, joints and
+  // cracks or blades and soil, and its relief and sheen.
+  const maskSize = preset.textureSize >= 1024 ? 2048 : 1024;
+  const surfMask = packMask(paintSurfaces(maskSize), paintGrass(maskSize, scan));
   const edge = (c: string) => `smoothstep( 0.3, 0.7, wtM.${c} ) * wtMask`;
+  // The lawn's edge wanders a little (the survey is in whole metres).
+  const lawn = 'smoothstep( 0.3, 0.75, wtM.a + ( wtNoise( wtUv * 0.5 ) - 0.5 ) * 0.4 ) * wtMask';
+  const grass = (weight: string): WorldLayer[] => [{ surface: surf.grass_ground, scale: 2.7, mode: 'colour', weight, relief: 1.25 }];
+  // Bare ground (paint.ts paintEarth, a second mask): packed earth on the survey's bare patches, the WRC
+  // ground and house plots; gravel on the unpaved tracks; lawn trodden to earth beside the footpaths; leaf
+  // litter under the trees (painted in once they are planted, below). The lawn gives way where they lie.
+  const bare = paintEarth(maskSize, scan);
+  const earthMask = packMask(bare.rgb, bare.wear);
+  const earth = 'smoothstep( 0.25, 0.7, wtM2.r + ( wtNoise( wtUv * 0.7 + 3.0 ) - 0.5 ) * 0.3 ) * wtMask';
+  const gravel = 'smoothstep( 0.3, 0.7, wtM2.g ) * wtMask';
+  const worn = 'smoothstep( 0.25, 0.75, wtM2.a * ( 0.35 + 0.9 * wtNoise( wtUv * 1.3 + 11.0 ) ) ) * wtMask';
+  const leaves = `smoothstep( 0.12, 0.5, wtM2.b * ( 0.5 + 0.8 * wtNoise( wtUv * 0.9 + 5.0 ) ) ) * ( 1.0 - 0.6 * max( wtM.r, wtM.g ) ) * wtMask`;
+  // Packed into texture arrays: the ground has more layers than a shader has texture units for.
   worldTex(groundMat, {
-    key: 'ground', maskTex: surfMask, normals: relief, fade: [32, 60], layers: [
+    key: 'ground', maskTex: surfMask, maskTex2: earthMask, normals: relief, fade: [32, 60], packed: Math.min(1024, preset.textureSize),
+    post: { key: 'rain', glsl: GROUND_POST, decl: `uniform float uWet;\nuniform float uRain;\nuniform float uLitTime;\n${RIPPLE_GLSL}`, uniforms: { uWet: RAIN.uWet, uRain: RAIN.uRain, uLitTime: LIGHTS.uLitTime } },
+    layers: [
       { surface: surf.asphalt_02, scale: 4, mode: 'detail', weight: edge('r'), albedo: 0.9 },
       { surface: surf.concrete_pavers, scale: 1.7, mode: 'detail', weight: edge('g'), relief: 1.2 },
       // The courts' worn paint: not on phones (a third layer for a few courts).
       ...(relief ? [{ surface: surf.painted_concrete, scale: 3.5, mode: 'detail' as const, weight: edge('b'), albedo: 0.6, relief: 0.5 }] : []),
+      ...grass(`${lawn} * ( 1.0 - ${earth} ) * ( 1.0 - 0.7 * ${worn} )`),
+      // Earth and gravel keep the colour painted there (the photo's soil, the track's tan) and add the
+      // texture's clods, stones and relief; the trodden edges and the leaves bring their own colour.
+      { surface: surf.park_dirt, scale: 3, mode: 'colour', weight: earth, relief: 1.1 },
+      { surface: surf.stony_dirt_path, scale: 2.2, mode: 'colour', weight: gravel, relief: 1.2 },
+      { surface: surf.park_dirt, scale: 3, mode: 'replace', weight: worn, albedo: 0.75, relief: 0.8 },
+      { surface: surf.dry_decay_leaves, scale: 2, mode: 'replace', weight: leaves, albedo: 0.85, relief: 0.9 },
     ],
   });
   group.add(groundObj);
-  group.add(outerGround(ground, detail));
+  // The fields and hillside beyond the square are all grass (only seen close up at the square's edge).
+  const outer = outerGround(ground, detail);
+  worldTex(outer.material as THREE.MeshStandardMaterial, { key: 'outer-ground', normals: relief, fade: [32, 60], layers: grass('wtMask') });
+  group.add(outer);
   await nextFrame();
 
   // ------------------------------------------------------------------ buildings
   o.progress(0.25, 'Raising the buildings');
   const concrete = await loadPbr('concrete_floor_worn_001');
+  const rustTin = await loadPbr('rusty_corrugated_iron');
   const tin = surf.corrugated_iron.set;
   const mats = {
     facade: new THREE.MeshStandardMaterial({ map: facadeTexture(), vertexColors: true, roughness: 0.82 }),
@@ -256,6 +459,13 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     worldTex(mats.shop, walls(surf.yellow_plaster, surf.peeling_painted_wall, 'wall-house'));
     worldTex(mats.plain, walls(surf.white_plaster_rough_01, null, 'wall-plain'));
   }
+  // Monsoon streaks under the sills and the splash band at the foot of the walls; tin roofs of every age,
+  // the oldest rusting (cheap shader arithmetic: on phones too).
+  const blockWin: [number, number, number, number] = [52 / 256, 1 - 172 / 256, 204 / 256, 1 - 54 / 256];
+  weathering(mats.facade, blockWin, 'block');
+  weathering(mats.see, blockWin, 'block');
+  weathering(mats.shop, [70 / 256, 1 - 170 / 256, 186 / 256, 1 - 70 / 256], 'house');
+  roofWeathering(mats.tin, rustTin.map);
   const B = { facade: new GeoBuilder(), see: new GeoBuilder(), shop: new GeoBuilder(), plain: new GeoBuilder(), flat: new GeoBuilder(), tin: new GeoBuilder() };
   const kit = new Kit();
   const rng = mulberry32(2044);
@@ -355,6 +565,8 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const gate = mainGate(group, kit, ground, physics);
   streetPoles(kit, ground, physics);
   o.progress(0.55, 'Placing benches, lamps and statues');
+  // The TCC Park stone's inscriptions are cut in Devanagari: their face first.
+  await gardenFonts();
   let flag: THREE.Mesh | null = null;
   const benches: Pt[] = [];
   for (const p of DATA.points) {
@@ -363,7 +575,10 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     switch (p.kind) {
       case 'bench': placeBench(kit, ground, physics, p.x, p.z, benches); break;
       case 'lamp': placeLamp(kit, ground, physics, p.x, p.z, (x, z, ry) => put('street_lamp_01', x, z, ry)); break;
-      case 'statue': statue(group, kit, p.x, y, p.z, p.name ?? '', physics); break;
+      case 'statue':
+        if (/mithila/i.test(p.name ?? '') && tccGarden(ground)) shilalekhGarden(group, kit, ground, physics, put);
+        else statue(group, kit, p.x, y, p.z, p.name ?? '', physics);
+        break;
       case 'fountain': fountain(kit, p.x, y, p.z, physics); break;
       case 'flagpole': {
         const [fx, fz] = inDoorLane(p.x, p.z, 0.6) ? clearOfWays(p.x, p.z, 0.6) ?? [p.x, p.z] : [p.x, p.z];
@@ -442,7 +657,11 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
 
   // ------------------------------------------------------------------ trees
   o.progress(0.65, 'Planting trees');
-  const updateTrees = plantTrees(group, o, ground, physics);
+  const crowns: { x: number; z: number; r: number }[] = [];
+  const updateTrees = plantTrees(group, o, ground, physics, crowns);
+  // Leaf litter under them, into the bare-ground mask.
+  paintLeaves(earthMask.image.data as Uint8Array, maskSize, crowns);
+  earthMask.needsUpdate = true;
   await nextFrame();
 
   // ------------------------------------------------------------------ backdrop
@@ -492,7 +711,9 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       const [cx, cz] = clearOfBuildings(ax, az, 0.4, (px, pz) => inDoorLane(px, pz, 0.25));
       return [cx, cz];
     },
-    setWet(f: number) {
+    setWet(f: number, rain = 0) {
+      RAIN.uWet.value = f;
+      RAIN.uRain.value = rain;
       const g = groundMat;
       if (!g) return;
       // Damp, not mirror-like: a strong moon at grazing angles blows out anything glossier.
@@ -633,6 +854,36 @@ function outerGround(g: CampusGround, detail: THREE.Texture): THREE.Mesh {
   m.receiveShadow = true;
   m.name = 'outer-ground';
   return m;
+}
+
+/**
+ * The ground's surface mask as one texture: red, green and blue from `rgb` (asphalt, paving, courts),
+ * alpha from `a` (grass). Packed by hand because a 2D canvas can't carry it: the canvas keeps colour
+ * premultiplied by alpha, so a road with no grass under it would lose its red. Rows go bottom-up, as a
+ * canvas texture is uploaded, so the mask lines up with the ground map's UVs.
+ */
+function packMask(rgb: HTMLCanvasElement, a: HTMLCanvasElement): THREE.DataTexture {
+  const n = rgb.width;
+  const s = rgb.getContext('2d')!.getImageData(0, 0, n, n).data;
+  const g = a.getContext('2d')!.getImageData(0, 0, n, n).data;
+  const out = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y += 1) {
+    const from = y * n * 4;
+    const to = (n - 1 - y) * n * 4;
+    for (let x = 0; x < n * 4; x += 4) {
+      out[to + x] = s[from + x];
+      out[to + x + 1] = s[from + x + 1];
+      out[to + x + 2] = s[from + x + 2];
+      out[to + x + 3] = g[from + x];
+    }
+  }
+  const t = new THREE.DataTexture(out, n, n, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
 }
 
 /** Breaks up texture magnification with two octaves of world-space noise. */
@@ -1699,7 +1950,7 @@ function doorSteps(group: THREE.Group, e: Entrance, floor: number, physics: Phys
 
 // ==================================================================== kit: merged primitives
 
-type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar';
+type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar' | 'slate';
 
 /** World-mapped surfaces for kit materials (set by buildCampus once the textures are in). */
 let KIT_SURFACES: Partial<Record<KitMat, WorldTexOptions>> = {};
@@ -1725,6 +1976,8 @@ const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?
   // The campus boundary: cream-painted brick between red-painted pillars.
   paintwall: { color: '#e8e6df', roughness: 0.85 },
   pillar: { color: '#9a5a44', roughness: 0.8 },
+  // Polished dark stone (TCC Park's shilalekh): garden.ts paints its inscriptions on the same colour.
+  slate: { color: '#34332f', roughness: 0.42 },
 };
 
 class Kit {
@@ -2041,6 +2294,109 @@ function statue(group: THREE.Group, kit: Kit, x: number, y: number, z: number, n
   kit.add('bronze', new THREE.CylinderGeometry(0.1, 0.12, 0.16, 8), x, y + 2.38, z);
   physics.addBox({ x, y: y + 1.1, z, hx: 1.2, hy: 1.1, hz: 1.2 });
   void group;
+}
+
+/**
+ * TCC Park's garden (decision 63; garden.ts has the layout and paints the faces). In the middle,
+ * a straight shilalekh of polished dark stone on a round two-step base: the sun and moon on its
+ * arched head, a lotus, then Janaki Mandir painted in its face between its name and its place,
+ * facing the way in nearest a footpath; the inscription on its back. Round it, the stone bench
+ * on the photo's stone ring in four arcs, a post at each end; a potted plant on a stone drum on
+ * each diagonal; stepping stones in from each way in.
+ */
+function shilalekhGarden(group: THREE.Group, kit: Kit, ground: CampusGround, physics: PhysicsWorld, put: (id: PropId, x: number, z: number, ry: number, y?: number) => boolean): void {
+  const g = tccGarden(ground)!;
+  const { cx, cz, y, front: F } = g;
+  // The base: two round steps, the lower one sunk into the lawn's slope.
+  kit.cyl('stone', 1.22, 0.24, cx, y - 0.12, cz, 40, 1.19);
+  kit.cyl('stone', 0.95, 0.12, cx, y + 0.12, cz, 36, 0.92);
+  physics.addCylinder(cx, y - 0.12, cz, 0.12, 1.21);
+  physics.addCylinder(cx, y + 0.12, cz, 0.06, 0.94);
+  // Pedestal, its cap, and the cushion the stone stands in.
+  kit.box('stone', 0.92, 0.3, 0.62, cx, y + 0.24, cz, F);
+  kit.box('concrete', 1.0, 0.06, 0.7, cx, y + 0.54, cz, F);
+  kit.add('stone', new THREE.CylinderGeometry(0.3, 0.36, 0.14, 28).scale(1, 1, 0.62), cx, y + 0.67, cz, F);
+  // The stone: straight, 0.5 m across and 1.8 m to its arched head, a gilded finial on top.
+  const top = y + 2.56;
+  kit.box('slate', 0.5, top - (y + 0.74), 0.24, cx, y + 0.74, cz, F);
+  kit.add('slate', new THREE.CylinderGeometry(0.25, 0.25, 0.24, 28, 1, false, Math.PI / 2, Math.PI).rotateX(Math.PI / 2), cx, top, cz, F);
+  kit.add('gold', new THREE.SphereGeometry(0.045, 12, 8), cx, top + 0.29, cz);
+  kit.cone('gold', 0.03, 0.12, cx, top + 0.31, cz, 8);
+  physics.addBox({ x: cx, y: y + 0.42, z: cz, hx: 0.46, hy: 0.18, hz: 0.31, rotY: F });
+  physics.addBox({ x: cx, y: y + 1.78, z: cz, hx: 0.25, hy: 1.08, hz: 0.12, rotY: F });
+  // The painted and gilded faces, one texture: flush on the stone (its background is the stone's colour).
+  const planes: THREE.BufferGeometry[] = [];
+  const face = (k: AtlasRegion, w: number, h: number, at: number, back = false) => {
+    const p = atlasPlane(k, w, h);
+    if (back) p.rotateY(Math.PI);
+    p.translate(0, at, back ? -0.123 : 0.123);
+    planes.push(p);
+  };
+  face('caption', 0.44, 0.11, 1.0);
+  face('picture', 0.4, 0.5, 1.47);
+  face('title', 0.44, 0.11, 1.86);
+  for (const back of [false, true]) {
+    face('medallion', 0.2, 0.2, 2.2, back);
+    face('sunMoon', 0.5, 0.25, 2.685, back);
+  }
+  face('back', 0.44, 0.44, 1.5, true);
+  const tex = new THREE.CanvasTexture(paintStoneAtlas());
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  const faces = new THREE.Mesh(mergeGeometries(planes, false)!, new THREE.MeshStandardMaterial({
+    map: tex, roughness: 0.42, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  }));
+  faces.position.set(cx, y, cz);
+  faces.rotation.y = F;
+  faces.receiveShadow = true;
+  faces.name = 'tcc-shilalekh';
+  group.add(faces);
+  // A gilt frame round the picture, standing just proud of the face.
+  kit.boxAt('gold', 0.44, 0.02, 0.024, cx, y + 1.72, cz, F, 0, 0.122);
+  kit.boxAt('gold', 0.44, 0.02, 0.024, cx, y + 1.2, cz, F, 0, 0.122);
+  for (const side of [-1, 1]) kit.boxAt('gold', 0.02, 0.54, 0.024, cx, y + 1.2, cz, F, side * 0.21, 0.122);
+
+  // The round bench: a stone footing under a smooth seat slab, level along each arc, a post at each end.
+  for (const arc of g.arcs) {
+    const foot = arc.low - 0.15;
+    kit.add('stone', arcSolid(RING - 0.22, RING + 0.22, foot, arc.top - 0.07, arc.a0, arc.a1, 24), cx, 0, cz);
+    kit.add('concrete', arcSolid(RING - SEAT_DEPTH / 2, RING + SEAT_DEPTH / 2, arc.top - 0.07, arc.top, arc.a0, arc.a1, 24), cx, 0, cz);
+    const span = arc.a1 - arc.a0;
+    for (let k = 0; k < 6; k += 1) {
+      const a = arc.a0 + ((k + 0.5) * span) / 6;
+      physics.addBox({ x: cx + Math.cos(a) * RING, y: (foot + arc.top) / 2, z: cz + Math.sin(a) * RING, hx: (RING * span) / 12 + 0.02, hy: (arc.top - foot) / 2, hz: SEAT_DEPTH / 2, rotY: -(a + Math.PI / 2) });
+    }
+    for (const [a, dir] of [[arc.a0, 1], [arc.a1, -1]] as const) {
+      const pa = a + (dir * 0.24) / RING;
+      const px = cx + Math.cos(pa) * RING;
+      const pz = cz + Math.sin(pa) * RING;
+      const ry = -(pa + Math.PI / 2);
+      kit.box('stone', 0.48, arc.top + 0.18 - foot, 0.62, px, foot, pz, ry);
+      kit.box('concrete', 0.56, 0.06, 0.7, px, arc.top + 0.18, pz, ry);
+      kit.add('concrete', new THREE.SphereGeometry(0.15, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2), px, arc.top + 0.24, pz);
+      physics.addBox({ x: px, y: (foot + arc.top + 0.39) / 2, z: pz, hx: 0.26, hy: (arc.top + 0.39 - foot) / 2, hz: 0.33, rotY: ry });
+    }
+  }
+  // A potted plant on a stone drum on each diagonal, between the bench and the stone.
+  for (const p of g.plants) {
+    kit.cyl('stone', 0.3, 0.32, p.x, p.y - 0.06, p.z, 20, 0.27);
+    kit.cyl('concrete', 0.31, 0.04, p.x, p.y + 0.26, p.z, 20);
+    const ry = hash2(Math.round(p.x * 10), Math.round(p.z * 10), 63) * Math.PI * 2;
+    if (!put('potted_plant_04', p.x, p.z, ry, p.y + 0.3)) {
+      kit.cyl('white', 0.2, 0.3, p.x, p.y + 0.3, p.z, 14, 0.16);
+      kit.add('green', new THREE.SphereGeometry(0.24, 10, 8), p.x, p.y + 0.78, p.z);
+    }
+    physics.addCylinder(p.x, p.y - 0.06, p.z, 0.5, 0.31);
+  }
+  // Stepping stones from each way in to the base, laid by hand (a little askew).
+  for (const e of g.entries) {
+    [1.55, 2.0, 2.45, 2.9, 3.35, 3.85, 4.35].forEach((r, i) => {
+      const x = cx + Math.cos(e) * r;
+      const z = cz + Math.sin(e) * r;
+      const skew = (hash2(Math.round(e * 10), i, 64) - 0.5) * 0.16;
+      kit.box('stone', 0.66, 0.07, 0.4, x, ground.heightAt(x, z) - 0.04, z, -(e + Math.PI / 2) + skew);
+    });
+  }
 }
 
 function fountain(kit: Kit, x: number, y: number, z: number, physics: PhysicsWorld): void {
@@ -2775,7 +3131,8 @@ function mainGate(group: THREE.Group, kit: Kit, ground: CampusGround, physics: P
  * within shadow range (so trees behind the camera still cast shadows into view) at full detail, and beyond that the
  * ones inside the view at the low level of detail, which shares the silhouette. Returns the per-frame update.
  */
-function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, physics: PhysicsWorld): (camera: THREE.Camera) => void {
+/** Plants the campus trees and shrubs; `crowns` gets each tree's position and crown radius (for the leaf litter under it). */
+function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, physics: PhysicsWorld, crowns: { x: number; z: number; r: number }[] = []): (camera: THREE.Camera) => void {
   const { atlas, preset } = o;
   const r = atlas.regions;
   const variants = (lod: TreeLod): PlantModel[] => [
@@ -2798,7 +3155,10 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
   const rng = mulberry32(1987);
   const trees: { x: number; z: number; m: number; s: number }[] = [];
   const shrubs: { x: number; z: number; m: number; s: number }[] = [];
+  const garden = tccGarden(ground);
   const clear = (x: number, z: number, rad: number) => {
+    // Nothing planted in TCC Park's garden (its bench, plants and stepping stones).
+    if (inGarden(garden, x, z, rad)) return false;
     for (const [dx, dz] of [[0, 0], [rad, 0], [-rad, 0], [0, rad], [0, -rad]]) {
       const c = ground.classAt(x + dx, z + dz);
       if (c !== CLS.grass && c !== CLS.soil) return false;
@@ -2990,6 +3350,7 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
   };
   place(trees, models, farModels, true);
   place(shrubs, bushes, null, false);
+  for (const t of trees) crowns.push({ x: t.x, z: t.z, r: models[t.m].crownRadius * t.s });
 
   // Re-sort only when the camera has moved or turned enough; the view test is widened so small turns stay covered.
   const frustum = new THREE.Frustum();

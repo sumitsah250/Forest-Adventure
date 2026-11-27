@@ -125,6 +125,9 @@ export class CampusUI implements ModalHost {
   private sunEl: HTMLDivElement;
   private spotEl: HTMLDivElement;
   private speedEl: HTMLDivElement;
+  private staminaEl: HTMLDivElement;
+  private staminaFill: HTMLElement;
+  private staminaShown = -1;
   private bannerEl: HTMLDivElement;
   private mini: HTMLCanvasElement;
   private miniCtx: CanvasRenderingContext2D;
@@ -197,7 +200,9 @@ export class CampusUI implements ModalHost {
     miniWrap.append(this.mini, el('div', 'cq-mini__hint', 'M · map'));
     this.promptEl = el('div', 'cq-prompt');
     this.toastEl = el('div', 'cq-toast');
-    this.hud.append(card, stats, this.compass, this.sunEl, this.timerEl, this.spotEl, this.speedEl, miniWrap, this.promptEl, this.toastEl, el('div', 'cq-dot'));
+    this.staminaEl = el('div', 'cq-stamina', '<i></i>');
+    this.staminaFill = this.staminaEl.firstElementChild as HTMLElement;
+    this.hud.append(card, stats, this.compass, this.sunEl, this.timerEl, this.spotEl, this.speedEl, this.staminaEl, miniWrap, this.promptEl, this.toastEl, el('div', 'cq-dot'));
     this.callEl = el('button', 'cq-callkart', '🏎 Call Kalki <kbd>K</kbd>');
     this.callEl.onclick = () => this.onCallKart?.();
     this.callEl.style.display = 'none';
@@ -390,6 +395,22 @@ export class CampusUI implements ModalHost {
     const s = Math.max(0, seconds);
     this.timerEl.textContent = up ? s.toFixed(1) : clock(Math.ceil(s));
     this.timerEl.className = `cq-timer ${up ? 'up' : s < 10 ? 'low' : ''}`;
+  }
+
+  /**
+   * The sprint's stamina (0..1, null hides it): a thin bar at the bottom while it drains or refills,
+   * gone when full; amber while the player is winded and can only jog.
+   */
+  setStamina(f: number | null, winded = false): void {
+    const show = f !== null && f < 0.995;
+    this.staminaEl.classList.toggle('on', show);
+    this.staminaEl.classList.toggle('winded', show && winded);
+    if (!show) return;
+    const pct = Math.round(f * 100);
+    if (pct !== this.staminaShown) {
+      this.staminaShown = pct;
+      this.staminaFill.style.width = `${pct}%`;
+    }
   }
 
   setSpotted(f: number): void {

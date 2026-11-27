@@ -5,7 +5,7 @@
 // it on the compositor while the main thread is busy building the world.
 
 import './loading.css';
-import { createCampusLoading } from './campusLoading.ts';
+import { createCampusLoading, type CampusLoadingOptions } from './campusLoading.ts';
 
 export type LoadingTheme = 'forest' | 'campus';
 
@@ -122,8 +122,9 @@ export interface LoadingScreen {
   done(): Promise<void>;
 }
 
-export function createLoadingScreen(parent: HTMLElement, theme: LoadingTheme): LoadingScreen {
-  if (theme === 'campus') return createCampusLoading(parent);
+/** `campus` takes the story being loaded (`o.story`), shown under the title. */
+export function createLoadingScreen(parent: HTMLElement, theme: LoadingTheme, o: CampusLoadingOptions = {}): LoadingScreen {
+  if (theme === 'campus') return createCampusLoading(parent, o);
   const t = THEMES[theme];
   const r = rng(11);
   const root = document.createElement('div');

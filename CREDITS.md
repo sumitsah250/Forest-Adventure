@@ -29,7 +29,8 @@ brown_planks_04, rusty_metal_02, rusty_corrugated_iron, corrugated_iron_02, conc
 
 **Campus Quest surfaces** (sized for the game by `scripts/build-textures.mjs`): asphalt_02, concrete_pavers,
 painted_concrete, plastered_wall_03, worn_cracked_plaster, yellow_plaster, peeling_painted_wall,
-white_plaster_rough_01, corrugated_iron, painted_worn_brick, brick_wall_02, terrazzo_tiles, granite_tile.
+white_plaster_rough_01, corrugated_iron, painted_worn_brick, brick_wall_02, terrazzo_tiles, granite_tile, grass_ground,
+park_dirt, stony_dirt_path, dry_decay_leaves (and rusty_corrugated_iron, above, on the old tin roofs).
 
 **Foliage maps** (used on procedurally built cards): fern_02, grass_medium_01, shrub_02, shrub_04.
 

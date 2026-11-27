@@ -21,6 +21,7 @@ export function postGroups(c: RAPIER.Collider): RAPIER.Collider {
   return c;
 }
 import { DATA, clearOfBuildings, pointInPoly, type Pt } from './geo.ts';
+import { benchSeat, tccGarden } from './garden.ts';
 import type { CampusGround } from './ground.ts';
 import { mulberry32, pick } from '../world/rng.ts';
 
@@ -111,6 +112,22 @@ export function populate(scene: THREE.Scene, ground: CampusGround, physics: Phys
       return [x - (dz / d) * off, z + (dx / d) * off] as Pt;
     });
     people.push(p);
+  }
+  // TCC Park's garden: three friends side by side on the round bench, talking, on the arc
+  // across the garden from the stone's painted face (so whoever comes to see it faces them).
+  const garden = tccGarden(ground);
+  if (garden) {
+    const across = garden.frontAngle + Math.PI;
+    const friends: Person[] = [];
+    for (const d of [0.42, 0.78, 1.14]) {
+      const s = benchSeat(garden, across - d);
+      if (!s) continue;
+      const p = new Person(scene, pick(rng, STUDENTS), surface, physics, s.x, s.z, s.facing);
+      p.sit(s.x, s.y, s.z, s.facing);
+      friends.push(p);
+    }
+    for (const p of friends) p.friends = friends.filter((q) => q !== p);
+    people.push(...friends);
   }
   return people;
 }

@@ -1,4 +1,6 @@
-// Keyboard, mouse (pointer lock) and touch input mapped to game actions.
+// Keyboard, mouse (pointer lock), touch and gamepad input mapped to game actions.
+
+import { GamepadInput } from './gamepad.ts';
 
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'sprint' | 'jump' | 'interact'
@@ -11,7 +13,7 @@ const BINDINGS: Record<Action, string[]> = {
   back: ['KeyS', 'ArrowDown'],
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
-  sprint: ['ShiftLeft', 'ShiftRight'],
+  sprint: ['ShiftLeft', 'ShiftRight', 'GamepadRun'],
   jump: ['Space'],
   handbrake: ['Space'],
   interact: ['KeyE'],
@@ -25,10 +27,10 @@ const BINDINGS: Record<Action, string[]> = {
   radio: ['KeyT'],
   crouch: ['ControlLeft', 'KeyQ'],
   flashlight: ['KeyF'],
-  aim: ['MouseRight'],
-  fire: ['MouseLeft'],
-  /** Melee (Campus Quest's T-scale): the left button, or F on a trackpad. */
-  attack: ['MouseLeft', 'KeyF'],
+  aim: ['MouseRight', 'GamepadLT'],
+  fire: ['MouseLeft', 'GamepadRT'],
+  /** Melee (Campus Quest's T-scale): the left button, or F on a trackpad (RB or RT on a pad). */
+  attack: ['MouseLeft', 'KeyF', 'GamepadRT'],
   reload: ['KeyR'],
   holster: ['KeyH'],
   inventory: ['Tab'],
@@ -53,6 +55,10 @@ export class Input {
   private mdy = 0;
   /** Touch-driven analog values in [-1, 1]. */
   touchMove = { x: 0, y: 0 };
+  /** Gamepad left stick (x right +, y forward +) and triggers (0..1), set by the pad each frame. */
+  padMove = { x: 0, y: 0 };
+  padTriggers = { l: 0, r: 0 };
+  readonly gamepad: GamepadInput;
   private touchLook = { x: 0, y: 0 };
   private touchButtons = new Set<string>();
   private touchPressed = new Set<string>();
@@ -65,6 +71,7 @@ export class Input {
   constructor(canvas: HTMLElement) {
     this.canvas = canvas;
     this.isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    this.gamepad = new GamepadInput(this);
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Tab') e.preventDefault();
       if (e.repeat) return;
@@ -162,10 +169,16 @@ export class Input {
     if (this.held('forward')) y += 1;
     if (this.held('back')) y -= 1;
     if (this.enabled) {
-      x += this.touchMove.x;
-      y += this.touchMove.y;
+      x += this.touchMove.x + this.padMove.x;
+      y += this.touchMove.y + this.padMove.y;
     }
     return { x: Math.max(-1, Math.min(1, x)), y: Math.max(-1, Math.min(1, y)) };
+  }
+
+  /** A vehicle's throttle (-1 reverse .. 1): forward and back, plus a pad's right trigger less its left. */
+  throttle(): number {
+    const t = this.moveAxes().y + (this.enabled ? this.padTriggers.r - this.padTriggers.l : 0);
+    return Math.max(-1, Math.min(1, t));
   }
 
   /** Mouse/touch look delta in pixels since last frame. */
@@ -212,5 +225,7 @@ export class Input {
     this.releasedNow.clear();
     this.touchPressed.clear();
     this.touchReleased.clear();
+    // The pad's presses for the next frame (its buttons arrive as key events, like the keyboard's).
+    this.gamepad.poll();
   }
 }

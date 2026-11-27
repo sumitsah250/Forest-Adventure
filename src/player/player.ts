@@ -73,6 +73,8 @@ export class Player {
   /** `grounded` as of the last drawn frame (step smoothing ignores the frame a jump lands). */
   private drawnGrounded = false;
   private hVel = new THREE.Vector2();
+  /** The part of hVel that is a shove (lunge, knock-back), fading on its own; the rest is the player's own. */
+  private shove = new THREE.Vector2();
   private vVel = 0;
   readonly velocity = new THREE.Vector3();
   grounded = false;
@@ -136,6 +138,49 @@ export class Player {
   accelStop = 10;
   turnWalk = 10;
   turnRun = 7;
+  /**
+   * A jog between the two (m/s), or null for Shift straight to `runSpeed` (the forest game). With one,
+   * Shift starts at a jog and builds into the full sprint while it stays held (`sprintBuild` seconds),
+   * the way a person picks up pace.
+   */
+  jogSpeed: number | null = null;
+  sprintBuild = 1.2;
+  /** Seconds Shift has been held while moving (the jog building into a sprint). */
+  private runHeld = 0;
+  /** Running at all (a jog or a sprint): Shift held while moving. `sprinting` is the full sprint only. */
+  running = false;
+  /**
+   * Stamina for the full sprint (0..1), off by default. A full tank lasts `sprintSeconds` of sprinting and
+   * refills from empty in `refillSeconds` walking or standing (slower at a jog). Emptied, the player is
+   * winded: a jog only, until it is back over a third.
+   */
+  staminaOn = false;
+  stamina = 1;
+  sprintSeconds = 12;
+  refillSeconds = 9;
+  winded = false;
+  /** No drain (a step against the clock: its time was tuned for an endless sprint). */
+  tireless = false;
+  /** How hard the player is breathing (0..1): builds over a sprint, settles over the next ten seconds or so. */
+  exertion = 0;
+  private effort = 0;
+  /** A breath in or out (inhale), as hard as `strength` (0..1): the animator's breathing cycle. */
+  onBreath: ((inhale: boolean, strength: number) => void) | null = null;
+  /**
+   * How much the body's heading steers the velocity on the ground (0..1, off by default): the feet grip
+   * sideways and speed builds only along the facing, so a sharp turn brakes, turns and sets off instead of
+   * sliding sideways through it.
+   */
+  turnBrake = 0;
+  /** Slower up slopes and stairs, careful down steep ones (off by default). */
+  slopeSpeed = false;
+  /** Smoothed rise over run of the ground the player is moving over (+ uphill). */
+  private grade = 0;
+  /** Stopping from a sprint (1/s): lower than `accelStop` for a step or two of run-out (null: always accelStop). */
+  accelStopFast: number | null = null;
+  /** The ground underfoot, set each frame by the game: speed and grip factors (wet grass and mud). */
+  groundSpeed = 1;
+  groundGrip = 1;
   private eyeY = 0;
 
   constructor(physics: PhysicsWorld, terrain: TerrainData, x: number, z: number, yaw: number) {
@@ -185,6 +230,9 @@ export class Player {
     this.animator.onFootPlant = (_side, _pos, strength) => {
       if (this.enabled) this.onStep?.({ surface: this.surface(), intensity: strength });
     };
+    this.animator.onBreath = (inhale, strength) => {
+      if (this.enabled) this.onBreath?.(inhale, strength);
+    };
   }
 
   teleport(x: number, y: number, z: number, yaw?: number): void {
@@ -195,7 +243,10 @@ export class Player {
     this.renderPos.copy(this.position);
     this.eyeY = y + 1.64;
     this.hVel.set(0, 0);
+    this.shove.set(0, 0);
     this.vVel = 0;
+    this.grade = 0;
+    this.runHeld = 0;
     // Teleports set the player down on the ground. Say so: a story or mission start teleports and then
     // pauses physics (the intro, the opening radio lines), and until the next physics step the pose
     // thought the player was falling and held them tucked up, crouched, the whole time.
@@ -218,6 +269,7 @@ export class Player {
     this.enabled = on;
     this.collider.setEnabled(on);
     this.hVel.set(0, 0);
+    this.shove.set(0, 0);
     this.vVel = 0;
     if (this.character) this.character.root.visible = on;
     if (on) this.tpc.reset();
@@ -240,10 +292,13 @@ export class Player {
    */
   halt(): void {
     this.hVel.set(0, 0);
+    this.shove.set(0, 0);
     this.velocity.x = 0;
     this.velocity.z = 0;
     this.speed = 0;
     this.sprinting = false;
+    this.running = false;
+    this.runHeld = 0;
     this.jumpQueued = false;
   }
 
@@ -254,6 +309,8 @@ export class Player {
 
   /** A shove (m/s, world x and z): a lunge into a swing, or a knock-back. It fades with the normal acceleration. */
   push(vx: number, vz: number): void {
+    this.shove.x += vx;
+    this.shove.y += vz;
     this.hVel.x += vx;
     this.hVel.y += vz;
   }
@@ -271,36 +328,78 @@ export class Player {
     const crouching = input.held('crouch');
     this.crouchT = THREE.MathUtils.damp(this.crouchT, crouching ? 1 : 0, 10, dt);
     const len = Math.hypot(axes.x, axes.y);
-    this.sprinting = input.held('sprint') && !crouching && len > 0.3 && this.aim < 0.3 && !this.noSprint;
+    this.running = input.held('sprint') && !crouching && len > 0.3 && this.aim < 0.3 && !this.noSprint;
+    this.runHeld = this.running ? this.runHeld + dt : 0;
+    // How much of the full sprint (0..1): all of it at once without a jog; with one, after a moment at a
+    // jog, and none while winded.
+    let sprintF = 0;
+    if (this.running && !this.winded) sprintF = this.jogSpeed === null ? 1 : THREE.MathUtils.smoothstep(this.runHeld, 0.3, this.sprintBuild);
+    this.sprinting = sprintF > 0.5;
+    const runPace = this.jogSpeed === null ? this.runSpeed : THREE.MathUtils.lerp(this.jogSpeed, this.runSpeed, sprintF);
 
     // Water slows wading and stops sprinting.
     const water = this.terrain.waterAt(this.position.x, this.position.z);
     this.inWater = water ? Math.max(0, water.level - this.position.y) : 0;
     const wade = this.inWater > 0.05 ? THREE.MathUtils.clamp(1 - this.inWater * 0.65, 0.35, 1) : 1;
 
-    let target = crouching ? CROUCH : this.aim > 0.3 ? AIM_WALK : this.sprinting ? this.runSpeed : this.walkSpeed;
-    target *= wade * this.speedScale;
+    let target = crouching ? CROUCH : this.aim > 0.3 ? AIM_WALK : this.running ? runPace : this.walkSpeed;
+    target *= wade * this.speedScale * this.groundSpeed * this.slopeFactor();
     const ax = len > 1 ? axes.x / len : axes.x;
     const ay = len > 1 ? axes.y / len : axes.y;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     // Camera-relative: forward is -Z rotated by the view yaw.
-    const wishX = (-sin * ay + cos * ax) * target;
-    const wishZ = (-cos * ay - sin * ax) * target;
-    const accel = this.grounded ? (len > 0.01 ? this.accelMove : this.accelStop) : 1.6;
-    this.hVel.x = THREE.MathUtils.damp(this.hVel.x, wishX, accel, dt);
-    this.hVel.y = THREE.MathUtils.damp(this.hVel.y, wishZ, accel, dt);
+    const dirX = -sin * ay + cos * ax;
+    const dirZ = -cos * ay - sin * ax;
+    const wishX = dirX * target;
+    const wishZ = dirZ * target;
+    const wishYaw = Math.atan2(-dirX, -dirZ);
+
+    // Velocity: the player's own (eased toward the wish) plus any shove, which fades on its own.
+    const ctrlX = this.hVel.x - this.shove.x;
+    const ctrlZ = this.hVel.y - this.shove.y;
+    const speedNow = Math.hypot(ctrlX, ctrlZ);
+    const steer = this.grounded && this.faceYaw === null && !this.strafe ? this.turnBrake : 0;
 
     // Body heading: toward the direction of travel, or the view when aiming.
     let want = this.facing;
     if (this.faceYaw !== null) want = this.faceYaw;
     else if (this.strafe) want = this.yaw;
-    else if (len > 0.1) want = Math.atan2(-wishX, -wishZ);
-    const turnRate = this.faceYaw !== null ? this.faceRate : this.strafe ? 18 : this.sprinting ? this.turnRun : this.turnWalk;
+    else if (len > 0.1) want = wishYaw;
+    let turnRate = this.faceYaw !== null ? this.faceRate : this.strafe ? 18 : this.running ? this.turnRun : this.turnWalk;
     const d = angleDelta(this.facing, want);
+    // Turning back at speed: the feet plant and brake first, and the body comes round once it has slowed.
+    if (steer > 0 && turnRate !== Infinity) turnRate *= 1 - 0.8 * steer * THREE.MathUtils.smoothstep(speedNow, 1.5, 5) * THREE.MathUtils.smoothstep(Math.abs(d), 1.2, 2.6);
     if (turnRate === Infinity) this.facing = want;
     else this.facing += d * (1 - Math.exp(-turnRate * dt));
     this.stepFacing = this.facing;
+
+    let accel = 1.6;
+    if (this.grounded) {
+      if (len > 0.01) accel = this.accelMove;
+      // A sprint takes a stride or two to pull up; a walk stops at once.
+      else accel = this.accelStopFast === null ? this.accelStop : THREE.MathUtils.lerp(this.accelStop, this.accelStopFast, THREE.MathUtils.smoothstep(speedNow, 2.5, 5.5));
+      accel *= this.groundGrip;
+    }
+    let vx = THREE.MathUtils.damp(ctrlX, wishX, accel, dt);
+    let vz = THREE.MathUtils.damp(ctrlZ, wishZ, accel, dt);
+    if (steer > 0) {
+      // Feet grip: no sliding sideways to where the body faces. Speed builds only along the facing, never
+      // backwards, so a body turned away from where it wants to go slows nearly to a stop, turns, then goes
+      // (braking as hard as a stop while the way it wants to go is behind it).
+      const fx = -Math.sin(this.facing);
+      const fz = -Math.cos(this.facing);
+      const wishF = wishX * fx + wishZ * fz;
+      const brakeK = wishF < 0 ? Math.max(accel, this.accelStop * this.groundGrip) : accel;
+      const fwd = THREE.MathUtils.damp(ctrlX * fx + ctrlZ * fz, Math.max(0, wishF), brakeK, dt);
+      const side = THREE.MathUtils.damp(ctrlX * -fz + ctrlZ * fx, 0, 14 * this.groundGrip, dt);
+      vx = THREE.MathUtils.lerp(vx, fwd * fx - side * fz, steer);
+      vz = THREE.MathUtils.lerp(vz, fwd * fz + side * fx, steer);
+    }
+    this.shove.x = THREE.MathUtils.damp(this.shove.x, 0, accel, dt);
+    this.shove.y = THREE.MathUtils.damp(this.shove.y, 0, accel, dt);
+    this.hVel.set(vx + this.shove.x, vz + this.shove.y);
+    this.updateStamina(dt, sprintF);
 
     if (this.grounded) {
       this.airTime = 0;
@@ -339,8 +438,14 @@ export class Player {
     // is lifting us up a slope, stair ramp or step (that also shortens the move).
     const climbing = mv.y > desired.y + 0.002;
     if (!climbing) {
-      if (Math.abs(actualVx) < Math.abs(this.hVel.x) * 0.5) this.hVel.x = actualVx;
-      if (Math.abs(actualVz) < Math.abs(this.hVel.y) * 0.5) this.hVel.y = actualVz;
+      if (Math.abs(actualVx) < Math.abs(this.hVel.x) * 0.5) {
+        this.hVel.x = actualVx;
+        this.shove.x = 0;
+      }
+      if (Math.abs(actualVz) < Math.abs(this.hVel.y) * 0.5) {
+        this.hVel.y = actualVz;
+        this.shove.y = 0;
+      }
     }
     this.grounded = this.controller.computedGrounded();
     if (this.grounded && mv.y > desired.y + 0.001 && this.vVel > 0) this.vVel = 0;
@@ -349,14 +454,46 @@ export class Player {
     this.position.set(next.x, next.y - HALF_HEIGHT - RADIUS, next.z);
     this.speed = Math.hypot(actualVx, actualVz);
     this.velocity.set(actualVx, mv.y / Math.max(dt, 1e-4), actualVz);
+    // The grade underfoot, from the move the controller made (it climbs slopes and steps up stairs): a
+    // single kerb is one short spike and barely moves it; a flight of stairs or a ramp settles it.
+    const run = Math.hypot(mv.x, mv.z);
+    if (this.grounded && run > 0.3 * dt) this.grade = THREE.MathUtils.damp(this.grade, THREE.MathUtils.clamp(mv.y / run, -1, 1), 3, dt);
+    else if (this.grounded) this.grade = THREE.MathUtils.damp(this.grade, 0, 1, dt);
 
     // Landing feedback.
     if (this.grounded && !this.wasGrounded && this.airTime > 0.25) {
       const impact = THREE.MathUtils.clamp(this.airTime * 1.6, 0.2, 1);
       this.onLand?.({ surface: this.surface(), intensity: impact });
+      this.tpc.land(impact);
     }
     this.wasGrounded = this.grounded;
     this.flinch = Math.max(0, this.flinch - dt * 3);
+  }
+
+  /** Speed factor for the grade underfoot: slower uphill and up stairs, a touch quicker down a gentle slope, careful down a steep one. */
+  private slopeFactor(): number {
+    if (!this.slopeSpeed) return 1;
+    const g = this.grade;
+    if (g >= 0) return 1 - 0.55 * Math.min(g, 0.8);
+    const d = -g;
+    return d < 0.2 ? 1 + 0.4 * d : 1.08 - 0.45 * Math.min(d - 0.2, 0.6);
+  }
+
+  /** Stamina drains over a full sprint and refills after; breathing follows both. */
+  private updateStamina(dt: number, sprintF: number): void {
+    // Really sprinting: past a jog (not running into a wall or held back by a slope).
+    const hard = sprintF > 0.05 && this.speed > (this.jogSpeed ?? this.walkSpeed) + 0.4;
+    if (this.staminaOn) {
+      if (hard) {
+        if (!this.tireless) this.stamina -= (dt / this.sprintSeconds) * sprintF;
+      } else this.stamina += (dt / this.refillSeconds) * (this.running ? 0.4 : 1);
+      this.stamina = THREE.MathUtils.clamp(this.stamina, 0, 1);
+      if (this.stamina <= 0) this.winded = true;
+      else if (this.winded && this.stamina > 0.35) this.winded = false;
+    }
+    // Breathing builds over about eight seconds of sprinting and eases off over ten or so after (slowly at a jog).
+    this.effort = THREE.MathUtils.clamp(this.effort + (hard ? dt / 8 : -dt / (this.running ? 30 : 11)), 0, 1);
+    this.exertion = Math.max(this.effort, this.staminaOn ? (1 - this.stamina) * 0.9 : 0);
   }
 
   surface(): StepEvent['surface'] {
@@ -414,6 +551,7 @@ export class Player {
       pose: 'normal',
       flinch: this.flinch,
       torso: this.torso,
+      exertion: this.exertion,
     });
     // The model's own clips while moving empty-handed; weapons, crouching and
     // scripted views stay with the procedural animator (it handles grips and IK).

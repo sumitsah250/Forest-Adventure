@@ -227,6 +227,16 @@ kbd {
 .cq-spot.hot b { color: #ff4a4a; }
 .cq-spot.hot i { background: #ff4a4a; }
 
+/* Sprint stamina: a thin bar low in the middle, only while it drains or refills. */
+.cq-stamina {
+  position: absolute; left: 50%; bottom: 26px; width: 140px; height: 5px; margin-left: -70px; border-radius: 3px;
+  background: rgba(0, 0, 0, 0.35); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12); overflow: hidden;
+  opacity: 0; transition: opacity 0.6s ease;
+}
+.cq-stamina.on { opacity: 1; transition-duration: 0.15s; }
+.cq-stamina i { display: block; height: 100%; background: rgba(255, 255, 255, 0.85); transition: background-color 0.3s; }
+.cq-stamina.winded i { background: #ffb04a; }
+
 .cq-speed {
   position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); min-width: 150px; padding: 8px 18px 10px; border-radius: 14px;
   background: var(--cq-glass); text-align: center;
