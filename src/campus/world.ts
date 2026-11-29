@@ -28,6 +28,8 @@ import { RING, SEAT_DEPTH, arcSolid, atlasPlane, gardenFonts, inGarden, paintSto
 import { InteriorStreamer, buildShell, planEnterable, type EnterableBuild, type RoofInfo } from './interior.ts';
 import { Batch, palette, setInteriorPower, texturePalette } from './interiors/kit.ts';
 import { programFor, type Use } from './interiors/program.ts';
+import { BRIDGES } from './buildingOverrides.ts';
+import { footbridge, type BridgeEnd } from './bridges.ts';
 import type { GateSpot } from './props.ts';
 
 export interface Entrance {
@@ -510,7 +512,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       ? (m) => {
         const prog = programFor(b, b.use as Use | undefined);
         if (!prog) return null;
-        const plan = planEnterable(b, ground, prog, { levels: m.storeys, storeyH: m.storeyH, bay: m.bay, roof: m.roof, scoreOut: (x, z) => doorScore(b, ground, x, z) });
+        const plan = planEnterable(b, ground, prog, { levels: m.storeys, storeyH: m.storeyH, bay: m.bay, roof: m.roof, scoreOut: (x, z) => doorScore(b, ground, x, z), upperDoors: b.upperDoors });
         if (!plan) return null;
         const r = buildShell(plan, ground, physics, B, shell, m.wall);
         interiors.add(plan);
@@ -531,6 +533,11 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       : undefined;
     const info = building(b, ground, B, kit, physics, rng, hook);
     if (info) footprints.push({ b, ...info });
+  }
+  // Roofed footbridges between buildings (the Administration building's two halves), at the floors they join.
+  for (const br of BRIDGES) {
+    const ends = br.between.map((ref) => footprints.find((f) => f.b.ref === ref));
+    if (ends[0] && ends[1]) group.add(footbridge(br, ends as [BridgeEnd, BridgeEnd], physics));
   }
   shell.build(group, palette(), 'interior-shell');
   for (const [k, g] of Object.entries(B)) {
@@ -592,6 +599,25 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   await gardenFonts();
   let flag: THREE.Mesh | null = null;
   const benches: Pt[] = [];
+  // The passage under a footbridge (between the two buildings it joins) stays clear: people walk through it.
+  const inGap = (x: number, z: number) => BRIDGES.some((br) => {
+    const [a, c] = br.ends;
+    const L = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    const ux = (c[0] - a[0]) / L;
+    const uz = (c[1] - a[1]) / L;
+    const mx = (a[0] + c[0]) / 2;
+    const mz = (a[1] + c[1]) / 2;
+    return Math.abs((x - mx) * ux + (z - mz) * uz) < L / 2 + 1.5 && Math.abs(-(x - mx) * uz + (z - mz) * ux) < 14;
+  });
+  /** The campus flag out in front of the administration block: the first spot clear of its doorways, the building and the passage. */
+  const adminFlagSpot = (): Pt | null => {
+    const admin = DATA.points.find((q) => q.name === 'Administration Block');
+    if (!admin) return null;
+    const spots: Pt[] = [[4, -14], [8, -14], [12, -14], [4, -17], [8, -17], [12, -17]].map(([dx, dz]) => [admin.x + dx, admin.z + dz]);
+    let [fx, fz] = spots.find(([x, z]) => !inDoorLane(x, z, 0.6) && !inGap(x, z) && !buildingContaining(x, z)) ?? spots[0];
+    if (inDoorLane(fx, fz, 0.6)) [fx, fz] = clearOfWays(fx, fz, 0.6) ?? [fx, fz];
+    return [fx, fz];
+  };
   for (const p of DATA.points) {
     if (Math.abs(p.x) > WORLD_HALF || Math.abs(p.z) > WORLD_HALF) continue;
     const y = ground.heightAt(p.x, p.z);
@@ -604,7 +630,8 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
         break;
       case 'fountain': fountain(kit, p.x, y, p.z, physics); break;
       case 'flagpole': {
-        const [fx, fz] = inDoorLane(p.x, p.z, 0.6) ? clearOfWays(p.x, p.z, 0.6) ?? [p.x, p.z] : [p.x, p.z];
+        // The map has the campus flag between the Administration building's halves, where the bridge is: in front instead.
+        const [fx, fz] = inGap(p.x, p.z) ? adminFlagSpot() ?? [p.x, p.z] : inDoorLane(p.x, p.z, 0.6) ? clearOfWays(p.x, p.z, 0.6) ?? [p.x, p.z] : [p.x, p.z];
         flag = flagpole(group, kit, fx, ground.heightAt(fx, fz), fz, physics);
         break;
       }
@@ -625,13 +652,8 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   }
   if (!flag) {
     // The campus flag in front of the administration block.
-    const admin = DATA.points.find((q) => q.name === 'Administration Block');
-    if (admin) {
-      let [fx, fz] = [admin.x + 4, admin.z - 14];
-      // Not in the doorway of the (walk-in) block.
-      if (inDoorLane(fx, fz, 0.6)) [fx, fz] = clearOfWays(fx, fz, 0.6) ?? [fx, fz];
-      flag = flagpole(group, kit, fx, ground.heightAt(fx, fz), fz, physics);
-    }
+    const at = adminFlagSpot();
+    if (at) flag = flagpole(group, kit, at[0], ground.heightAt(at[0], at[1]), at[1], physics);
   }
   // One set of goals per field: a ground with a soccer pitch mapped inside it (the WRC Ground) leaves
   // the goals to the pitch, whose outline is the real one; both would make two overlapping pairs.
@@ -1376,9 +1398,18 @@ function roofAndWings(
   // The roof textures are already mid-grey: a mapped colour such as "grey" (≈0.25 linear)
   // multiplied on top would read almost black from above, so lift the tint toward white.
   // A surveyed colour is what the roof really looks like: only the texture's own darkening is undone.
-  if (b.scanned && b.roof) roofCol.multiplyScalar(pitched ? 12 : 9.5);
-  else roofCol.lerp(new THREE.Color(1, 1, 1), pitched ? 0.45 : 0.82);
-  if (pitched) hipRoof(B.tin, r, top, roofCol, b.roofRise, b.scanned ? { gable: b.roofForm === 'gable', ridgeAt: b.roofRidge, endWall: { g: B.plain, col: wall } } : undefined);
+  const shed = b.roofForm === 'shed';
+  if (b.scanned && b.roof) roofCol.multiplyScalar(pitched || shed ? 12 : 9.5);
+  else roofCol.lerp(new THREE.Color(1, 1, 1), pitched || shed ? 0.45 : 0.82);
+  if (shed) {
+    const covered = b.roofPts ?? pts;
+    shedRoof(B.tin, B.plain, covered, top, b.roofRise ?? 1.5, b.roofRidge ?? centroid(covered), roofCol, wall);
+    // Any part of the footprint the slope doesn't cover (a lower stair hall) gets a flat roof and its own parapet.
+    if (b.roofPts) {
+      flatRoof(B.flat, pts, top + 0.02, roofCol);
+      parapetWhere(B.plain, pts, top, 0.6, wall, (mx, mz) => !pointInPoly(mx, mz, covered) && covered.every((c, k) => segDist(mx, mz, c, covered[(k + 1) % covered.length]).d > 0.1));
+    }
+  } else if (pitched) hipRoof(B.tin, r, top, roofCol, b.roofRise, b.scanned ? { gable: b.roofForm === 'gable', ridgeAt: b.roofRidge, endWall: { g: B.plain, col: wall } } : undefined);
   else {
     flatRoof(B.flat, pts, top + 0.02, roofCol);
     if (!small) parapet(B.plain, pts, top, b.inside ? 0.9 : 0.75, wall);
@@ -1415,6 +1446,97 @@ function roofAndWings(
     }
     flatRoof(B.flat, pp, ptop + 0.02, roofCol);
     parapet(B.plain, pp, ptop, b.inside ? 0.9 : 0.75, wall);
+  }
+}
+
+/**
+ * A shed (single-slope) metal roof over any outline: eaves at `top` on the low side, `rise` higher on the
+ * side `highAt` lies toward, 0.5 m overhang all round (the plane carries on over it), a painted underside,
+ * and walls closing the space between the wall tops and the slope on every side that rises.
+ */
+function shedRoof(tin: GeoBuilder, plain: GeoBuilder, poly: Pt[], top: number, rise: number, highAt: Pt, col: THREE.Color, wall: THREE.Color): void {
+  const OVER = 0.5;
+  const r = orientedRect(poly);
+  const ca = Math.cos(r.angle);
+  const sa = Math.sin(r.angle);
+  // Which way it rises: along the rectangle's axis toward the high side.
+  const hu = ((highAt[0] - r.cx) * ca + (highAt[1] - r.cz) * sa) / r.hl;
+  const hv = (-(highAt[0] - r.cx) * sa + (highAt[1] - r.cz) * ca) / r.hw;
+  const [dx, dz] = Math.abs(hu) >= Math.abs(hv) ? [ca * Math.sign(hu || 1), sa * Math.sign(hu || 1)] : [-sa * Math.sign(hv || 1), ca * Math.sign(hv || 1)];
+  const sOf = (x: number, z: number) => x * dx + z * dz;
+  const ss = poly.map(([x, z]) => sOf(x, z));
+  const s0 = Math.min(...ss);
+  const span = Math.max(0.5, Math.max(...ss) - s0);
+  const k = rise / span;
+  const yAt = (x: number, z: number) => top + (sOf(x, z) - s0) * k;
+  // Outward normal of each edge (whatever the outline's winding).
+  const outward = (i: number): [number, number] => {
+    const a = poly[i];
+    const c = poly[(i + 1) % poly.length];
+    const len = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
+    let nx = (c[1] - a[1]) / len;
+    let nz = -(c[0] - a[0]) / len;
+    if (pointInPoly((a[0] + c[0]) / 2 + nx * 0.05, (a[1] + c[1]) / 2 + nz * 0.05, poly)) {
+      nx = -nx;
+      nz = -nz;
+    }
+    return [nx, nz];
+  };
+  const normals = poly.map((_, i) => outward(i));
+  // The overhanging outline: each corner pushed out along its mitre.
+  const outer: Pt[] = poly.map((p, i) => {
+    const n1 = normals[(i - 1 + poly.length) % poly.length];
+    const n2 = normals[i];
+    const d = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+    const m = d > 0.2 ? OVER / d : OVER;
+    return [p[0] + (n1[0] + n2[0]) * m, p[1] + (n1[1] + n2[1]) * m];
+  });
+  const up = new THREE.Vector3(-dx * k, 1, -dz * k).normalize();
+  const down = up.clone().negate();
+  const slope = Math.sqrt(1 + k * k);
+  const contour = outer.map((p) => new THREE.Vector2(p[0], p[1]));
+  const soffit = new THREE.Color(0.75, 0.73, 0.68);
+  for (const [i0, i1, i2] of THREE.ShapeUtils.triangulateShape(contour, [])) {
+    const ps = [i0, i1, i2].map((i) => new THREE.Vector3(outer[i][0], yAt(outer[i][0], outer[i][1]), outer[i][1]));
+    const face = new THREE.Vector3().subVectors(ps[1], ps[0]).cross(new THREE.Vector3().subVectors(ps[2], ps[0]));
+    const order = face.y > 0 ? [0, 1, 2] : [0, 2, 1];
+    // Corrugations run down the slope: u across it, v along it.
+    const uv = (p: THREE.Vector3): [number, number] => [(p.x * -dz + p.z * dx) / 1.5, ((sOf(p.x, p.z) - s0) * slope) / 1.5];
+    const top3 = order.map((o) => tin.vert(ps[o], up, ...uv(ps[o]), 1, 0, col));
+    tin.tri(top3[0], top3[1], top3[2]);
+    // The painted underside (seen under the eaves), a few centimetres below.
+    const under = [...order].reverse().map((o) => plain.vert(ps[o].clone().setY(ps[o].y - 0.06), down, ps[o].x / 3, ps[o].z / 3, 0.8, 0, soffit));
+    plain.tri(under[0], under[1], under[2]);
+  }
+  // Walls from the wall tops up to the slope, on every side where it has risen.
+  for (let i = 0; i < poly.length; i += 1) {
+    const a = poly[i];
+    const c = poly[(i + 1) % poly.length];
+    const ya = yAt(a[0], a[1]) - 0.06;
+    const yc = yAt(c[0], c[1]) - 0.06;
+    if (ya - top < 0.03 && yc - top < 0.03) continue;
+    const [nx, nz] = normals[i];
+    const n = new THREE.Vector3(nx, 0, nz);
+    const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    const A0 = new THREE.Vector3(a[0], top, a[1]);
+    const A1 = new THREE.Vector3(a[0], Math.max(top, ya), a[1]);
+    const C1 = new THREE.Vector3(c[0], Math.max(top, yc), c[1]);
+    const C0 = new THREE.Vector3(c[0], top, c[1]);
+    const face = new THREE.Vector3().subVectors(A1, A0).cross(new THREE.Vector3().subVectors(C0, A0));
+    // Front faces wind counter-clockwise seen from outside (as parapet() does).
+    const quad = face.dot(n) > 0 ? [A0, A1, C1, C0] : [C0, C1, A1, A0];
+    const ids = quad.map((p) => plain.vert(p, n, (p === A0 || p === A1 ? 0 : len) / 3, p.y / 3, p.y > top + 0.01 ? 1 : 0.92, 0, wall));
+    plain.quad(ids[0], ids[1], ids[2], ids[3]);
+  }
+}
+
+/** A parapet along the edges whose midpoints pass `keep` (part of a roof that has one). */
+function parapetWhere(g: GeoBuilder, pts: Pt[], top: number, h: number, col: THREE.Color, keep: (x: number, z: number) => boolean): void {
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i];
+    const c = pts[(i + 1) % pts.length];
+    if (!keep((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)) continue;
+    parapet(g, [a, c], top, h, col);
   }
 }
 

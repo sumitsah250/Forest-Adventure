@@ -10,6 +10,8 @@
 //  - The main door is on the wall that faces the nearest path (or where mapped steps meet it);
 //    if it opens into a room, that room becomes the entrance hall. Long corridors get a back door.
 //  - A switchback stair in a room-sized well links the floors of multi-storey buildings.
+//  - A bridge to another building (PlanOpts.upperDoors) gets a doorway in the outside wall of its
+//    floor, clear of partitions and of the stair well, kept clear of furniture like any door.
 //  - Every room gets a doorway (to the corridor, or to the room nearer the entrance), a sign,
 //    lights and furniture for its use (interiors/work.ts, study.ts, living.ts).
 //
@@ -21,7 +23,7 @@
 import * as THREE from 'three';
 import type { GeoBuilder } from '../render/geoBuilder.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
-import { glowSeed, pointInPoly, polyArea, type BuildingData, type Pt } from './geo.ts';
+import { DATA, glowSeed, pointInPoly, polyArea, type BuildingData, type Pt } from './geo.ts';
 import type { CampusGround } from './ground.ts';
 import { Batch, allInteriorMaterials, palette, seeded, type Kit, type Mat, type Room, type Side } from './interiors/kit.ts';
 import { furnishRoom, selfLit } from './interiors/furnish.ts';
@@ -68,6 +70,8 @@ export interface PlanOpts {
   roof: RoofInfo;
   /** Lower is better: how good a spot just outside a wall is for the main door (world x, z). */
   scoreOut: (x: number, z: number) => number;
+  /** Doorways out onto bridges: where a bridge meets this building's wall (world x, z) and on which floor (1 = first floor). */
+  upperDoors?: { x: number; z: number; floor: number; w?: number }[];
 }
 
 export interface DoorSpot { x: number; z: number; y: number; facing: number; doorX: number; doorZ: number }
@@ -104,7 +108,8 @@ interface PRoom {
 /** A doorway in a partition: wall along `axis` on grid line `line`, spanning cells [a, b). */
 interface IDoor { floor: number; axis: 'u' | 'v'; line: number; a: number; b: number; room: number; other: number }
 
-interface XDoor { edge: number; t: number; w: number; h: number; lu: number; lv: number; probe: [number, number] }
+/** A doorway in the outside wall: on the ground floor (front and back doors) or onto a bridge (`floor` > 0). */
+interface XDoor { edge: number; t: number; w: number; h: number; lu: number; lv: number; probe: [number, number]; floor: number }
 
 export interface InteriorPlan {
   b: BuildingData;
@@ -216,7 +221,13 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
   const H = o.storeyH;
   let gmin = Infinity;
   for (const [x, z] of pts) gmin = Math.min(gmin, ground.heightAt(x, z));
-  const pad = ground.padLevel(b) ?? gmin;
+  let pad = ground.padLevel(b) ?? gmin;
+  // Buildings joined by a bridge stand their floors level: on the higher of their platforms.
+  for (const ref of b.floorWith ?? []) {
+    const o = DATA.buildings.find((x) => x.ref === ref);
+    const op = o ? ground.padLevel(o) : undefined;
+    if (op !== undefined) pad = Math.max(pad, op);
+  }
   const F0 = pad + 0.45;
   const top = F0 + levels * H;
   const y0 = Math.min(gmin, pad) - 0.6;
@@ -290,6 +301,8 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
   const steps = Math.round(H / 2 / RISE);
   const flightRun = steps * TREAD;
   let stair: InteriorPlan['stair'] = null;
+  // Where bridges meet the walls (local u, v): the stair well keeps clear of them.
+  const bridgeAt = (o.upperDoors ?? []).map((d) => F.l(d.x, d.z));
   const stairKeys = new Set<string>();
   if (layout === 'corridor' && levels > 1) {
     const need = flightRun + 2.6;
@@ -308,7 +321,8 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
           let ok = true;
           for (let j = jv0; j < jv1 && ok; j += 1) for (let i = iu0; i < iu1 && ok; i += 1) if (!isIn(i, j)) ok = false;
           if (!ok) continue;
-          const score = Math.abs((jv0 + jv1) / 2 - nv / 2) * CELL + span * 4;
+          let score = Math.abs((jv0 + jv1) / 2 - nv / 2) * CELL + span * 4;
+          if (bridgeAt.some(([bu, bv]) => bu > iu0 * CELL - 1.6 && bu < iu1 * CELL + 1.6 && bv > jv0 * CELL - 1.6 && bv < jv1 * CELL + 1.6)) score += 100;
           if (!best || score < best.score) best = { side, k0, k1, iu0, iu1, score };
         }
       }
@@ -429,7 +443,7 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
         // Into a room: it becomes the entrance hall, unless it is a named room (then it keeps its door).
         if (id > 0) score += key && poiKey.has(alias.get(key) ?? key) ? 1 : 2.5;
         if (inStair(probe[0], probe[1])) score += 20;
-        out.push({ x: { edge: i, t, w, h, lu: pu, lv: pv, probe }, score, id, key });
+        out.push({ x: { edge: i, t, w, h, lu: pu, lv: pv, probe, floor: 0 }, score, id, key });
       }
     }
     return out;
@@ -490,6 +504,76 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
     if (drop.size) for (let k = 0; k < id.length; k += 1) if (drop.has(id[k])) id[k] = 0;
   }
 
+  // ---------------------------------------------------------------- doorways onto bridges
+  for (const ud of o.upperDoors ?? []) {
+    const f = ud.floor;
+    if (f < 1 || f >= levels) continue;
+    const [tu, tv] = F.l(ud.x, ud.z);
+    // The wall nearest where the bridge meets the building.
+    let edge = -1;
+    let bestD = Infinity;
+    let bestAt = 0;
+    for (let i = 0; i < lpts.length; i += 1) {
+      const pa = lpts[i];
+      const pb = lpts[(i + 1) % lpts.length];
+      const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+      if (len < 1e-6) continue;
+      const at = Math.max(0, Math.min(len, ((tu - pa[0]) * (pb[0] - pa[0]) + (tv - pa[1]) * (pb[1] - pa[1])) / len));
+      const d = Math.hypot(pa[0] + ((pb[0] - pa[0]) * at) / len - tu, pa[1] + ((pb[1] - pa[1]) * at) / len - tv);
+      if (d < bestD) {
+        bestD = d;
+        edge = i;
+        bestAt = at;
+      }
+    }
+    if (edge < 0 || bestD > 1.5) continue;
+    const pa = lpts[edge];
+    const pb = lpts[(edge + 1) % lpts.length];
+    const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+    const du = (pb[0] - pa[0]) / len;
+    const dv = (pb[1] - pa[1]) / len;
+    let inU = -dv;
+    let inV = du;
+    if (!pointInPoly((pa[0] + pb[0]) / 2 + inU * 0.4, (pa[1] + pb[1]) / 2 + inV * 0.4, lpts)) {
+      inU = -inU;
+      inV = -inV;
+    }
+    const w = ud.w ?? 1.2;
+    const h = Math.max(2.1, Math.min(2.2, H - 0.35));
+    const idF = ids[f];
+    const make = (at: number): XDoor => {
+      const pu = pa[0] + du * at;
+      const pv = pa[1] + dv * at;
+      return { edge, t: at / len, w, h, lu: pu, lv: pv, probe: [pu + inU * 0.6, pv + inV * 0.6], floor: f };
+    };
+    // Along the wall within the bridge's width: one space behind the whole doorway, not the stair well,
+    // and not overlapping another doorway in the same wall.
+    let chosen: XDoor | null = null;
+    for (const shift of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75]) {
+      const at = bestAt + shift;
+      if (at < w / 2 + 0.15 || at > len - w / 2 - 0.15) continue;
+      const d = make(at);
+      if (xdoors.some((x) => x.edge === edge && Math.abs(x.t - d.t) * len < (x.w + w) / 2 + 0.3)) continue;
+      const id = cellId(idF, nu, nv, d.probe[0], d.probe[1]);
+      if (id < 0 || inStair(d.probe[0], d.probe[1])) continue;
+      let ok = true;
+      for (const sd of [-1, -0.5, 0, 0.5, 1]) {
+        for (const dep of [0.35, 0.8, 1.25]) {
+          const qu = d.lu + du * sd * (w / 2 - 0.12) + inU * dep;
+          const qv = d.lv + dv * sd * (w / 2 - 0.12) + inV * dep;
+          if (cellId(idF, nu, nv, qu, qv) !== id || inStair(qu, qv)) ok = false;
+        }
+      }
+      if (ok) {
+        chosen = d;
+        break;
+      }
+    }
+    // Nothing quite clear: open it where the bridge is anyway (the space behind still has its own door).
+    if (!chosen && bestAt > w / 2 + 0.15 && bestAt < len - w / 2 - 0.15) chosen = make(bestAt);
+    if (chosen) xdoors.push(chosen);
+  }
+
   // ---------------------------------------------------------------- doors between spaces
   const doors: IDoor[] = [];
   for (let f = 0; f < levels; f += 1) doors.push(...connect(ids[f], nu, nv, f));
@@ -543,7 +627,7 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
           sign = { u: cc.u, v: cc.v, nu: nu2, nv: nv2 };
         }
       }
-      if (withXDoors && f === 0) for (const x of xdoors) if (mask(Math.floor(x.probe[0] / CELL), Math.floor(x.probe[1] / CELL))) ds.push({ u: x.lu, v: x.lv });
+      if (withXDoors) for (const x of xdoors) if (x.floor === f && mask(Math.floor(x.probe[0] / CELL), Math.floor(x.probe[1] / CELL))) ds.push({ u: x.lu, v: x.lv });
       rooms.push({ id: rid, floor: f, spec, rect, doors: ds, front: frontOf(rect, ds), sign });
     };
     for (const r of present) add(r, specs.get(r)!, (i, j) => cellId2(id, nu, nv, i, j) === r, true);
@@ -778,14 +862,18 @@ export function buildShell(
     const inward = new THREE.Vector3(-nx, 0, -nz);
     const bays = Math.max(1, Math.round(len / p.bay));
     // Pieces along the edge: [t0, t1, bottom, top?]. A doorway leaves a gap up to its head; the
-    // strip over it to the first floor is its own piece, so the floors above get real windows.
+    // strip over it to the next floor is its own piece, so the floors above get real windows. A
+    // doorway onto a bridge stands on its floor: the storeys under it are a piece of their own.
     const pieces: [number, number, number, number?][] = [];
     let at = 0;
     for (const d of p.xdoors.filter((x) => x.edge === i).sort((x, y) => x.t - y.t)) {
       const t0 = Math.max(at, d.t - d.w / 2 / len);
       const t1 = Math.min(1, d.t + d.w / 2 / len);
-      pieces.push([at, t0, F0], [t0, t1, F0 + d.h, F0 + H]);
-      if (levels > 1) pieces.push([t0, t1, F0 + H]);
+      const yd = F0 + d.floor * H;
+      pieces.push([at, t0, F0]);
+      if (d.floor > 0) pieces.push([t0, t1, F0, yd]);
+      pieces.push([t0, t1, yd + d.h, yd + H]);
+      if (d.floor + 1 < levels) pieces.push([t0, t1, yd + H]);
       at = t1;
     }
     pieces.push([at, 1, F0]);
@@ -855,10 +943,11 @@ export function buildShell(
     // Door reveals (wall thickness) round each opening.
     for (const d of p.xdoors.filter((x) => x.edge === i)) {
       const ry2 = Math.atan2(-dz, dx);
+      const yd = F0 + d.floor * H;
       for (const t of [d.t - d.w / 2 / len, d.t + d.w / 2 / len]) {
-        shell.box('frame', 0.12, d.h, EXT + 0.04, a[0] + dx * t - (nx * EXT) / 2, F0 + d.h / 2, a[1] + dz * t - (nz * EXT) / 2, ry2);
+        shell.box('frame', 0.12, d.h, EXT + 0.04, a[0] + dx * t - (nx * EXT) / 2, yd + d.h / 2, a[1] + dz * t - (nz * EXT) / 2, ry2);
       }
-      shell.box('frame', d.w + 0.24, 0.12, EXT + 0.04, a[0] + dx * d.t - (nx * EXT) / 2, F0 + d.h - 0.06, a[1] + dz * d.t - (nz * EXT) / 2, ry2);
+      shell.box('frame', d.w + 0.24, 0.12, EXT + 0.04, a[0] + dx * d.t - (nx * EXT) / 2, yd + d.h - 0.06, a[1] + dz * d.t - (nz * EXT) / 2, ry2);
     }
     // Plinth below the floor.
     const P0 = new THREE.Vector3(a[0] + nx * 0.06, y0, a[1] + nz * 0.06);
@@ -945,7 +1034,7 @@ export function buildShell(
     const [dwx, dwz] = F.w(d.lu, d.lv);
     return { x: dwx + nx * out, z: dwz + nz * out, y: ground.heightAt(dwx + nx * out, dwz + nz * out), facing: Math.atan2(nx, nz), doorX: dwx, doorZ: dwz };
   };
-  return { floor: F0, top, entrance: spot(p.xdoors[0], 2.6), extra: p.xdoors.slice(1).map((d) => spot(d, 2.4)) };
+  return { floor: F0, top, entrance: spot(p.xdoors[0], 2.6), extra: p.xdoors.slice(1).filter((d) => d.floor === 0).map((d) => spot(d, 2.4)) };
 }
 
 // ==================================================================== contents (streamed)

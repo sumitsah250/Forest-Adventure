@@ -2,7 +2,7 @@
 // amount of 2D geometry the world builder needs. Coordinates: +x east, +z south, metres.
 
 import raw from './campusData.json';
-import { BUILDING_OVERRIDES } from './buildingOverrides.ts';
+import { BUILDING_OVERRIDES, BUILDING_REPLACEMENTS } from './buildingOverrides.ts';
 
 export type Pt = [number, number];
 
@@ -24,9 +24,20 @@ export interface BuildingData {
   roofRise?: number;
   /** Taller wings standing over part of the footprint: their outline and wall-top height above the floor. */
   parts?: { pts: Pt[]; height: number }[];
-  /** Pitched roofs: gable (ridge to the ends) or hip, and a point on an off-centre ridge (x, z). */
-  roofForm?: 'gable' | 'hip';
+  /**
+   * Pitched roofs: gable (ridge to the ends) or hip, and a point on an off-centre ridge (x, z). A shed
+   * roof is one slope (roofRise from the low eaves to the high side), `roofRidge` a point on its high side.
+   */
+  roofForm?: 'gable' | 'hip' | 'shed';
   roofRidge?: Pt;
+  /** Shed roofs: the outline the slope covers when it is not the whole footprint (the rest has a flat roof). */
+  roofPts?: Pt[];
+  /** A name for buildingOverrides.ts BRIDGES to join by. */
+  ref?: string;
+  /** Buildings (refs) whose floors this one's are level with (a bridge joins them): the higher platform wins. */
+  floorWith?: string[];
+  /** Doorways out onto bridges (interior.ts PlanOpts.upperDoors). */
+  upperDoors?: { x: number; z: number; floor: number; w?: number }[];
   /** false: no walkable interior (every campus building has one otherwise; buildingOverrides.ts). */
   enterable?: boolean;
   /** What the building is for, when its name doesn't say (interiors/program.ts Use). */
@@ -80,6 +91,11 @@ export interface CampusData {
 }
 
 export const DATA = raw as unknown as CampusData;
+// Outlines the map has as one building that are really several (buildingOverrides.ts).
+DATA.buildings = DATA.buildings.flatMap((b) => {
+  const r = b.name ? BUILDING_REPLACEMENTS[b.name] : undefined;
+  return r ? r.map((x) => ({ ...x, pts: x.pts.map(([px, pz]) => [px, pz] as Pt) })) : [b];
+});
 DATA.buildings = clearRoads(dedupeBuildings(DATA.buildings)).filter(
   // A water tank mapped as a building too: the tank model (world.ts waterTower) stands there instead.
   (b) => !(Math.abs(polyArea(b.pts)) < 150 && DATA.points.some((p) => p.kind === 'watertower' && pointInPoly(p.x, p.z, b.pts))),
