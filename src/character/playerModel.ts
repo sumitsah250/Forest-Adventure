@@ -1,6 +1,7 @@
-// Skinned glTF characters (public/assets/models/player/): the player's own body
-// (survivor.glb, built by scripts/build-player-model.mjs) and any story character
-// whose outfit names a model (`outfit.model`, e.g. Sumit: sumit_character.glb).
+// Skinned glTF characters (public/assets/models/player/, public/assets/models/npc/): the
+// player's own body (survivor.glb, built by scripts/build-player-model.mjs) and anyone
+// whose outfit names a model (`outfit.model`): Sumit (sumit_character.glb) and the five
+// campus NPC bodies (scripts/build-npc-models.mjs).
 // A model's own Idle / Walk / Run / Jump clips, when it has them, play while the
 // player moves empty-handed; the game's procedural animator (the same one every
 // other humanoid uses) drives everything else, and all of a model without clips.
@@ -28,6 +29,11 @@ import { characterLit } from './characterLight.ts';
 const MODEL_URLS: Record<CharacterModel, string> = {
   player: 'models/player/survivor.glb',
   sumit: 'models/player/sumit_character.glb',
+  woman01: 'models/npc/woman01.glb',
+  amber: 'models/npc/amber.glb',
+  matt: 'models/npc/matt.glb',
+  megane: 'models/npc/megane.glb',
+  character5: 'models/npc/character5.glb',
 };
 
 /** Limb segments straightened to point down: bone -> the child joint it reaches. */

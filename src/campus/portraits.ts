@@ -45,8 +45,12 @@ export class Portraits {
     key.position.set(-1.2, 1.6, 2.4);
     scene.add(key);
     const camera = new THREE.PerspectiveCamera(22, 1, 0.1, 10);
-    camera.position.set(0.16, 1.7, 1.38);
-    camera.lookAt(0, 1.655, 0);
+    /** Frames the face: the camera sits level with the eyes, a little above the head joint (bodies differ in height). */
+    const frame = (rig: Humanoid) => {
+      const head = rig.joints.head[1];
+      camera.position.set(0.16, head + 0.1, 1.38);
+      camera.lookAt(0, head + 0.055, 0);
+    };
     const target = new THREE.WebGLRenderTarget(SIZE, SIZE);
     const pixels = new Uint8Array(SIZE * SIZE * 4);
     const big = document.createElement('canvas');
@@ -68,6 +72,7 @@ export class Portraits {
         try {
           const rig = outfit ? createCharacter(outfit) : make!();
           if (extras) dressExtras(rig, extras);
+          frame(rig);
           scene.add(rig.root);
           r.setRenderTarget(target);
           r.clear();

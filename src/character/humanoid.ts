@@ -91,7 +91,16 @@ export interface Outfit {
 }
 
 /** Skinned glTF character models (see src/character/playerModel.ts). */
-export type CharacterModel = 'player' | 'sumit';
+export type CharacterModel = 'player' | 'sumit' | NpcModel;
+
+/**
+ * The five realistic bodies every campus NPC wears (public/assets/models/npc/, built from art-source/
+ * by scripts/build-npc-models.mjs): woman01 (crop top, black jacket, cargo trousers), amber (leather
+ * jacket, crop top, jeans), matt (pale blue shirt, jeans), megane (white top, black trousers),
+ * character5 (green jacket over a white T-shirt, boots).
+ */
+export type NpcModel = 'woman01' | 'amber' | 'matt' | 'megane' | 'character5';
+export const NPC_MODELS: readonly NpcModel[] = ['woman01', 'amber', 'matt', 'megane', 'character5'];
 
 export const RANGER: Outfit = {
   id: 'ranger', skin: '#b98a70', hair: '#3a2a1e',

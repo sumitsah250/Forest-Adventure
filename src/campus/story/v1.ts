@@ -8,14 +8,14 @@ import type { MissionDef, NpcDef } from './types.ts';
 export const NPCS: NpcDef[] = [
   {
     id: 'asha', name: 'Asha Gurung', role: 'Final-year Computer · runs MITRA',
-    outfit: { ...base, id: 'bw-asha', skin: '#b58262', hair: '#120e0c', top: '#3d6b8a', topPattern: 'knit', trousers: '#2a3140', trouserPattern: 'denim', boots: '#ecebe6', headwear: 'none', backpack: '#6a2a3a', female: true, hairStyle: 'ponytail' },
+    outfit: { ...base, id: 'bw-asha', model: 'amber', skin: '#b58262', hair: '#120e0c', top: '#3d6b8a', topPattern: 'knit', trousers: '#2a3140', trouserPattern: 'denim', boots: '#ecebe6', headwear: 'none', backpack: '#6a2a3a', female: true, hairStyle: 'ponytail' },
     at: { building: 'Research and Innovation Centre (RIC)' },
   },
   { id: 'adhikari', name: 'Ramanuj Dhungana', role: 'Head of Department · Mechanical & Automobile', outfit: STAFF.sweater, at: { building: 'Automobile Workshop II' } },
   { id: 'karki', name: 'Bhriju Raj Bhattarai', role: 'Head of Department · Electrical', outfit: STAFF.suitNavy, at: { building: 'Power House' } },
   {
     id: 'dai', name: 'Krishna Dai', role: 'Cafeteria',
-    outfit: { ...base, id: 'bw-dai', skin: '#9c6a4c', hair: '#3a3530', top: '#e8e2d2', topPattern: 'canvas', trousers: '#3a3c40', trouserPattern: 'twill', boots: '#1a1410', headwear: 'cap', headwearColor: '#7a2a2a', backpack: null, beard: true },
+    outfit: { ...base, id: 'bw-dai', model: 'character5', skin: '#9c6a4c', hair: '#3a3530', top: '#e8e2d2', topPattern: 'canvas', trousers: '#3a3c40', trouserPattern: 'twill', boots: '#1a1410', headwear: 'cap', headwearColor: '#7a2a2a', backpack: null, beard: true },
     at: { point: 'Cafeteria' },
   },
   { id: 'shrestha', name: 'Subhash Sapkota Chhetri', role: 'Head of Department · Civil', outfit: STAFF.suitGrey, at: { building: 'Department of Civil Engineering' } },
@@ -24,7 +24,7 @@ export const NPCS: NpcDef[] = [
   { id: 'thapa', name: 'Hom Nath Tiwari', role: 'Head of Department · Electronics & Computer', outfit: STAFF.suitGrey, at: { building: 'Department of Electronics and Computer Engineering' } },
   {
     id: 'guard', name: 'Bahadur Dai', role: 'Night guard',
-    outfit: { ...base, id: 'bw-guard', skin: '#a77352', hair: '#1a1410', top: '#2f3f2f', topPattern: 'canvas', trousers: '#2f3a2f', trouserPattern: 'twill', boots: '#121212', headwear: 'cap', headwearColor: '#1d2b1d', backpack: null, uniform: true },
+    outfit: { ...base, id: 'bw-guard', model: 'character5', skin: '#a77352', hair: '#1a1410', top: '#2f3f2f', topPattern: 'canvas', trousers: '#2f3a2f', trouserPattern: 'twill', boots: '#121212', headwear: 'cap', headwearColor: '#1d2b1d', backpack: null, uniform: true },
     at: { building: 'Hostel Guard Room' },
   },
   { id: 'chief', name: 'Dr. Gopal Prasad Ghimire', role: 'Campus Chief · IOE Pashchimanchal Campus', outfit: STAFF.suitBrown, at: { point: 'WRC Auditorium' } },

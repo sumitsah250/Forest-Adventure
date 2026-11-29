@@ -24,14 +24,17 @@ export const CAST: Record<string, CastDef> = {
 
 const npc = (id: string, outfit: NpcDef['outfit'], at: NpcDef['at']): NpcDef => ({ id, name: CAST[id].name, role: CAST[id].role, outfit, at });
 
-/** The people who stand in the world, at their usual posts. A `talk` step with `at` moves one for a mission. */
+/**
+ * The people who stand in the world, at their usual posts. A `talk` step with `at` moves one for a mission.
+ * Sumit wears his own model; everyone else one of the five campus bodies (`model`).
+ */
 export const NPCS: NpcDef[] = [
-  npc('asha', { ...base, id: 'bw-asha', skin: '#b58262', hair: '#120e0c', top: '#3d6b8a', topPattern: 'knit', trousers: '#2a3140', trouserPattern: 'denim', boots: '#ecebe6', headwear: 'none', backpack: '#6a2a3a', female: true, hairStyle: 'ponytail' }, { building: 'Research and Innovation Centre (RIC)' }),
+  npc('asha', { ...base, id: 'bw-asha', model: 'amber', skin: '#b58262', hair: '#120e0c', top: '#3d6b8a', topPattern: 'knit', trousers: '#2a3140', trouserPattern: 'denim', boots: '#ecebe6', headwear: 'none', backpack: '#6a2a3a', female: true, hairStyle: 'ponytail' }, { building: 'Research and Innovation Centre (RIC)' }),
   // Sumit wears his own model (sumit_character.glb: navy check suit, open white collar, beard); the outfit is its stand-in.
   npc('sumit', { ...base, id: 'v2-sumit', model: 'sumit', skin: '#a97b63', hair: '#261c16', top: '#2a3550', topPattern: 'check', trousers: '#2a3550', trouserPattern: 'check', boots: '#0e0e0f', headwear: 'none', backpack: null, beard: true, suit: true }, { point: 'Administration Block' }),
-  npc('raju', { ...base, id: 'v2-raju', skin: '#b07a58', hair: '#16110d', top: '#8d9299', topPattern: 'knit', trousers: '#2c3646', trouserPattern: 'denim', boots: '#e4e2dc', headwear: 'none', backpack: null, hairStyle: 'textured' }, { building: 'Table Tennis' }),
-  npc('krishna', { ...base, id: 'bw-dai', skin: '#9c6a4c', hair: '#3a3530', top: '#e8e2d2', topPattern: 'canvas', trousers: '#3a3c40', trouserPattern: 'twill', boots: '#1a1410', headwear: 'cap', headwearColor: '#7a2a2a', backpack: null, beard: true }, { point: 'Cafeteria', outside: 'wall' }),
-  npc('bahadur', { ...base, id: 'bw-guard', skin: '#a77352', hair: '#1a1410', top: '#2f3f2f', topPattern: 'canvas', trousers: '#2f3a2f', trouserPattern: 'twill', boots: '#121212', headwear: 'cap', headwearColor: '#1d2b1d', backpack: null, uniform: true }, { building: 'Hostel Guard Room' }),
+  npc('raju', { ...base, id: 'v2-raju', model: 'matt', skin: '#b07a58', hair: '#16110d', top: '#8d9299', topPattern: 'knit', trousers: '#2c3646', trouserPattern: 'denim', boots: '#e4e2dc', headwear: 'none', backpack: null, hairStyle: 'textured' }, { building: 'Table Tennis' }),
+  npc('krishna', { ...base, id: 'bw-dai', model: 'character5', skin: '#9c6a4c', hair: '#3a3530', top: '#e8e2d2', topPattern: 'canvas', trousers: '#3a3c40', trouserPattern: 'twill', boots: '#1a1410', headwear: 'cap', headwearColor: '#7a2a2a', backpack: null, beard: true }, { point: 'Cafeteria', outside: 'wall' }),
+  npc('bahadur', { ...base, id: 'bw-guard', model: 'character5', skin: '#a77352', hair: '#1a1410', top: '#2f3f2f', topPattern: 'canvas', trousers: '#2f3a2f', trouserPattern: 'twill', boots: '#121212', headwear: 'cap', headwearColor: '#1d2b1d', backpack: null, uniform: true }, { building: 'Hostel Guard Room' }),
   npc('dhungana', STAFF.sweater, { building: 'Automobile Workshop II' }),
   npc('bhattarai', STAFF.suitNavy, { building: 'Power House' }),
   npc('chhetri', STAFF.suitGrey, { building: 'Department of Civil Engineering' }),
