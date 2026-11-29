@@ -17,6 +17,7 @@
     "test:smoke": "node scripts/smoke-test.mjs",
     "campus:data": "node scripts/build-campus-data.mjs",
     "campus:scan": "node --max-old-space-size=8192 scripts/build-campus-scan.mjs",
+    "trees": "node --max-old-space-size=6144 scripts/build-trees.mjs",
     "icons": "node scripts/build-icons.mjs",
     "trailer": "node scripts/capture-trailer.mjs"
   },

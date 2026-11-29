@@ -1,0 +1,185 @@
+{
+ "trees": {
+  "searsia_l": {
+   "height": 3.21,
+   "crownRadius": 2.48,
+   "trunkRadius": 0.565,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "searsia_l|0|searsia_burchellii",
+       "kind": "wood",
+       "tex": "searsia_burchellii",
+       "tris": 1267
+      },
+      {
+       "mesh": "searsia_l|0|leaves",
+       "kind": "leaf",
+       "tris": 1064
+      }
+     ],
+     "cards": 532,
+     "tris": 2331
+    },
+    {
+     "parts": [
+      {
+       "mesh": "searsia_l|1|searsia_burchellii",
+       "kind": "wood",
+       "tex": "searsia_burchellii",
+       "tris": 428
+      },
+      {
+       "mesh": "searsia_l|1|leaves",
+       "kind": "leaf",
+       "tris": 256
+      }
+     ],
+     "cards": 128,
+     "tris": 684
+    },
+    {
+     "parts": [
+      {
+       "mesh": "searsia_l|2|searsia_burchellii",
+       "kind": "wood",
+       "tex": "searsia_burchellii",
+       "tris": 110
+      },
+      {
+       "mesh": "searsia_l|2|leaves",
+       "kind": "leaf",
+       "tris": 80
+      }
+     ],
+     "cards": 40,
+     "tris": 190
+    }
+   ]
+  },
+  "searsia_m": {
+   "height": 2.559,
+   "crownRadius": 1.532,
+   "trunkRadius": 0.376,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "searsia_m|0|searsia_burchellii",
+       "kind": "wood",
+       "tex": "searsia_burchellii",
+       "tris": 1410
+      },
+      {
+       "mesh": "searsia_m|0|leaves",
+       "kind": "leaf",
+       "tris": 658
+      }
+     ],
+     "cards": 329,
+     "tris": 2068
+    },
+    {
+     "parts": [
+      {
+       "mesh": "searsia_m|1|searsia_burchellii",
+       "kind": "wood",
+       "tex": "searsia_burchellii",
+       "tris": 351
+      },
+      {
+       "mesh": "searsia_m|1|leaves",
+       "kind": "leaf",
+       "tris": 158
+      }
+     ],
+     "cards": 79,
+     "tris": 509
+    },
+    {
+     "parts": [
+      {
+       "mesh": "searsia_m|2|searsia_burchellii",
+       "kind": "wood",
+       "tex": "searsia_burchellii",
+       "tris": 116
+      },
+      {
+       "mesh": "searsia_m|2|leaves",
+       "kind": "leaf",
+       "tris": 50
+      }
+     ],
+     "cards": 25,
+     "tris": 166
+    }
+   ]
+  },
+  "searsia_s": {
+   "height": 1.898,
+   "crownRadius": 0.851,
+   "trunkRadius": 0.255,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "searsia_s|0|searsia_burchellii",
+       "kind": "wood",
+       "tex": "searsia_burchellii",
+       "tris": 1519
+      },
+      {
+       "mesh": "searsia_s|0|leaves",
+       "kind": "leaf",
+       "tris": 120
+      }
+     ],
+     "cards": 60,
+     "tris": 1639
+    },
+    {
+     "parts": [
+      {
+       "mesh": "searsia_s|1|searsia_burchellii",
+       "kind": "wood",
+       "tex": "searsia_burchellii",
+       "tris": 437
+      },
+      {
+       "mesh": "searsia_s|1|leaves",
+       "kind": "leaf",
+       "tris": 48
+      }
+     ],
+     "cards": 24,
+     "tris": 485
+    },
+    {
+     "parts": [
+      {
+       "mesh": "searsia_s|2|searsia_burchellii",
+       "kind": "wood",
+       "tex": "searsia_burchellii",
+       "tris": 99
+      },
+      {
+       "mesh": "searsia_s|2|leaves",
+       "kind": "leaf",
+       "tris": 32
+      }
+     ],
+     "cards": 16,
+     "tris": 131
+    }
+   ]
+  }
+ },
+ "wood": {
+  "searsia_burchellii": {
+   "size": 512
+  }
+ },
+ "atlas": 1024,
+ "grid": 4
+}

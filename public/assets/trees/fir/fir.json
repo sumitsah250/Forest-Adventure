@@ -1,0 +1,185 @@
+{
+ "trees": {
+  "fir_a": {
+   "height": 8.734,
+   "crownRadius": 1.912,
+   "trunkRadius": 0.037,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "fir_a|0|bark",
+       "kind": "wood",
+       "tex": "bark",
+       "tris": 2343
+      },
+      {
+       "mesh": "fir_a|0|leaves",
+       "kind": "leaf",
+       "tris": 1294
+      }
+     ],
+     "cards": 647,
+     "tris": 3637
+    },
+    {
+     "parts": [
+      {
+       "mesh": "fir_a|1|bark",
+       "kind": "wood",
+       "tex": "bark",
+       "tris": 371
+      },
+      {
+       "mesh": "fir_a|1|leaves",
+       "kind": "leaf",
+       "tris": 356
+      }
+     ],
+     "cards": 178,
+     "tris": 727
+    },
+    {
+     "parts": [
+      {
+       "mesh": "fir_a|2|bark",
+       "kind": "wood",
+       "tex": "bark",
+       "tris": 82
+      },
+      {
+       "mesh": "fir_a|2|leaves",
+       "kind": "leaf",
+       "tris": 118
+      }
+     ],
+     "cards": 59,
+     "tris": 200
+    }
+   ]
+  },
+  "fir_b": {
+   "height": 7.674,
+   "crownRadius": 1.428,
+   "trunkRadius": 0.037,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "fir_b|0|bark",
+       "kind": "wood",
+       "tex": "bark",
+       "tris": 1797
+      },
+      {
+       "mesh": "fir_b|0|leaves",
+       "kind": "leaf",
+       "tris": 798
+      }
+     ],
+     "cards": 399,
+     "tris": 2595
+    },
+    {
+     "parts": [
+      {
+       "mesh": "fir_b|1|bark",
+       "kind": "wood",
+       "tex": "bark",
+       "tris": 449
+      },
+      {
+       "mesh": "fir_b|1|leaves",
+       "kind": "leaf",
+       "tris": 220
+      }
+     ],
+     "cards": 110,
+     "tris": 669
+    },
+    {
+     "parts": [
+      {
+       "mesh": "fir_b|2|bark",
+       "kind": "wood",
+       "tex": "bark",
+       "tris": 120
+      },
+      {
+       "mesh": "fir_b|2|leaves",
+       "kind": "leaf",
+       "tris": 74
+      }
+     ],
+     "cards": 37,
+     "tris": 194
+    }
+   ]
+  },
+  "fir_c": {
+   "height": 5.751,
+   "crownRadius": 1.471,
+   "trunkRadius": 0.159,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "fir_c|0|bark",
+       "kind": "wood",
+       "tex": "bark",
+       "tris": 1800
+      },
+      {
+       "mesh": "fir_c|0|leaves",
+       "kind": "leaf",
+       "tris": 810
+      }
+     ],
+     "cards": 405,
+     "tris": 2610
+    },
+    {
+     "parts": [
+      {
+       "mesh": "fir_c|1|bark",
+       "kind": "wood",
+       "tex": "bark",
+       "tris": 450
+      },
+      {
+       "mesh": "fir_c|1|leaves",
+       "kind": "leaf",
+       "tris": 222
+      }
+     ],
+     "cards": 111,
+     "tris": 672
+    },
+    {
+     "parts": [
+      {
+       "mesh": "fir_c|2|bark",
+       "kind": "wood",
+       "tex": "bark",
+       "tris": 117
+      },
+      {
+       "mesh": "fir_c|2|leaves",
+       "kind": "leaf",
+       "tris": 74
+      }
+     ],
+     "cards": 37,
+     "tris": 191
+    }
+   ]
+  }
+ },
+ "wood": {
+  "bark": {
+   "size": 512
+  }
+ },
+ "atlas": 2048,
+ "grid": 4
+}

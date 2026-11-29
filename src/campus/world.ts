@@ -12,9 +12,7 @@ import { PROP_FRONT, PropField, hasProp, loadProps, placeAt, setPropGlow, type P
 import { surfaceOf, worldTex, type Surface, type WorldLayer, type WorldTexOptions } from '../render/worldTex.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
 import type { GraphicsPreset } from '../core/settings.ts';
-import type { FoliageAtlas } from '../render/foliageAtlas.ts';
-import { broadleaf, bush, pine, type PlantModel, type TreeLod } from '../world/treeGen.ts';
-import { barkMaterial, foliageDepthMaterial, foliageMaterial } from '../render/foliageMaterial.ts';
+import { loadCampusTrees, type TreeModel } from './treeModels.ts';
 import { mulberry32, range, hash2 } from '../world/rng.ts';
 import { signTexture } from '../world/build.ts';
 import {
@@ -317,9 +315,8 @@ export interface WorldOptions {
   ground: CampusGround;
   physics: PhysicsWorld;
   preset: GraphicsPreset;
-  atlas: FoliageAtlas;
-  barkBroad: { map: THREE.Texture; normalMap: THREE.Texture; roughnessMap: THREE.Texture };
-  barkPine: { map: THREE.Texture; normalMap: THREE.Texture; roughnessMap: THREE.Texture };
+  /** Texture anisotropy for the trees (the renderer's, capped). */
+  aniso: number;
   progress: (f: number, label: string) => void;
 }
 
@@ -342,6 +339,10 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const { ground, physics, preset } = o;
   const group = new THREE.Group();
   group.name = 'campus';
+  // The tree and bush models load while the rest is built (planted below). The no-op catch keeps an early
+  // failure from reporting as unhandled; awaiting the promise still throws it.
+  const treesLoading = loadCampusTrees(o.aniso ?? 4);
+  treesLoading.catch(() => {});
 
   // ------------------------------------------------------------------ surfaces
   // Poly Haven surfaces (CC0, scripts/build-textures.mjs): asphalt and pavers on the ground, plaster,
@@ -703,7 +704,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   // ------------------------------------------------------------------ trees
   o.progress(0.65, 'Planting trees');
   const crowns: { x: number; z: number; r: number }[] = [];
-  const updateTrees = plantTrees(group, o, ground, physics, crowns);
+  const updateTrees = plantTrees(group, o, ground, physics, await treesLoading, crowns);
   // Leaf litter under them, into the bare-ground mask.
   paintLeaves(earthMask.image.data as Uint8Array, maskSize, crowns);
   earthMask.needsUpdate = true;
@@ -3272,34 +3273,62 @@ function mainGate(group: THREE.Group, kit: Kit, ground: CampusGround, physics: P
 // ==================================================================== trees
 
 /**
- * Trees and shrubs, instanced per model part. Each frame only the instances the camera can see are drawn: every tree
- * within shadow range (so trees behind the camera still cast shadows into view) at full detail, and beyond that the
- * ones inside the view at the low level of detail, which shares the silhouette. Returns the per-frame update.
+ * The campus plants, from the Poly Haven models (scripts/build-trees.mjs, loaded by treeModels.ts), with how
+ * common each is within its kind: broadleaf shade trees (the island trees), young firs, small trees (Searsia
+ * burchellii) and garden bushes (Searsia lucida and the small burchellii).
  */
-/** Plants the campus trees and shrubs; `crowns` gets each tree's position and crown radius (for the leaf litter under it). */
-function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, physics: PhysicsWorld, crowns: { x: number; z: number; r: number }[] = []): (camera: THREE.Camera) => void {
-  const { atlas, preset } = o;
-  const r = atlas.regions;
-  const variants = (lod: TreeLod): PlantModel[] => [
-    broadleaf(411, 11, r.leafA, lod),
-    broadleaf(412, 14, r.leafB, lod),
-    broadleaf(413, 9, r.leafA, lod),
-    broadleaf(414, 16, r.leafB, lod),
-    broadleaf(415, 12, r.leafA, lod),
-    pine(311, atlas, 17, lod),
-    pine(312, atlas, 21, lod),
-  ];
-  const models = variants(preset.terrainLow ? 'low' : 'mid');
-  const farModels = variants('low');
-  const bushes: PlantModel[] = [bush(431, r.leafA, 1.5), bush(432, r.leafB, 1.1), bush(433, r.leafA, 1.9)];
-  const leafMat = foliageMaterial({ map: atlas.texture, name: 'campus-leaves', windScale: 0.3, translucency: 0.5, roughness: 0.7 });
-  const leafDepth = foliageDepthMaterial(atlas.texture, 0.42, 0.3);
-  const barkB = barkMaterial(o.barkBroad.map, o.barkBroad.normalMap, o.barkBroad.roughnessMap, 0.3, 'campus-bark', 0.4);
-  const barkP = barkMaterial(o.barkPine.map, o.barkPine.normalMap, o.barkPine.roughnessMap, 0.22, 'campus-bark-pine', 0.3);
+const PLANTS = {
+  broad: [['island01', 0.5], ['island02', 0.32], ['island03', 0.18]],
+  conifer: [['fir_a', 0.4], ['fir_b', 0.35], ['fir_c', 0.25]],
+  small: [['searsia_l', 0.55], ['searsia_m', 0.45]],
+  bush: [['lucida_a', 0.3], ['lucida_b', 0.3], ['lucida_d', 0.2], ['searsia_s', 0.2]],
+} as const;
+type PlantKind = keyof typeof PLANTS;
+/** Scale limits per kind (the models stand 1.4 to 8.7 m): beyond them the leaves would look too big or too small. */
+const PLANT_SCALE: Record<PlantKind, [number, number]> = { broad: [0.9, 3.2], conifer: [0.8, 2.6], small: [0.7, 1.7], bush: [0.65, 1.2] };
+/** Largest trunk collision radius (m, at scale 1): multi-stemmed bases spread wider than one trunk. Bushes: none. */
+const TRUNK_CAP: Record<PlantKind, number> = { broad: 0.24, conifer: 0.07, small: 0.09, bush: 0 };
+
+/**
+ * Plants the campus trees and bushes, instanced per model part. Each model has three levels of detail; each
+ * frame only the instances the camera can use are drawn: the full model close by, the middle level out to shadow
+ * range (both for every instance there, so trees behind the camera still cast shadows into view), and beyond
+ * that the light level for the instances inside the view. `crowns` gets each tree's position and crown radius
+ * (for the leaf litter under it). Returns the per-frame update.
+ */
+function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, physics: PhysicsWorld, kit: Map<string, TreeModel>, crowns: { x: number; z: number; r: number }[] = []): (camera: THREE.Camera) => void {
+  const { preset } = o;
+  const models: { model: TreeModel; kind: PlantKind }[] = [];
+  const index = new Map<string, number>();
+  for (const kind of Object.keys(PLANTS) as PlantKind[]) {
+    for (const [id] of PLANTS[kind]) {
+      const model = kit.get(id);
+      if (!model) continue;
+      index.set(id, models.length);
+      models.push({ model, kind });
+    }
+  }
 
   const rng = mulberry32(1987);
-  const trees: { x: number; z: number; m: number; s: number }[] = [];
-  const shrubs: { x: number; z: number; m: number; s: number }[] = [];
+  type Plant = { x: number; z: number; m: number; s: number };
+  /** A model of this kind (by how common each is) and the scale that makes it about `h` metres tall. */
+  const choose = (kind: PlantKind, h: number): { m: number; s: number } => {
+    const list = PLANTS[kind].filter(([id]) => index.has(id));
+    let r = rng() * list.reduce((sum, [, w]) => sum + w, 0);
+    let id: string = list[list.length - 1][0];
+    for (const [k, w] of list) {
+      r -= w;
+      if (r <= 0) {
+        id = k;
+        break;
+      }
+    }
+    const m = index.get(id)!;
+    const [lo, hi] = PLANT_SCALE[kind];
+    return { m, s: Math.min(hi, Math.max(lo, h / models[m].model.height)) };
+  };
+  const trees: Plant[] = [];
+  const shrubs: Plant[] = [];
   const garden = tccGarden(ground);
   const clear = (x: number, z: number, rad: number) => {
     // Nothing planted in TCC Park's garden (its bench, plants and stepping stones).
@@ -3310,7 +3339,6 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
     }
     return true;
   };
-  const broad = () => Math.floor(rng() * 5);
   // Where the drone surveyed, the trees are the ones it saw (DATA.trees: crown position and height);
   // the planting below fills in only beyond the survey.
   const scan = scanGround();
@@ -3319,7 +3347,6 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
     const i = Math.round(x + WORLD_HALF), j = Math.round(z + WORLD_HALF);
     return i >= 0 && j >= 0 && i < scan.n && j < scan.n && scan.surface[j * scan.n + i] !== 0;
   };
-  const MODEL_H = [11, 14, 9, 16, 12, 17, 21];
   // The survey sees crowns: one over a path, road or roof belongs to a trunk standing beside it,
   // not in the walkway (where the player and Kalki ran into it). Footpaths are classed as paving
   // like the yards (where trees do stand), so they are tested against their own lines, paved at
@@ -3353,14 +3380,12 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
       }
       if (!found) continue;
     }
-    // The broadleaf model nearest in height, scaled to the surveyed height; a tall narrow crown is a pine.
-    let m = 0;
-    for (let k = 1; k < 5; k += 1) if (Math.abs(MODEL_H[k] - h) < Math.abs(MODEL_H[m] - h)) m = k;
-    if (h > 15 && rng() < 0.35) m = h > 19 ? 6 : 5;
-    trees.push({ x, z, m, s: Math.min(1.6, Math.max(0.35, h / MODEL_H[m])) });
+    // Low crowns are small trees; a tall one is sometimes a fir; the rest are broadleaf, scaled to the survey.
+    const kind: PlantKind = h < 4.5 ? (rng() < 0.6 ? 'small' : 'broad') : h > 15 && rng() < (h > 19 ? 0.6 : 0.35) ? 'conifer' : 'broad';
+    trees.push({ x, z, ...choose(kind, h) });
   }
   // Mapped trees.
-  for (const p of DATA.points) if (p.kind === 'tree' && !surveyed(p.x, p.z) && clear(p.x, p.z, 0.8)) trees.push({ x: p.x, z: p.z, m: broad(), s: range(rng, 0.85, 1.2) });
+  for (const p of DATA.points) if (p.kind === 'tree' && !surveyed(p.x, p.z) && clear(p.x, p.z, 0.8)) trees.push({ x: p.x, z: p.z, ...choose('broad', range(rng, 6, 11)) });
   const density = preset.vegetationDensity;
   // Parks, lawns and the orchard.
   for (const a of DATA.areas) {
@@ -3376,8 +3401,9 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
       const z = rect.cz + u * Math.sin(rect.angle) + v * Math.cos(rect.angle);
       if (!pointInPoly(x, z, a.pts) || !clear(x, z, 2.5)) continue;
       if (surveyed(x, z) && a.kind !== 'scrub' && !(a.kind === 'park' && rng() < 0.4)) continue;
-      if (a.kind === 'scrub' || (a.kind === 'park' && rng() < 0.4)) shrubs.push({ x, z, m: Math.floor(rng() * bushes.length), s: range(rng, 0.8, 1.4) });
-      else trees.push({ x, z, m: a.kind === 'orchard' ? 2 : broad(), s: range(rng, a.kind === 'orchard' ? 0.55 : 0.8, a.kind === 'orchard' ? 0.75 : 1.25) });
+      if (a.kind === 'scrub' || (a.kind === 'park' && rng() < 0.4)) shrubs.push({ x, z, ...choose('bush', range(rng, 1.2, 2.3)) });
+      else if (a.kind === 'orchard') trees.push({ x, z, ...choose(rng() < 0.5 ? 'small' : 'broad', range(rng, 3.5, 5.5)) });
+      else trees.push({ x, z, ...choose('broad', range(rng, 6, 13)) });
       if ((i + 1) / 3 >= n) break;
     }
   }
@@ -3397,7 +3423,7 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
       const d = Math.hypot(dx, dz);
       x += (dx / d) * 4;
       z += (dz / d) * 4;
-      if (!surveyed(x, z) && clear(x, z, 2.5) && rng() < 0.75) trees.push({ x, z, m: rng() < 0.25 ? 5 + Math.floor(rng() * 2) : broad(), s: range(rng, 0.9, 1.3) });
+      if (!surveyed(x, z) && clear(x, z, 2.5) && rng() < 0.75) trees.push({ x, z, ...(rng() < 0.25 ? choose('conifer', range(rng, 11, 18)) : choose('broad', range(rng, 8, 14))) });
     }
   }
   // Shrubs at the foot of campus buildings.
@@ -3419,7 +3445,7 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
         const d = Math.hypot(dx, dz) || 1;
         x += (dx / d) * 2.2;
         z += (dz / d) * 2.2;
-        if (clear(x, z, 0.6)) shrubs.push({ x, z, m: Math.floor(rng() * bushes.length), s: range(rng, 0.7, 1.1) });
+        if (clear(x, z, 0.6)) shrubs.push({ x, z, ...choose('bush', range(rng, 1, 1.8)) });
       }
     }
   }
@@ -3432,33 +3458,29 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
     // Clumped: keep candidates where a coarse noise field is high.
     if (hash2(Math.floor(x / 35), Math.floor(z / 35), 9) < 0.45) continue;
     if (!clear(x, z, 3)) continue;
-    trees.push({ x, z, m: rng() < 0.3 ? 5 + Math.floor(rng() * 2) : broad(), s: range(rng, 0.8, 1.35) });
+    trees.push({ x, z, ...(rng() < 0.3 ? choose('conifer', range(rng, 10, 18)) : choose('broad', range(rng, 7, 14))) });
   }
 
-  // Instanced meshes per model part, near (full detail, casts shadows) and far (low detail).
+  // Instanced meshes per model part and level of detail. Low (phones, integrated GPUs) skips the full models.
+  const heroR = preset.terrainLow ? 0 : Math.min(40, preset.shadowRange * 0.45);
   const nearR = preset.shadowRange + 10;
   // Beyond this nothing is drawn: on Low only (phones, integrated GPUs), where the fog has thickened.
   const maxR = preset.terrainLow ? 340 : Infinity;
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
-  interface Bucket { mesh: THREE.InstancedMesh; near: boolean }
+  interface Bucket { mesh: THREE.InstancedMesh; lod: number }
   interface Set_ { n: number; mat: Float32Array; col: Float32Array; sphere: Float32Array; buckets: Bucket[] }
   const sets: Set_[] = [];
-  const parts = (model: PlantModel): [THREE.BufferGeometry, THREE.Material, THREE.Material | null][] => {
-    const out: [THREE.BufferGeometry, THREE.Material, THREE.Material | null][] = [];
-    if (model.bark) out.push([model.bark.build(), model.kind === 'pine' ? barkP : barkB, null]);
-    if (model.foliage) out.push([model.foliage.build(), leafMat, leafDepth]);
-    return out;
-  };
-  const place = (list: { x: number; z: number; m: number; s: number }[], ms: PlantModel[], far: PlantModel[] | null, collide: boolean) => {
-    ms.forEach((model, mi) => {
+  const place = (list: Plant[], collide: boolean) => {
+    models.forEach(({ model, kind }, mi) => {
       const mine = list.filter((t) => t.m === mi);
       if (!mine.length) return;
       const n = mine.length;
       const set: Set_ = { n, mat: new Float32Array(n * 16), col: new Float32Array(n * 3), sphere: new Float32Array(n * 4), buckets: [] };
       const reach = Math.max(model.height * 0.55, model.crownRadius) + 1;
       mine.forEach((t, i) => {
-        const y = ground.heightAt(t.x, t.z) - 0.05;
+        // Sunk a little (more for big ones) so roots meet uneven ground.
+        const y = ground.heightAt(t.x, t.z) - 0.05 * Math.max(1, t.s);
         dummy.position.set(t.x, y, t.z);
         dummy.rotation.set(0, hash2(t.x * 7, t.z * 7, 4) * Math.PI * 2, 0);
         dummy.scale.setScalar(t.s);
@@ -3469,33 +3491,36 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
         col.toArray(set.col, i * 3);
         set.sphere.set([t.x, y + model.height * 0.5 * t.s, t.z, reach * t.s], i * 4);
       });
-      const add = (m: PlantModel, near: boolean) => {
-        for (const [geo, mat, depth] of parts(m)) {
-          const mesh = new THREE.InstancedMesh(geo, mat, n);
+      model.lods.forEach((parts, lod) => {
+        if (lod === 0 && heroR <= 0) return;
+        for (const p of parts) {
+          const mesh = new THREE.InstancedMesh(p.geometry, p.material, n);
+          mesh.name = `${model.id}|${lod}|${p.depth ? 'leaves' : 'wood'}`;
           mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
           mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
           mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
           mesh.count = 0;
-          // Only trees within shadow range cast shadows; the far ones are past the shadow map anyway.
-          mesh.castShadow = preset.shadows && near;
+          mesh.visible = false;
+          // Only the levels within shadow range cast shadows; the far ones are past the shadow map anyway.
+          mesh.castShadow = preset.shadows && lod < 2;
           mesh.receiveShadow = true;
           mesh.frustumCulled = false;
-          if (depth) mesh.customDepthMaterial = depth;
+          if (p.depth) mesh.customDepthMaterial = p.depth;
           group.add(mesh);
-          set.buckets.push({ mesh, near });
+          set.buckets.push({ mesh, lod });
         }
-      };
-      add(model, true);
-      add(far?.[mi] ?? model, false);
+      });
       sets.push(set);
-      if (collide && model.trunkRadius > 0) {
-        for (const t of mine) physics.tag(physics.addCylinder(t.x, ground.heightAt(t.x, t.z) - 0.2, t.z, 1.8, model.trunkRadius * t.s + 0.05), 'wood');
+      const cap = TRUNK_CAP[kind];
+      if (collide && cap > 0) {
+        const r = Math.min(model.trunkRadius, cap);
+        for (const t of mine) physics.tag(physics.addCylinder(t.x, ground.heightAt(t.x, t.z) - 0.2, t.z, 1.8, r * t.s + 0.05), 'wood');
       }
     });
   };
-  place(trees, models, farModels, true);
-  place(shrubs, bushes, null, false);
-  for (const t of trees) crowns.push({ x: t.x, z: t.z, r: models[t.m].crownRadius * t.s });
+  place(trees, true);
+  place(shrubs, false);
+  for (const t of trees) crowns.push({ x: t.x, z: t.z, r: models[t.m].model.crownRadius * t.s });
 
   // Re-sort only when the camera has moved or turned enough; the view test is widened so small turns stay covered.
   const frustum = new THREE.Frustum();
@@ -3504,17 +3529,18 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
   const lastDir = new THREE.Vector3();
   const dir = new THREE.Vector3();
   const sphere = new THREE.Sphere();
-  const nearIdx = new Int32Array(Math.max(1, ...sets.map((s) => s.n)));
-  const farIdx = new Int32Array(nearIdx.length);
-  const fill = (mesh: THREE.InstancedMesh, set: Set_, idx: Int32Array, count: number) => {
+  const most = Math.max(1, ...sets.map((s) => s.n));
+  const idx = [new Int32Array(most), new Int32Array(most), new Int32Array(most)];
+  const fill = (mesh: THREE.InstancedMesh, set: Set_, list: Int32Array, count: number) => {
     const m = mesh.instanceMatrix.array as Float32Array;
     const c = mesh.instanceColor!.array as Float32Array;
     for (let k = 0; k < count; k += 1) {
-      const i = idx[k];
+      const i = list[k];
       m.set(set.mat.subarray(i * 16, i * 16 + 16), k * 16);
       c.set(set.col.subarray(i * 3, i * 3 + 3), k * 3);
     }
     mesh.count = count;
+    mesh.visible = count > 0;
     mesh.instanceMatrix.clearUpdateRanges();
     mesh.instanceMatrix.addUpdateRange(0, count * 16);
     mesh.instanceMatrix.needsUpdate = true;
@@ -3532,23 +3558,26 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
     frustum.setFromProjectionMatrix(pv);
     const { x: cx, z: cz } = camera.position;
     for (const set of sets) {
-      let nn = 0;
-      let nf = 0;
+      const count = [0, 0, 0];
       const sp = set.sphere;
       for (let i = 0; i < set.n; i += 1) {
         const dx = sp[i * 4] - cx;
         const dz = sp[i * 4 + 2] - cz;
         const d = Math.sqrt(dx * dx + dz * dz);
+        if (d < heroR) {
+          idx[0][count[0]++] = i;
+          continue;
+        }
         if (d < nearR) {
-          nearIdx[nn++] = i;
+          idx[1][count[1]++] = i;
           continue;
         }
         if (d > maxR) continue;
         sphere.center.set(sp[i * 4], sp[i * 4 + 1], sp[i * 4 + 2]);
         sphere.radius = sp[i * 4 + 3] + d * 0.06 + 2;
-        if (frustum.intersectsSphere(sphere)) farIdx[nf++] = i;
+        if (frustum.intersectsSphere(sphere)) idx[2][count[2]++] = i;
       }
-      for (const b of set.buckets) fill(b.mesh, set, b.near ? nearIdx : farIdx, b.near ? nn : nf);
+      for (const b of set.buckets) fill(b.mesh, set, idx[b.lod], count[b.lod]);
     }
   };
 }

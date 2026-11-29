@@ -47,6 +47,9 @@ pot_enamel_01, planter_pot_clay, plastic_monobloc_chair_01, round_wooden_table_0
 flood_lights, WetFloorSign_01, security_camera_01, water_manhole_cover, potted_plant_02, portable_welding_cart,
 cardboard_box_01.
 
+**Campus Quest trees and bushes** (turned into game trees by `scripts/build-trees.mjs`): island_tree_01,
+island_tree_02, island_tree_03, fir_sapling_medium, searsia_burchellii, searsia_lucida.
+
 ## Player animation (motion capture)
 
 The player's idle, walk, jog, run, jump, in-air, fall and landing clips (in

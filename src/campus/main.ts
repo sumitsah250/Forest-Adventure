@@ -10,8 +10,7 @@ import { PRESETS, loadSettings, qualityOverride, saveSettings, type Quality } fr
 import { installGrade } from '../render/grade.ts';
 import { GROUP, PhysicsWorld, groups, initRapier } from '../physics/physics.ts';
 import { Atmosphere, type AtmosphereState } from '../render/atmosphere.ts';
-import { loadPbr, setMaxAnisotropy, setTextureCap } from '../render/textures.ts';
-import { buildFoliageAtlas } from '../render/foliageAtlas.ts';
+import { setMaxAnisotropy, setTextureCap } from '../render/textures.ts';
 import { windUniforms } from '../render/foliageMaterial.ts';
 import { Player } from '../player/player.ts';
 import { AudioEngine } from '../audio/audio.ts';
@@ -188,11 +187,9 @@ async function boot(): Promise<void> {
   atmosphere.configureShadows(preset.shadowMapSize, preset.shadowRange, preset.shadows);
 
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  progress(0.06, 'Loading leaves and bark');
-  const [atlas, barkPine, barkBroad] = await Promise.all([buildFoliageAtlas(aniso), loadPbr('pine_bark'), loadPbr('bark_brown_02')]);
   await bikeLoad;
   const world = await buildCampus({
-    ground, physics, preset, atlas, barkBroad, barkPine,
+    ground, physics, preset, aniso,
     progress: (f, t) => progress(0.08 + f * 0.8, t),
   });
   scene.add(world.group);

@@ -1,0 +1,185 @@
+{
+ "trees": {
+  "lucida_a": {
+   "height": 2.315,
+   "crownRadius": 0.849,
+   "trunkRadius": 0.255,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "lucida_a|0|searsia_lucida",
+       "kind": "wood",
+       "tex": "searsia_lucida",
+       "tris": 1071
+      },
+      {
+       "mesh": "lucida_a|0|leaves",
+       "kind": "leaf",
+       "tris": 520
+      }
+     ],
+     "cards": 260,
+     "tris": 1591
+    },
+    {
+     "parts": [
+      {
+       "mesh": "lucida_a|1|searsia_lucida",
+       "kind": "wood",
+       "tex": "searsia_lucida",
+       "tris": 289
+      },
+      {
+       "mesh": "lucida_a|1|leaves",
+       "kind": "leaf",
+       "tris": 142
+      }
+     ],
+     "cards": 71,
+     "tris": 431
+    },
+    {
+     "parts": [
+      {
+       "mesh": "lucida_a|2|searsia_lucida",
+       "kind": "wood",
+       "tex": "searsia_lucida",
+       "tris": 62
+      },
+      {
+       "mesh": "lucida_a|2|leaves",
+       "kind": "leaf",
+       "tris": 48
+      }
+     ],
+     "cards": 24,
+     "tris": 110
+    }
+   ]
+  },
+  "lucida_b": {
+   "height": 1.976,
+   "crownRadius": 0.626,
+   "trunkRadius": 0.188,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "lucida_b|0|searsia_lucida",
+       "kind": "wood",
+       "tex": "searsia_lucida",
+       "tris": 1008
+      },
+      {
+       "mesh": "lucida_b|0|leaves",
+       "kind": "leaf",
+       "tris": 476
+      }
+     ],
+     "cards": 238,
+     "tris": 1484
+    },
+    {
+     "parts": [
+      {
+       "mesh": "lucida_b|1|searsia_lucida",
+       "kind": "wood",
+       "tex": "searsia_lucida",
+       "tris": 227
+      },
+      {
+       "mesh": "lucida_b|1|leaves",
+       "kind": "leaf",
+       "tris": 132
+      }
+     ],
+     "cards": 66,
+     "tris": 359
+    },
+    {
+     "parts": [
+      {
+       "mesh": "lucida_b|2|searsia_lucida",
+       "kind": "wood",
+       "tex": "searsia_lucida",
+       "tris": 76
+      },
+      {
+       "mesh": "lucida_b|2|leaves",
+       "kind": "leaf",
+       "tris": 44
+      }
+     ],
+     "cards": 22,
+     "tris": 120
+    }
+   ]
+  },
+  "lucida_d": {
+   "height": 1.41,
+   "crownRadius": 0.451,
+   "trunkRadius": 0.135,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "lucida_d|0|searsia_lucida",
+       "kind": "wood",
+       "tex": "searsia_lucida",
+       "tris": 1195
+      },
+      {
+       "mesh": "lucida_d|0|leaves",
+       "kind": "leaf",
+       "tris": 280
+      }
+     ],
+     "cards": 140,
+     "tris": 1475
+    },
+    {
+     "parts": [
+      {
+       "mesh": "lucida_d|1|searsia_lucida",
+       "kind": "wood",
+       "tex": "searsia_lucida",
+       "tris": 285
+      },
+      {
+       "mesh": "lucida_d|1|leaves",
+       "kind": "leaf",
+       "tris": 78
+      }
+     ],
+     "cards": 39,
+     "tris": 363
+    },
+    {
+     "parts": [
+      {
+       "mesh": "lucida_d|2|searsia_lucida",
+       "kind": "wood",
+       "tex": "searsia_lucida",
+       "tris": 78
+      },
+      {
+       "mesh": "lucida_d|2|leaves",
+       "kind": "leaf",
+       "tris": 28
+      }
+     ],
+     "cards": 14,
+     "tris": 106
+    }
+   ]
+  }
+ },
+ "wood": {
+  "searsia_lucida": {
+   "size": 512
+  }
+ },
+ "atlas": 1024,
+ "grid": 4
+}

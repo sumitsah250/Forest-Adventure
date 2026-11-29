@@ -1,0 +1,212 @@
+{
+ "trees": {
+  "island01": {
+   "height": 4.96,
+   "crownRadius": 1.905,
+   "trunkRadius": 0.203,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "island01|0|trunk1",
+       "kind": "wood",
+       "tex": "trunk1",
+       "tris": 2646
+      },
+      {
+       "mesh": "island01|0|branches",
+       "kind": "wood",
+       "tex": "branches",
+       "tris": 1753
+      },
+      {
+       "mesh": "island01|0|leaves",
+       "kind": "leaf",
+       "tris": 1606
+      }
+     ],
+     "cards": 803,
+     "tris": 6005
+    },
+    {
+     "parts": [
+      {
+       "mesh": "island01|1|trunk1",
+       "kind": "wood",
+       "tex": "trunk1",
+       "tris": 1053
+      },
+      {
+       "mesh": "island01|1|leaves",
+       "kind": "leaf",
+       "tris": 340
+      }
+     ],
+     "cards": 170,
+     "tris": 1393
+    },
+    {
+     "parts": [
+      {
+       "mesh": "island01|2|trunk1",
+       "kind": "wood",
+       "tex": "trunk1",
+       "tris": 226
+      },
+      {
+       "mesh": "island01|2|leaves",
+       "kind": "leaf",
+       "tris": 98
+      }
+     ],
+     "cards": 49,
+     "tris": 324
+    }
+   ]
+  },
+  "island02": {
+   "height": 3.342,
+   "crownRadius": 2.398,
+   "trunkRadius": 0.216,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "island02|0|trunk2",
+       "kind": "wood",
+       "tex": "trunk2",
+       "tris": 3025
+      },
+      {
+       "mesh": "island02|0|branches",
+       "kind": "wood",
+       "tex": "branches",
+       "tris": 1478
+      },
+      {
+       "mesh": "island02|0|leaves",
+       "kind": "leaf",
+       "tris": 1082
+      }
+     ],
+     "cards": 541,
+     "tris": 5585
+    },
+    {
+     "parts": [
+      {
+       "mesh": "island02|1|trunk2",
+       "kind": "wood",
+       "tex": "trunk2",
+       "tris": 589
+      },
+      {
+       "mesh": "island02|1|leaves",
+       "kind": "leaf",
+       "tris": 230
+      }
+     ],
+     "cards": 115,
+     "tris": 819
+    },
+    {
+     "parts": [
+      {
+       "mesh": "island02|2|trunk2",
+       "kind": "wood",
+       "tex": "trunk2",
+       "tris": 218
+      },
+      {
+       "mesh": "island02|2|leaves",
+       "kind": "leaf",
+       "tris": 66
+      }
+     ],
+     "cards": 33,
+     "tris": 284
+    }
+   ]
+  },
+  "island03": {
+   "height": 2.567,
+   "crownRadius": 1.231,
+   "trunkRadius": 0.369,
+   "lods": [
+    {
+     "parts": [
+      {
+       "mesh": "island03|0|trunk3",
+       "kind": "wood",
+       "tex": "trunk3",
+       "tris": 3136
+      },
+      {
+       "mesh": "island03|0|branches",
+       "kind": "wood",
+       "tex": "branches",
+       "tris": 434
+      },
+      {
+       "mesh": "island03|0|leaves",
+       "kind": "leaf",
+       "tris": 2000
+      }
+     ],
+     "cards": 1000,
+     "tris": 5570
+    },
+    {
+     "parts": [
+      {
+       "mesh": "island03|1|trunk3",
+       "kind": "wood",
+       "tex": "trunk3",
+       "tris": 636
+      },
+      {
+       "mesh": "island03|1|leaves",
+       "kind": "leaf",
+       "tris": 452
+      }
+     ],
+     "cards": 226,
+     "tris": 1088
+    },
+    {
+     "parts": [
+      {
+       "mesh": "island03|2|trunk3",
+       "kind": "wood",
+       "tex": "trunk3",
+       "tris": 178
+      },
+      {
+       "mesh": "island03|2|leaves",
+       "kind": "leaf",
+       "tris": 130
+      }
+     ],
+     "cards": 65,
+     "tris": 308
+    }
+   ]
+  }
+ },
+ "wood": {
+  "trunk1": {
+   "size": 1024
+  },
+  "branches": {
+   "size": 512
+  },
+  "trunk2": {
+   "size": 1024
+  },
+  "trunk3": {
+   "size": 1024
+  }
+ },
+ "atlas": 2048,
+ "grid": 4
+}
