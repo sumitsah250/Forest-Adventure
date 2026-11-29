@@ -47,6 +47,21 @@ pot_enamel_01, planter_pot_clay, plastic_monobloc_chair_01, round_wooden_table_0
 flood_lights, WetFloorSign_01, security_camera_01, water_manhole_cover, potted_plant_02, portable_welding_cart,
 cardboard_box_01.
 
+## Player animation (motion capture)
+
+The player's idle, walk, jog, run, jump, in-air, fall and landing clips (in
+`public/assets/models/player/survivor.glb`) are retargeted onto the player's rig by `tools/retarget_player.py`.
+The raw source files are not redistributed in this repository.
+
+- **CMU Graphics Lab Motion Capture Database**, http://mocap.cs.cmu.edu, in the BVH conversion by Bruce Hahne
+  (cgspeed), as mirrored at https://github.com/sfd158/cmu-mocap. Free for research and commercial use; CMU and
+  the converter place no restrictions on it (the raw data itself is not to be resold). Takes used: 111_28
+  (standing still: idle), 35_01 (walk), 35_17 (run/jog: jog), 09_01 (run).
+  "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding
+  from NSF EIA-0196217."
+- **Mesh2Motion** human animation library by Scott Petrovic, https://github.com/Mesh2Motion/mesh2motion-app,
+  animations licensed **CC0 1.0** (public domain): jump-start, jump-air, freefall, jump-land.
+
 ## Campus Quest map data
 
 - Campus and neighbourhood map: © OpenStreetMap contributors, available under the Open Database License

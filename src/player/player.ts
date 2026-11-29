@@ -124,7 +124,7 @@ export class Player {
   inWater = 0;
   character: Humanoid | null = null;
   animator: Animator | null = null;
-  /** The player model's own Idle/Walk/Run/Jump clips (null for the built-in character). */
+  /** The player model's motion-capture clips (null for the built-in character, or a model without clips). */
   clips: PlayerClips | null = null;
   tpc: ThirdPersonCamera;
   baseFov = 68;
@@ -226,10 +226,16 @@ export class Player {
     scene.add(this.character.root);
     const ground = (x: number, z: number, fromY: number) => this.physics.groundHeight(x, z, fromY) ?? this.terrain.heightAt(x, z);
     this.animator = new Animator(this.character, ground);
-    this.clips = PlayerClips.create(this.character);
+    this.clips = PlayerClips.create(this.character, ground);
+    // Footsteps follow whichever drives the legs: the motion-capture clips' heel strikes, or the procedural gait.
     this.animator.onFootPlant = (_side, _pos, strength) => {
-      if (this.enabled) this.onStep?.({ surface: this.surface(), intensity: strength });
+      if (this.enabled && !(this.clips && this.clips.weight > 0.5)) this.onStep?.({ surface: this.surface(), intensity: strength });
     };
+    if (this.clips) {
+      this.clips.onFootPlant = (_side, strength) => {
+        if (this.enabled && this.clips!.weight > 0.5) this.onStep?.({ surface: this.surface(), intensity: strength });
+      };
+    }
     this.animator.onBreath = (inhale, strength) => {
       if (this.enabled) this.onBreath?.(inhale, strength);
     };
@@ -553,14 +559,15 @@ export class Player {
       torso: this.torso,
       exertion: this.exertion,
     });
-    // The model's own clips while moving empty-handed; weapons, crouching and
-    // scripted views stay with the procedural animator (it handles grips and IK).
+    // The model's motion-capture clips (idle, walk, jog, run, jump, fall, land) while empty-handed; weapons,
+    // swings, crouching and scripted views stay with the procedural animator (it handles grips and IK).
     this.clips?.update(dt, {
       speed: Math.hypot(this.velocity.x, this.velocity.z),
       grounded: this.grounded,
       vy: this.vVel,
       active: !this.animator.handsActive && this.crouchT < 0.15 && this.actionCrouch < 0.15 && !this.firstPerson,
       fadeOut: this.clipFade,
+      paces: { walk: this.walkSpeed, jog: this.jogSpeed ?? (this.walkSpeed + this.runSpeed) / 2, run: this.runSpeed },
     });
   }
 

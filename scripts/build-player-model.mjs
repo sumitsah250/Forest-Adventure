@@ -16,6 +16,7 @@
 //   shrinks every texture to what a third-person figure needs;
 // - writes one .glb with a single 22-bone skin, one material per primitive.
 // src/character/playerModel.ts straightens and re-binds it at load time.
+// The rebuilt file has no animation: run tools/retarget_player.py afterwards to put the motion-capture clips back.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';

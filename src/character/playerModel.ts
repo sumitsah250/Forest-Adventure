@@ -2,9 +2,11 @@
 // player's own body (survivor.glb, built by scripts/build-player-model.mjs) and anyone
 // whose outfit names a model (`outfit.model`): Sumit (sumit_character.glb) and the five
 // campus NPC bodies (scripts/build-npc-models.mjs).
-// A model's own Idle / Walk / Run / Jump clips, when it has them, play while the
-// player moves empty-handed; the game's procedural animator (the same one every
-// other humanoid uses) drives everything else, and all of a model without clips.
+// The player's model carries motion-capture clips (Idle, Walk, Jog, Run, JumpStart, JumpAir,
+// Fall, Land; written by tools/retarget_player.py) that drive the body while it moves
+// empty-handed (PlayerClips); the game's procedural animator (the same one every other
+// humanoid uses) drives everything else (swings, crouching, the Kalki seat), and all of
+// a model without clips.
 //
 // Each model uses the game's bone names but its own proportions and a relaxed
 // A-pose. The animator expects identity bind rotations with every arm and leg
@@ -319,34 +321,74 @@ export interface ClipState {
   active: boolean;
   /** How fast the clips hand over when they stop driving the body (1/s; default 8). A swing needs it at once. */
   fadeOut?: number;
+  /**
+   * The player's own paces (m/s): at each one its gait clip plays on its own; between two, both blend by
+   * speed. Default: Campus Quest's walk 1.9, jog 3.4, sprint 5.8.
+   */
+  paces?: { walk: number; jog: number; run: number };
 }
 
-/** Fastest playback of the walk/run cycles, relative to their own pace. */
-const MAX_TEMPO = 1.6;
+// Tuning (see docs/PLAYER_ANIMATION.md).
 /**
- * Playback tempo grows more slowly than speed (speed ratio ^ TEMPO_EXP): a person
- * walking faster takes longer steps as well as quicker ones, so a little stride
- * stretch (slight foot slip) reads far more naturally than a sped-up, frantic cycle.
+ * Fastest playback of a gait clip relative to its recorded pace. At or below it the cycle runs exactly as
+ * fast as the body moves, so a planted foot stays planted; above it the stride stretches instead (the feet
+ * slide a little). 2 never limits at the game's paces.
  */
-const TEMPO_EXP = 0.6;
-/**
- * Above walking pace the procedural gait (planted feet, stride that grows with speed)
- * takes over from the clips: the model's own Run is an in-place jog whose short stride
- * can't keep up with a real run without skating or flailing.
- */
-const PROC_FROM = 1.85;
-const PROC_FULL = 2.9;
+const MAX_TEMPO = 2;
+/** Below this speed (m/s) the idle shows through the walk. */
+const IDLE_BELOW = 0.45;
+/** Crossfade rates (1/s, higher is quicker): into the air, out of the air or the landing, and between ground clips. */
+const FADE_AIR = 12;
+const FADE_GROUND = 9;
+/** Jump: the take-off plays from here (s; its wind-up crouch is skipped, the game's jump is instant) for this long, then the in-air loop. */
+const JUMP_FROM = 0.18;
+const JUMP_HOLD = 0.75;
+/** Airborne this long (s) without a jump (a step off a kerb) before the body reacts. */
+const AIR_AFTER = 0.18;
+/** Falling this long (s) turns the in-air pose into the long-fall one. */
+const FALL_AFTER = 0.9;
+/** Landing: played from the moment the feet hit (s into the clip), held this long while standing (less when moving off). */
+const LAND_FROM = 0.2;
+const LAND_HOLD = 0.6;
+/** Terrain foot IK: how far a foot may reach for a step or a slope (m), and how fast it follows (1/s). */
+const IK_REACH = 0.35;
+const IK_RATE = 18;
+/** Where in a gait cycle the right foot lands (the left lands at 0: retarget_player.py cuts every cycle there). */
+const RIGHT_LANDS = 0.5;
 
 const smoothstep = (x: number) => {
   const t = THREE.MathUtils.clamp(x, 0, 1);
   return t * t * (3 - 2 * t);
 };
 
+type ClipName = 'idle' | 'walk' | 'jog' | 'run' | 'jumpStart' | 'jumpAir' | 'fall' | 'land';
+const CLIP_NAMES: Record<ClipName, RegExp> = {
+  idle: /^idle$/i,
+  walk: /^walk$/i,
+  jog: /^jog$/i,
+  run: /^(run|sprint)$/i,
+  jumpStart: /^jump_?start$|^jump$/i,
+  jumpAir: /^jump_?air$/i,
+  fall: /^fall(ing)?$/i,
+  land: /^land(ing)?$/i,
+};
+const GAITS = ['walk', 'jog', 'run'] as const;
+type Gait = (typeof GAITS)[number];
+
 /**
- * Plays the model's own clips on a player rig. Runs after the procedural animator
- * each frame and blends over its pose (fading in and out as `active` changes).
- * Walk and run are in-place cycles: their playback rate follows the real speed
- * (measured from the planted foot in each clip), so the feet don't slide.
+ * Plays the player model's motion-capture clips (written into survivor.glb by tools/retarget_player.py):
+ * Idle, Walk, Jog, Run, JumpStart, JumpAir, Fall and Land. Runs after the procedural animator each frame
+ * and blends over its pose (fading in and out as `active` changes: a T-scale swing, crouching and the
+ * Kalki seat stay procedural).
+ *
+ * - Ground: idle -> walk -> jog -> run blend by the real speed, between the player's own paces. The gait
+ *   clips share one cycle phase (each starts on a left heel strike), advanced by distance travelled over the
+ *   blended clips' stride, so the planted foot keeps pace with the ground and walk and run swap legs in step.
+ * - Air: a jump plays the take-off and then the in-air loop; a step off an edge goes straight to the in-air
+ *   pose; a long drop turns into the falling one; touching down plays the landing (harder after more airtime).
+ * - Feet: footstep events follow the clips' heel strikes; on steps and slopes each foot reaches the real
+ *   ground with two-bone IK (the pelvis drops for the lower one).
+ * Every switch is a crossfade (weights ease toward their targets), so nothing snaps.
  */
 export class PlayerClips {
   private rig: Humanoid;
@@ -354,24 +396,32 @@ export class PlayerClips {
   private mixer: THREE.AnimationMixer;
   private src = {} as Record<BoneName, THREE.Object3D>;
   private unbind: Record<BoneName, THREE.Quaternion>;
-  private idle: THREE.AnimationAction | null;
-  private walk: THREE.AnimationAction | null;
-  private run: THREE.AnimationAction | null;
-  private jump: THREE.AnimationAction | null;
-  /** Natural ground speed of the walk and run cycles (m/s). */
-  readonly walkSpeed: number;
-  readonly runSpeed: number;
+  private actions = {} as Record<ClipName, THREE.AnimationAction | null>;
+  /** Distance travelled over one cycle of each gait clip (m), measured from its planted foot. */
+  private stride = {} as Record<Gait, number>;
+  /** Ground speed each gait clip was recorded at (m/s). */
+  readonly pace = {} as Record<Gait, number>;
   private phase = 0;
   private idleT = 0;
-  private jumpT = 0;
-  private jumpW = 0;
-  private airborne = false;
+  private airClipT = 0;
+  private startT = 0;
+  private landT = 99;
+  private landStrength = 0;
   private airT = 0;
+  private airborne = false;
+  private jumped = false;
+  private w = { idle: 0, walk: 0, jog: 0, run: 0, jumpStart: 0, jumpAir: 0, fall: 0, land: 0 } as Record<ClipName, number>;
+  private ground: ((x: number, z: number, fromY: number) => number) | null;
+  private ikL = 0;
+  private ikR = 0;
   /** Overall blend over the procedural pose (0..1). */
   weight = 0;
+  /** A foot landing in a gait clip (for footstep sounds): side (1 left, -1 right) and strength (0..1). */
+  onFootPlant: ((side: 1 | -1, strength: number) => void) | null = null;
 
-  private constructor(rig: Humanoid, t: Template) {
+  private constructor(rig: Humanoid, t: Template, ground: ((x: number, z: number, fromY: number) => number) | null) {
     this.rig = rig;
+    this.ground = ground;
     this.armature = t.armature.clone(true);
     this.unbind = t.unbind;
     this.armature.traverse((o) => {
@@ -382,27 +432,30 @@ export class PlayerClips {
       }
     });
     this.mixer = new THREE.AnimationMixer(this.armature);
-    const find = (re: RegExp) => {
+    for (const [name, re] of Object.entries(CLIP_NAMES) as [ClipName, RegExp][]) {
       const c = t.clips.find((k) => re.test(k.name));
-      if (!c) return null;
-      const a = this.mixer.clipAction(c);
-      a.play();
-      a.setEffectiveWeight(0);
-      return a;
-    };
-    this.idle = find(/idle/i);
-    this.walk = find(/walk/i);
-    this.run = find(/run|sprint|jog/i);
-    this.jump = find(/jump/i);
-    this.walkSpeed = this.walk ? this.measureSpeed(this.walk, 1.4) : 1.4;
-    this.runSpeed = this.run ? Math.max(this.walkSpeed + 0.5, this.measureSpeed(this.run, 3.8)) : 3.8;
+      const a = c ? this.mixer.clipAction(c) : null;
+      if (a) {
+        a.play();
+        a.setEffectiveWeight(0);
+      }
+      this.actions[name] = a;
+    }
+    const fallback: Record<Gait, number> = { walk: 1.3, jog: 3.1, run: 3.6 };
+    for (const g of GAITS) {
+      const a = this.actions[g];
+      // The pace the retarget measured from the actor's travel (extras.pace); measured from the feet otherwise.
+      const recorded = a?.getClip().userData?.pace as number | undefined;
+      this.pace[g] = a ? recorded ?? this.measureSpeed(a, fallback[g]) : fallback[g];
+      this.stride[g] = this.pace[g] * (a?.getClip().duration ?? 1);
+    }
   }
 
-  /** Clip player for a rig made by createPlayerHumanoid (null when it has no clips). */
-  static create(rig: Humanoid): PlayerClips | null {
+  /** Clip player for a rig made by createPlayerHumanoid (null when its model has no clips). */
+  static create(rig: Humanoid, ground: ((x: number, z: number, fromY: number) => number) | null = null): PlayerClips | null {
     const t = templates.player;
     if (!t || !t.clips.length || rig.mesh.name !== 'character-player-model') return null;
-    return new PlayerClips(rig, t);
+    return new PlayerClips(rig, t, ground);
   }
 
   /** Ground speed of an in-place cycle: how fast the lower (planted) foot moves back. */
@@ -417,7 +470,7 @@ export class PlayerClips {
     const pr = new THREE.Vector3();
     const prev = { l: 0, r: 0, low: '' };
     const rates: number[] = [];
-    for (const a of [this.idle, this.walk, this.run, this.jump]) a?.setEffectiveWeight(a === action ? 1 : 0);
+    for (const a of Object.values(this.actions)) a?.setEffectiveWeight(a === action ? 1 : 0);
     for (let i = 0; i <= n; i += 1) {
       action.time = i * dt;
       this.mixer.update(0);
@@ -436,73 +489,149 @@ export class PlayerClips {
     return v > 0.3 && v < 12 ? v : fallback;
   }
 
+  /** Gait mix at a speed: each gait plays alone at its pace, two neighbours blend between. */
+  private gaitMix(v: number, p: { walk: number; jog: number; run: number }): Record<Gait, number> {
+    const has = (g: Gait) => !!this.actions[g];
+    const list = GAITS.filter(has);
+    const out: Record<Gait, number> = { walk: 0, jog: 0, run: 0 };
+    if (!list.length) return out;
+    const at = (g: Gait) => p[g];
+    if (v <= at(list[0])) {
+      out[list[0]] = 1;
+      return out;
+    }
+    for (let i = 0; i < list.length - 1; i += 1) {
+      const a = list[i];
+      const b = list[i + 1];
+      if (v <= at(b)) {
+        const k = smoothstep((v - at(a)) / Math.max(0.01, at(b) - at(a)));
+        out[a] = 1 - k;
+        out[b] = k;
+        return out;
+      }
+    }
+    out[list[list.length - 1]] = 1;
+    return out;
+  }
+
   update(dt: number, s: ClipState): void {
     const v = s.speed;
-    // Hand over to the procedural gait at running pace (kept while airborne so a jump keeps its clip).
-    const proc = s.grounded ? smoothstep((v - PROC_FROM) / (PROC_FULL - PROC_FROM)) : 0;
-    const want = s.active ? 1 - proc : 0;
+    const want = s.active ? 1 : 0;
     this.weight = THREE.MathUtils.damp(this.weight, want, want > this.weight ? 6 : s.fadeOut ?? 8, dt);
-    if (this.weight < 0.002) return;
-    // Locomotion weights: idle -> walk by speed (the run clip only covers the gap up to the procedural run).
-    const move = smoothstep(v / 0.5);
-    const runF = this.run ? 0.5 * smoothstep((v - this.walkSpeed * 1.5) / Math.max(0.1, PROC_FULL - this.walkSpeed * 1.5)) : 0;
-    // One shared cycle phase for walk and run, advanced at the rate that matches the speed.
-    if (move > 0.01) {
-      const wDur = this.walk?.getClip().duration ?? 1;
-      const rDur = this.run?.getClip().duration ?? wDur;
-      const tempo = (ratio: number) => Math.min(MAX_TEMPO, Math.pow(Math.max(ratio, 0.35), TEMPO_EXP));
-      const rateW = tempo(v / this.walkSpeed) / wDur;
-      const rateR = tempo(v / this.runSpeed) / rDur;
-      this.phase = (this.phase + dt * THREE.MathUtils.lerp(rateW, rateR, runF)) % 1;
+    if (this.weight < 0.002) {
+      // Not showing: keep the air state honest so a landing after a swing still reads.
+      this.airborne = !s.grounded && this.airborne;
+      return;
     }
+    const A = this.actions;
+
+    // ---- air and landing, from the existing grounded / vertical speed state
+    if (!s.grounded) {
+      this.airT += dt;
+      if (!this.airborne && (s.vy > 0.8 || this.airT > AIR_AFTER)) {
+        this.airborne = true;
+        this.jumped = s.vy > 0.8;
+        this.startT = JUMP_FROM;
+        this.airClipT = 0;
+      }
+    } else {
+      if (this.airborne) {
+        this.landT = LAND_FROM;
+        // A hop barely dips; a real drop lands hard.
+        this.landStrength = THREE.MathUtils.clamp((this.airT - 0.15) / 0.55, 0.3, 1);
+      }
+      this.airborne = false;
+      this.airT = 0;
+    }
+    if (this.airborne) {
+      this.startT += dt;
+      this.airClipT += dt;
+    }
+    this.landT += dt;
     this.idleT += dt;
-    // Jump: skip the wind-up (the jump is instant in game), hold the airborne part,
-    // then let the landing play out while blending back to the ground cycle.
-    // Real jumps (rising) start at once; a step off a kerb has to last a moment.
-    this.airT = s.grounded ? 0 : this.airT + dt;
-    if (!s.grounded && !this.airborne && (s.vy > 0.8 || this.airT > 0.2)) {
-      this.airborne = true;
-      this.jumpT = (this.jump?.getClip().duration ?? 1) * 0.3;
+
+    // ---- targets
+    const tgt = { idle: 0, walk: 0, jog: 0, run: 0, jumpStart: 0, jumpAir: 0, fall: 0, land: 0 } as Record<ClipName, number>;
+    if (this.airborne) {
+      const start = this.jumped && A.jumpStart && this.startT < JUMP_FROM + JUMP_HOLD ? 1 : 0;
+      const fall = A.fall && this.airT > FALL_AFTER && s.vy < -2 ? 1 : 0;
+      tgt.jumpStart = start;
+      tgt.fall = (1 - start) * fall;
+      tgt.jumpAir = (1 - start) * (1 - fall);
+      if (!A.jumpAir) {
+        tgt.fall += tgt.jumpAir;
+        tgt.jumpAir = 0;
+      }
+    } else {
+      // Landing: held while standing, let go quickly when moving off.
+      const moving = smoothstep((v - 0.6) / 1.6);
+      const hold = LAND_HOLD * (1 - 0.6 * moving);
+      const land = A.land && this.landT < LAND_FROM + hold ? this.landStrength * (1 - 0.5 * moving) : 0;
+      const ground = 1 - land;
+      const move = smoothstep(v / IDLE_BELOW);
+      const mix = this.gaitMix(v, s.paces ?? { walk: 1.9, jog: 3.4, run: 5.8 });
+      tgt.land = land;
+      tgt.idle = ground * (1 - move);
+      for (const g of GAITS) tgt[g] = ground * move * mix[g];
+      if (!A.idle) {
+        tgt.walk += tgt.idle;
+        tgt.idle = 0;
+      }
     }
-    if (s.grounded) this.airborne = false;
-    const jDur = this.jump?.getClip().duration ?? 1;
-    this.jumpT = Math.min(this.jumpT + dt, this.airborne ? jDur * 0.62 : jDur);
-    this.jumpW = THREE.MathUtils.damp(this.jumpW, this.airborne && this.jump ? 1 : 0, this.airborne ? 14 : 7, dt);
-    const ground = 1 - this.jumpW;
-    let wIdle = ground * (1 - move);
-    let wWalk = ground * move * (1 - runF);
-    let wRun = ground * move * runF;
-    if (!this.walk) {
-      wRun += wWalk;
-      wWalk = 0;
+    // ---- crossfade every layer toward its target, then normalise (the mixer would show the bind pose in any gap)
+    let sum = 0;
+    for (const k of Object.keys(this.w) as ClipName[]) {
+      if (!A[k]) {
+        this.w[k] = 0;
+        continue;
+      }
+      const rate = this.airborne || k === 'land' || k === 'jumpStart' || k === 'jumpAir' || k === 'fall' ? FADE_AIR : FADE_GROUND;
+      this.w[k] = THREE.MathUtils.damp(this.w[k], tgt[k], rate, dt);
+      sum += this.w[k];
     }
-    if (!this.run) {
-      wWalk += wRun;
-      wRun = 0;
+    if (sum < 1e-4) {
+      const first = (Object.keys(A) as ClipName[]).find((k) => A[k]);
+      if (first) this.w[first] = sum = 1;
     }
-    if (!this.idle) {
-      wWalk += wIdle;
-      wIdle = 0;
+
+    // ---- gait phase: distance travelled over the blended stride, so the planted foot keeps pace
+    const gw = GAITS.reduce((t, g) => t + this.w[g], 0);
+    if (gw > 1e-3 && v > 0.02) {
+      let stride = 0;
+      for (const g of GAITS) stride += (this.w[g] / gw) * this.stride[g];
+      let dur = 0;
+      for (const g of GAITS) dur += (this.w[g] / gw) * (A[g]?.getClip().duration ?? 1);
+      const rate = Math.min(v / Math.max(0.05, stride), MAX_TEMPO / Math.max(0.05, dur));
+      const before = this.phase;
+      this.phase = (this.phase + dt * rate) % 1;
+      // Footsteps where the clips' heels strike (left at 0, right half a cycle on).
+      if (s.grounded && gw / sum > 0.5) {
+        const strength = THREE.MathUtils.clamp(v / 5, 0.25, 1);
+        if (this.phase < before) this.onFootPlant?.(1, strength);
+        else if (before < RIGHT_LANDS && this.phase >= RIGHT_LANDS) this.onFootPlant?.(-1, strength);
+      }
     }
-    if (this.idle) {
-      this.idle.time = this.idleT % this.idle.getClip().duration;
-      this.idle.setEffectiveWeight(wIdle);
-    }
-    if (this.walk) {
-      this.walk.time = this.phase * this.walk.getClip().duration;
-      this.walk.setEffectiveWeight(wWalk);
-    }
-    if (this.run) {
-      this.run.time = this.phase * this.run.getClip().duration;
-      this.run.setEffectiveWeight(wRun);
-    }
-    if (this.jump) {
-      this.jump.time = this.jumpT;
-      this.jump.setEffectiveWeight(this.jumpW);
+
+    // ---- pose the clips
+    for (const k of Object.keys(this.w) as ClipName[]) {
+      const a = A[k];
+      if (!a) continue;
+      const d = a.getClip().duration;
+      if (k === 'idle') a.time = this.idleT % d;
+      else if (k === 'walk' || k === 'jog' || k === 'run') a.time = this.phase * d;
+      else if (k === 'jumpStart') a.time = Math.min(this.startT, d);
+      else if (k === 'jumpAir' || k === 'fall') a.time = this.airClipT % d;
+      else a.time = Math.min(this.landT, d);
+      a.setEffectiveWeight(this.w[k] / sum);
     }
     this.mixer.update(0);
     this.armature.updateMatrixWorld(true);
     this.apply();
+    if (this.ground && s.grounded && !this.airborne) this.feetOnGround(dt);
+    else {
+      this.ikL = THREE.MathUtils.damp(this.ikL, 0, IK_RATE, dt);
+      this.ikR = THREE.MathUtils.damp(this.ikR, 0, IK_RATE, dt);
+    }
   }
 
   private qProc = new THREE.Quaternion();
@@ -538,5 +667,89 @@ export class PlayerClips {
       if (parent) bone.quaternion.premultiply(this.qProc.copy(this.world[parent]).invert());
     }
     this.rig.root.updateMatrixWorld(true);
+  }
+
+  // ---------------------------------------------------------------- terrain foot IK
+
+  private v1 = new THREE.Vector3();
+  private v2 = new THREE.Vector3();
+  private v3 = new THREE.Vector3();
+  private v4 = new THREE.Vector3();
+  private q1 = new THREE.Quaternion();
+  private q2 = new THREE.Quaternion();
+  private q3 = new THREE.Quaternion();
+
+  /**
+   * The clips walk on a flat floor at the character's origin. On a stair or a slope, each foot is moved to
+   * the real ground under it (eased, within reach): the pelvis drops for the lower foot and the other leg
+   * bends with two-bone IK, the knee staying in the plane the clip had it in, the foot keeping its angle.
+   */
+  private feetOnGround(dt: number): void {
+    const b = this.rig.bones;
+    const rootY = this.rig.root.position.y;
+    const ankleL = b['foot.L'].getWorldPosition(this.v1);
+    const ankleR = b['foot.R'].getWorldPosition(this.v2);
+    const reach = (p: THREE.Vector3) => THREE.MathUtils.clamp(this.ground!(p.x, p.z, rootY + 0.6) - rootY, -IK_REACH, IK_REACH);
+    const w = this.weight;
+    this.ikL = THREE.MathUtils.damp(this.ikL, reach(ankleL) * w, IK_RATE, dt);
+    this.ikR = THREE.MathUtils.damp(this.ikR, reach(ankleR) * w, IK_RATE, dt);
+    const drop = Math.max(0, -Math.min(this.ikL, this.ikR));
+    if (drop < 1e-3 && Math.abs(this.ikL) < 1e-3 && Math.abs(this.ikR) < 1e-3) return;
+    // Pelvis down (the root bone is not rotated, so hips space y is world y up to the character's scale of 1).
+    b.hips.position.y -= drop;
+    this.rig.root.updateMatrixWorld(true);
+    this.liftLeg('L', this.ikL + drop);
+    this.liftLeg('R', this.ikR + drop);
+    this.rig.root.updateMatrixWorld(true);
+  }
+
+  /** Raises one ankle by `up` metres (world) with two-bone IK on thigh and shin. */
+  private liftLeg(side: 'L' | 'R', up: number): void {
+    if (up < 1e-3) return;
+    const b = this.rig.bones;
+    const thigh = b[`thigh.${side}`];
+    const shin = b[`shin.${side}`];
+    const foot = b[`foot.${side}`];
+    const hip = thigh.getWorldPosition(new THREE.Vector3());
+    const knee = shin.getWorldPosition(new THREE.Vector3());
+    const ankle = foot.getWorldPosition(new THREE.Vector3());
+    const footWorld = foot.getWorldQuaternion(this.q3);
+    const l1 = hip.distanceTo(knee);
+    const l2 = knee.distanceTo(ankle);
+    const target = this.v3.copy(ankle);
+    target.y += up;
+    // Knee plane: keep the clip's bend direction.
+    const toT = this.v4.copy(target).sub(hip);
+    let d = toT.length();
+    const dir = toT.multiplyScalar(1 / Math.max(1e-5, d));
+    d = THREE.MathUtils.clamp(d, Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-3);
+    const cosA = THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+    const pole = knee.clone().sub(hip);
+    pole.addScaledVector(dir, -pole.dot(dir));
+    if (pole.lengthSq() < 1e-8) pole.set(0, 0, 1).applyQuaternion(this.rig.root.quaternion).addScaledVector(dir, -dir.z);
+    pole.normalize();
+    const newKnee = hip.clone().addScaledVector(dir, l1 * cosA).addScaledVector(pole, l1 * Math.sqrt(1 - cosA * cosA));
+    const newAnkle = hip.clone().addScaledVector(dir, d);
+    // Thigh: turn (in the world) from the old knee direction to the new one.
+    const turnThigh = this.q1.setFromUnitVectors(knee.clone().sub(hip).normalize(), newKnee.clone().sub(hip).normalize());
+    const thighWorld = thigh.getWorldQuaternion(new THREE.Quaternion()).premultiply(turnThigh);
+    this.setWorld(thigh, thighWorld);
+    // Shin: from where the thigh turn left it to the new ankle.
+    shin.updateMatrixWorld(true);
+    const kneeNow = shin.getWorldPosition(new THREE.Vector3());
+    const ankleNow = foot.getWorldPosition(new THREE.Vector3());
+    const turnShin = this.q2.setFromUnitVectors(ankleNow.sub(kneeNow).normalize(), newAnkle.clone().sub(kneeNow).normalize());
+    const shinWorld = shin.getWorldQuaternion(new THREE.Quaternion()).premultiply(turnShin);
+    this.setWorld(shin, shinWorld);
+    // Foot keeps the angle the clip gave it.
+    foot.updateMatrixWorld(true);
+    this.setWorld(foot, footWorld);
+  }
+
+  /** Sets a bone's world rotation (its parent's is current). */
+  private setWorld(bone: THREE.Object3D, q: THREE.Quaternion): void {
+    const parent = bone.parent!.getWorldQuaternion(new THREE.Quaternion());
+    bone.quaternion.copy(parent.invert().multiply(q));
+    bone.updateMatrixWorld(true);
   }
 }
