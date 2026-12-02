@@ -19,6 +19,25 @@ On the install page and Campus Quest's title screen (`src/fonts/`), from Google 
 - Teko, by Indian Type Foundry: https://fonts.google.com/specimen/Teko
 - Mukta, by Ek Type: https://fonts.google.com/specimen/Mukta
 
+Campus Quest's menus, loading screen and garage (`src/campus/menu/fonts.css`), Latin subsets from Google Fonts via
+Fontsource, SIL Open Font License 1.1:
+
+- Barlow Condensed, by Jeremy Tribby: https://fonts.google.com/specimen/Barlow+Condensed
+- Rajdhani, by Indian Type Foundry: https://fonts.google.com/specimen/Rajdhani
+
+## Sound
+
+Every sound in both games, the Campus Quest menu music, the interface clicks and the garage's workshop ambience
+included (`src/campus/menu/menuAudio.ts`), is synthesised at runtime with the Web Audio API. There are no audio
+files in play yet.
+
+## Downloaded weapon sounds and effects (CC0, not yet used in play)
+
+Recorded gunshots (The Free Firearm Sound Library: Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanna), reloads,
+casings, ricochets, flybys, impacts, explosions and rocket sounds from Freesound, and muzzle, tracer, spark, smoke and
+explosion sprites and flipbooks (Kenney; Unity Labs). All CC0 1.0. Per-file sources, authors and links:
+`public/assets/audio/weapons/ATTRIBUTION.md` and `public/assets/vfx/ATTRIBUTION.md`.
+
 ## Assets: Poly Haven, CC0 (public domain)
 
 Downloaded by `scripts/fetch-assets.mjs` from https://polyhaven.com.
@@ -27,7 +46,7 @@ Downloaded by `scripts/fetch-assets.mjs` from https://polyhaven.com.
 rock_face_03, pine_bark, bark_brown_02, weathered_planks, weathered_plank_siding, beam_wall_01, old_planks_02,
 brown_planks_04, rusty_metal_02, rusty_corrugated_iron, corrugated_iron_02, concrete_floor_worn_001.
 
-**Campus Quest surfaces** (sized for the game by `scripts/build-textures.mjs`): asphalt_02, concrete_pavers,
+**Campus Quest surfaces** (sized for the game by `scripts/build-textures.mjs`): clean_asphalt (the roads, with its AO map), concrete_pavers,
 painted_concrete, plastered_wall_03, worn_cracked_plaster, yellow_plaster, peeling_painted_wall,
 white_plaster_rough_01, corrugated_iron, painted_worn_brick, brick_wall_02, terrazzo_tiles, granite_tile, grass_ground,
 park_dirt, stony_dirt_path, dry_decay_leaves (and rusty_corrugated_iron, above, on the old tin roofs).
