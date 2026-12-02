@@ -1,7 +1,7 @@
 # Weapon visual effects: sources and licences
 
 Downloaded 2026-12-02. Every file here is **CC0 1.0 (public domain)**: free for commercial use,
-no attribution required. Credit is listed anyway. In play: the Unity flipbooks Explosion01, Explosion02, Explosion01-nofire, DiscSmoke01 and WispySmoke01 and Kenney's scorch_02 (`src/campus/explosions.ts`); the rest is on hand. Originals (zips) are kept in
+no attribution required. Credit is listed anyway. Not wired into the game yet. Originals (zips) are kept in
 `props texture and 3d  models/weapon_vfx_sources/` (git-ignored).
 
 ## kenney_particle_pack/ — Particle Pack by Kenney (kenney.nl)
@@ -26,3 +26,19 @@ no attribution required. Credit is listed anyway. In play: the Unity flipbooks E
   `Explosion00_5x5`, `Explosion01_5x5`, `Explosion02_5x5` (fireball into smoke), `Explosion01-nofire_5x5` (smoke
   burst), `FireBall01_8x8`, `WispySmoke01_8x8` (muzzle/barrel smoke), `DiscSmoke01_16x4` (ground dust ring).
 - The HDR EXR versions are in the source zips.
+
+## Fire (unity_labs_flipbooks/, same Unity Labs CC0 set)
+
+`Flame02_16x4`, `Flame03_16x4`, `SmallFlame01_16x4` (flames), `FireBall02_8x8`, `FireBall03_8x8` (fireballs; these two
+have no alpha: drawn additively).
+
+## blood/ — CC0 from OpenGameArt
+
+- `blood_stain_01..03.png`: Horror Texture Pack by Screaming Brain Studios (stains, 512 px),
+  https://opengameart.org/content/horror-texture-pack, CC0.
+- `blood_spray_sheet.png`: "Animations - Blood Splatter 1" by Sinestesia (sprite sheet, red half used),
+  https://opengameart.org/content/animations-blood-splatter-1, CC0.
+- `blood_splatter_mask.png`: "Liquid Splatter Pixel Texture" by AlejandroHaibi (white, tinted in game),
+  https://opengameart.org/content/liquid-splatter-pixel-texture, CC0.
+- Also kept in the source folder: "Blood Splatter" by ExileGL (https://opengameart.org/content/blood-splatter, CC0) and
+  "Blood Splatters" by AntumDeluge (https://opengameart.org/content/blood-splatters, CC0).

@@ -39,6 +39,12 @@ casings, ricochets, flybys, impacts, explosions and rocket sounds from Freesound
 explosion sprites and flipbooks (Kenney; Unity Labs). All CC0 1.0. Per-file sources, authors and links:
 `public/assets/audio/weapons/ATTRIBUTION.md` and `public/assets/vfx/ATTRIBUTION.md`.
 
+Player and character animation clips added for sneaking, getting up, hit reactions and throwing (CrouchIdle,
+CrouchWalk, GetUp, HitChest, HitHead, Throw): the Mesh2Motion human animation library, CC0
+(https://github.com/Mesh2Motion/mesh2motion-app, static/assets/human/animations/), retargeted by
+`tools/retarget_player.py`; 53 more of its clips (pistol, rifle, melee, deaths, dodges) are in
+`art-source/animation/mesh2motion/` for later.
+
 ## Assets: Poly Haven, CC0 (public domain)
 
 Downloaded by `scripts/fetch-assets.mjs` from https://polyhaven.com.

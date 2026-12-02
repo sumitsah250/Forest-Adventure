@@ -3,7 +3,7 @@
 Downloaded 2026-12-02. Every file here is **CC0 1.0 (public domain)**: free for commercial use,
 no attribution required. Credit is listed anyway, as good practice.
 
-In play: Campus Quest's pistol and rifle (`src/campus/guns.ts` lists the files and regions it uses: the PPQ and Mosin-Nagant shots, bolt, magazine, slide, casings, impacts and ricochets). The rest is on hand for later.
+Not wired into the game yet (the game's sounds are still synthesised by `src/audio/`).
 
 ## gunshot/ — The Free Firearm Sound Library (real recordings)
 
@@ -107,3 +107,14 @@ with a free Freesound account if you want it.
 | `rpg/rocket_launch_fs182794.mp3` | Rocket Launch.flac | qubodup | — | https://freesound.org/people/qubodup/sounds/182794/ |
 | `rpg/far_away_rocket_launch_fs211617.mp3` | Far Away Rocket Launch | qubodup | — | https://freesound.org/people/qubodup/sounds/211617/ |
 | `rpg/rpg_explosion_fs818982.mp3` | RPG Explosion | Yoshicakes77 | — | https://freesound.org/people/Yoshicakes77/sounds/818982/ |
+| `tire/tire_puncture_pop_hit_punch_fs243375.mp3` | Tire Puncture Pop Hit Punch | JohnsonBrandEditing | — | https://freesound.org/people/JohnsonBrandEditing/sounds/243375/ |
+| `tire/puncture_fs457442.mp3` | PUNCTURE | SamuelGremaud | — | https://freesound.org/people/SamuelGremaud/sounds/457442/ |
+| `tire/deflating_tyre_fs457443.mp3` | DEFLATING TYRE | SamuelGremaud | — | https://freesound.org/people/SamuelGremaud/sounds/457443/ |
+| `tire/air_hiss_fs367125.mp3` | Air Hiss | Jofae | — | https://freesound.org/people/Jofae/sounds/367125/ |
+| `tire/balloon_popping_fs178475.mp3` | Balloon Popping | DigitalDominic | — | https://freesound.org/people/DigitalDominic/sounds/178475/ |
+| `impact_body/body_hit_fs276600.mp3` | body_hit.wav | insanity54 | — | https://freesound.org/people/insanity54/sounds/276600/ |
+| `impact_body/blood_splat_fs825524.mp3` | Blood Splat | Vikra9409 | — | https://freesound.org/people/Vikra9409/sounds/825524/ |
+| `impact_body/punches_hits_fs853588.mp3` | Punches/hits | Wigglesworth | — | https://freesound.org/people/Wigglesworth/sounds/853588/ |
+| `fire/fire_burning_fs234856.mp3` | Fire Burning.wav | mlsulli | — | https://freesound.org/people/mlsulli/sounds/234856/ |
+| `fire/crackling_fire_crushing_bark_fs415201.mp3` | Crackling Fire (Crushing Bark).mp3 | Yin_Yang_Jake007 | — | https://freesound.org/people/Yin_Yang_Jake007/sounds/415201/ |
+| `fire/fire_crackling_in_fireplace_fs444920.mp3` | Fire crackling in fireplace | NomadApe | — | https://freesound.org/people/NomadApe/sounds/444920/ |

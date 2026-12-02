@@ -90,6 +90,14 @@ CLIPS = [
     dict(name='JumpAir', src='m2m', file='jump-air.glb', loop='whole', ground='air'),
     dict(name='Fall', src='m2m', file='freefall.glb', loop='whole', ground='air'),
     dict(name='Land', src='m2m', file='jump-land.glb', loop=False, ground='last'),
+    # Sneaking and taking cover (the cover key, src/campus/cover.ts): a crouched idle and a crouched walk in place.
+    dict(name='CrouchIdle', src='m2m', file='crouch-idle.glb', loop='whole', ground='low'),
+    dict(name='CrouchWalk', src='m2m', file='crouch-walk.glb', loop='whole', ground='low'),
+    # People knocked down get up with this (on their backs at the start, standing at the end), and flinch at a hit.
+    dict(name='GetUp', src='m2m', file='laytoidle.glb', loop=False, ground='last'),
+    dict(name='HitChest', src='m2m', file='hit-chest.glb', loop=False, ground='first'),
+    dict(name='HitHead', src='m2m', file='hit-head.glb', loop=False, ground='first'),
+    dict(name='Throw', src='m2m', file='grenade-throw.glb', loop=False, ground='first'),
 ]
 
 
