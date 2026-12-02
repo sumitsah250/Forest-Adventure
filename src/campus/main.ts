@@ -1450,7 +1450,11 @@ async function boot(): Promise<void> {
   const stepWeapon = (d: number) => {
     const list = WEAPONS.filter((w) => !lockedWeapons.includes(w.id));
     const i = list.findIndex((w) => w.id === weaponId);
-    void equip(list[(i + d + list.length) % list.length].id, true);
+    const id = list[(i + d + list.length) % list.length].id;
+    void equip(id, true);
+    // Shown on the wheel for a moment, so the scroll can be seen.
+    wheel.peek(id);
+    sfx('hover');
   };
   if (weaponId !== 'tscale') void equip(weaponId, false);
 
@@ -2816,8 +2820,11 @@ async function boot(): Promise<void> {
       for (let i = 0; i < CATEGORIES.length; i += 1) {
         if (!input.pressed(`weapon${i + 1}`)) continue;
         const pick = wheel.quickPick(i, weaponId);
-        if (pick) void equip(pick, true);
-        else sfx('denied');
+        if (pick) {
+          void equip(pick, true);
+          wheel.peek(pick);
+          sfx('hover');
+        } else sfx('denied');
       }
     }
 

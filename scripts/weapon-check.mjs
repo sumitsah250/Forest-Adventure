@@ -574,7 +574,21 @@ if (only.includes('blood')) {
   await page.evaluate(() => window.__campus.cinema.release?.());
 }
 
-const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people', 'kart', 'smash', 'shoot', 'grenade', 'crash', 'npc', 'cover', 'tyre', 'blood'].includes(i));
+// Scrolling without the wheel: the wheel shows for a moment on the new weapon, then goes.
+if (only.includes('scroll')) {
+  const before = await page.evaluate(() => window.__campus.weaponId);
+  for (let k = 0; k < 2; k += 1) {
+    await page.evaluate(() => window.__campus.input.simulatePress('WheelDown'));
+    await wait(250);
+  }
+  const during = await page.evaluate(() => ({ weapon: window.__campus.weaponId, shown: document.querySelector('.cq-ww')?.classList.contains('peek'), name: document.querySelector('.cq-ww-hub-name')?.textContent }));
+  await shot('scroll');
+  await wait(2200);
+  const after = await page.evaluate(() => document.querySelector('.cq-ww')?.classList.contains('open'));
+  console.log('scroll:', JSON.stringify({ before, during, stillShownAfter2s: after }));
+}
+
+const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people', 'kart', 'smash', 'shoot', 'grenade', 'crash', 'npc', 'cover', 'tyre', 'blood', 'scroll'].includes(i));
 for (const id of ids.length || only.length ? ids : ['tscale', 'bat', 'crowbar', 'machete', 'hatchet', 'katana', 'sledgehammer']) {
   await page.evaluate((id) => window.__campus.equip(id), id);
   await wait(1200);

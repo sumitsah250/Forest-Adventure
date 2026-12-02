@@ -277,8 +277,34 @@ export class WeaponWheel {
     s.pips.replaceChildren(...(s.list.length > 1 ? s.list.map((_, k) => Object.assign(document.createElement('span'), { className: k === s.pick ? 'on' : '' })) : []));
   }
 
+  private peekTimer = 0;
+
+  /**
+   * A glimpse of the wheel without opening it (the mouse wheel or a number key changed the weapon): shown for a
+   * moment, the weapon now in hand highlighted, nothing to steer and the world not slowed.
+   */
+  peek(id: WeaponId): void {
+    if (this.visible) return;
+    this.refresh();
+    const w = weaponById(id);
+    const i = CATEGORIES.findIndex((c) => c.id === w.category);
+    const s = this.segs[i];
+    const k = s.list.findIndex((x) => x.id === id);
+    if (k >= 0) s.pick = k;
+    this.drawSegment(s);
+    this.focus(i, true);
+    this.el.classList.add('open', 'peek');
+    clearTimeout(this.peekTimer);
+    this.peekTimer = window.setTimeout(() => {
+      if (!this.visible) this.el.classList.remove('open');
+      this.el.classList.remove('peek');
+    }, 1500);
+  }
+
   /** Opens on the weapon in hand. */
   show(current: WeaponId): void {
+    clearTimeout(this.peekTimer);
+    this.el.classList.remove('peek');
     this.refresh();
     const w = weaponById(current);
     const i = CATEGORIES.findIndex((c) => c.id === w.category);

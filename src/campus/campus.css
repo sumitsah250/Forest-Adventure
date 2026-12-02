@@ -1189,3 +1189,8 @@ body.is-touch .cq-ammo { bottom: auto; top: 120px; }
 }
 .cq-cover-hint.on { opacity: 1; }
 .cq-cover-hint b { display: inline-block; min-width: 18px; margin-right: 6px; padding: 0 4px; border-radius: 3px; background: var(--cq-gold); color: #1c2230; text-align: center; }
+/* A glimpse of the wheel (the mouse wheel or a number key changed the weapon): smaller, no veil, nothing to click. */
+.cq-ww.peek { pointer-events: none; }
+.cq-ww.peek .cq-ww-veil { opacity: 0 !important; }
+.cq-ww.peek .cq-ww-hub-hint { opacity: 0 !important; }
+.cq-ww.open.peek .cq-ww-dial { transform: translate(-50%, -50%) scale(0.78); opacity: 0.94; }
