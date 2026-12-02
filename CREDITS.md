@@ -29,7 +29,8 @@ Fontsource, SIL Open Font License 1.1:
 
 Every sound in both games, the Campus Quest menu music, the interface clicks and the garage's workshop ambience
 included (`src/campus/menu/menuAudio.ts`), is synthesised at runtime with the Web Audio API, except Campus Quest's
-guns (below): their shots, bolt, magazine, slide, casings, impacts and ricochets are recordings (`src/campus/guns.ts`).
+guns, grenade and Kalki's crashes (below): shots, bolt, magazine, slide, casings, impacts, ricochets, explosions and crunches are
+recordings (`src/campus/guns.ts`, `explosions.ts`).
 
 ## Weapon sounds and effects (CC0)
 

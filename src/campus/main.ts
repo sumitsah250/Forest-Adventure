@@ -68,6 +68,8 @@ import { Fireflies, Lightning, Rain, Sparks } from './fx.ts';
 import { Barks, TScale, type MeleeTarget } from './tscale.ts';
 import { WEAPONS, WeaponWheel, weaponById, weaponModel, type WeaponId } from './arsenal.ts';
 import { CampusGuns, WHEEL_GUN } from './guns.ts';
+import { Grenades } from './grenades.ts';
+import { Explosions } from './explosions.ts';
 import type { ShotHit } from '../weapons/combat.ts';
 import type { WeaponDef } from '../weapons/defs.ts';
 import { CampusSound } from './soundscape.ts';
@@ -963,7 +965,8 @@ async function boot(): Promise<void> {
     void p;
   };
   const UP_SHOT = ['Are you out of your mind?!', 'Somebody call the police!', "Aama... I can't feel my arm!", 'Stay away from me!', 'Help! Help!'];
-  Person.onUp = (p, cause) => barks.say(p.drawnPos, pickLine(cause === 'vehicle' ? UP_KART : cause === 'shot' ? UP_SHOT : UP_SCALE));
+  const UP_BLAST = ['My ears...!', 'What was that?!', 'Is everyone okay?!', 'Aama...'];
+  Person.onUp = (p, cause) => barks.say(p.drawnPos, pickLine(cause === 'vehicle' ? UP_KART : cause === 'shot' ? UP_SHOT : cause === 'blast' ? UP_BLAST : UP_SCALE));
   Person.onDodge = (p) => barks.say(p.drawnPos, pickLine(DODGE));
   // Knocked down, people go limp (character/ragdoll.ts): the ground, and walls, steps and Kalki through Rapier's
   // point projection (the terrain left out: the ground height covers it, exactly and for less).
@@ -1190,8 +1193,8 @@ async function boot(): Promise<void> {
   // ------------------------------------------------------------------ the weapon wheel (arsenal.ts)
   // Hold Tab (LB on a pad) on foot: the world slows, the mouse picks a slice, letting go takes it in hand.
   const wheel = new WeaponWheel(uiRoot);
-  /** Not in play yet (the grenade arrives with its own system). */
-  const lockedWeapons: WeaponId[] = ['grenade'];
+  /** Slices that can't be taken (none now; kept for missions that hand weapons out). */
+  const lockedWeapons: WeaponId[] = [];
 
   // ------------------------------------------------------------------ the guns (guns.ts)
   // The Poly Haven pistol and rifle on the forest game's weapon system, with recorded shots. A round floors whoever it
@@ -1216,6 +1219,55 @@ async function boot(): Promise<void> {
     audio.meleeHit('drone', 2, hit.point);
     for (let i = 0; i < 26; i += 1) sparks.emit(hit.point, sv.set(shotDir.x * 3 + (Math.random() - 0.5) * 6, 1 + Math.random() * 4, shotDir.z * 3 + (Math.random() - 0.5) * 6), i % 3 ? CYAN : WHITE, 0.3 + Math.random() * 0.4, 8);
   };
+  // ------------------------------------------------------------------ the stick grenade (grenades.ts, explosions.ts)
+  const explosions = new Explosions(audio);
+  scene.add(explosions.group);
+  const blastDir = new THREE.Vector3();
+  /** What a blast does: throws people near it, scatters the rest, drops drones, shoves Kalki and staggers the player. */
+  const explode = (at: THREE.Vector3, groundY: number) => {
+    explosions.blast(at, groundY, camera.position);
+    for (const p of people) {
+      if (!p.rig.root.visible) continue;
+      const pd = p.drawnPos;
+      const d = Math.hypot(pd.x - at.x, pd.z - at.z);
+      if (d < 8 && !p.down) {
+        blastDir.set(pd.x - at.x, 0, pd.z - at.z).normalize();
+        p.knockDown(blastDir.x, blastDir.z, 3 + 11 * (1 - d / 8), 'blast', at.x, at.z);
+        if (Math.random() < 0.5) barks.say(p.drawnPos, pickLine(SHOT_OOF));
+      } else if (d < 50) p.scare(at.x, at.z);
+    }
+    for (const d of missions.meleeDrones(gunDrones)) {
+      if (d.obj.position.distanceTo(at) < 9) missions.strikeDrone(d, blastDir.subVectors(d.obj.position, at).setY(0.4).normalize(), 2);
+    }
+    const kb = kart.vehicle.phys.body;
+    const kd = kart.position.distanceTo(at);
+    if (kd < 9) {
+      blastDir.subVectors(kart.position, at).setY(0.6).normalize();
+      const j = kb.mass() * 9 * (1 - kd / 9);
+      kb.applyImpulseAtPoint({ x: blastDir.x * j, y: blastDir.y * j, z: blastDir.z * j }, { x: kart.position.x, y: kart.position.y - 0.2, z: kart.position.z }, true);
+    }
+    const pd = player.position.distanceTo(at);
+    if (mode === 'foot' && pd < 7) {
+      player.flinch = 1;
+      blastDir.subVectors(player.position, at).setY(0).normalize();
+      player.push(blastDir.x * 7 * (1 - pd / 7), blastDir.z * 7 * (1 - pd / 7));
+    }
+    // Felt as much as heard: the shake by distance, a beat of slow motion close by.
+    const near = Math.max(0, 1 - camera.position.distanceTo(at) / 45);
+    shakeAmp = Math.max(shakeT > 0 ? shakeAmp : 0, 0.25 + near * 1.1);
+    shakeLen = shakeT = 0.5 + near * 0.4;
+    punch = Math.max(punch, near * 0.8);
+    if (near > 0.55) slowmo(0.45);
+    // Dirt and stones thrown up, embers.
+    for (let i = 0; i < 70; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 3 + Math.random() * 9;
+      sparks.emit(at, sv.set(Math.cos(a) * sp, 3 + Math.random() * 9, Math.sin(a) * sp), i % 4 ? DUST : EMBER, 0.6 + Math.random() * 0.9, i % 4 ? 9 : 4);
+    }
+  };
+  const grenades = new Grenades({ player, physics, heightAt: (x, z) => ground.standAt(x, z), camera, audio, explode }, uiRoot);
+  scene.add(grenades.root);
+
   guns.weapons.onShot = () => {
     for (const p of people) {
       if (!p.rig.root.visible || p.busy) continue;
@@ -1246,6 +1298,7 @@ async function boot(): Promise<void> {
     }
     if (w.kind === 'gun') {
       tscale.setWeapon(null, null);
+      grenades.equip(false);
       const gun = WHEEL_GUN[id as keyof typeof WHEEL_GUN];
       try {
         await guns.prepare(gun);
@@ -1258,6 +1311,16 @@ async function boot(): Promise<void> {
       return;
     }
     guns.equip(null);
+    if (w.kind === 'throw') {
+      tscale.setWeapon(null, null);
+      const model = await weaponModel('grenade').catch(() => null);
+      if (weaponId !== id || !model) return;
+      grenades.setModel(model);
+      void explosions.load();
+      grenades.equip(true);
+      return;
+    }
+    grenades.equip(false);
     if (w.kind === 'melee') {
       const model = id === 'tscale' ? null : await weaponModel(id).catch(() => null);
       if (weaponId !== id) return;
@@ -1735,6 +1798,63 @@ async function boot(): Promise<void> {
       shakeAmp = Math.max(shakeT > 0 ? shakeAmp : 0, 0.35);
       shakeLen = shakeT = 0.2;
     }
+  };
+
+  // ------------------------------------------------------------------ Kalki crashing
+  // How hard is the speed it loses in the hit (m/s): the recorded crunch, sparks and bits of the bodywork off the
+  // bumper, a jolt of the camera that grows with it, slow motion for the worst; the damage adds up, and past a
+  // point the engine smokes (grey, then black) until it has been driven a while.
+  const kartVPre = new THREE.Vector3();
+  const kartVNow = new THREE.Vector3();
+  const crashAt = new THREE.Vector3();
+  const crashDir = new THREE.Vector3();
+  const PLASTIC = new THREE.Color('#26282c');
+  let crashCool = 0;
+  let kartDamage = 0;
+  let smokeT = 0;
+  const kartCrash = (k: number) => {
+    if (crashCool > 0 || mode !== 'kart') return;
+    const v = kart.vehicle.phys.body.linvel();
+    kartVNow.set(v.x, v.y, v.z);
+    const lost = kartVPre.distanceTo(kartVNow);
+    const c = THREE.MathUtils.clamp(Math.max(lost / 12, k * 0.6), 0, 1);
+    if (c < 0.15) return;
+    crashCool = 0.3;
+    void explosions.load();
+    // The bumper: ahead of the buggy along the way it was going.
+    const fb = kart.vehicle.phys.basis();
+    const dir = kartVPre.lengthSq() > 0.5 ? crashDir.copy(kartVPre).setY(0).normalize() : crashDir.set(fb.fx, 0, fb.fz);
+    crashAt.copy(kart.position).addScaledVector(dir, 1.5).setY(kart.position.y + 0.25);
+    audio.playSample('crash', crashAt, { gain: 0.5 + c * 0.9, ref: 4, rolloff: 1, room: 0.2, echo: 0.15 * c });
+    const n = Math.round(10 + c * 40);
+    for (let i = 0; i < n; i += 1) {
+      const back = -1.5 - Math.random() * 3;
+      const vx = dir.x * back + (Math.random() - 0.5) * 6;
+      const vz = dir.z * back + (Math.random() - 0.5) * 6;
+      sparks.emit(crashAt, sv.set(vx, 1 + Math.random() * 4 * (0.5 + c), vz), i % 3 === 0 ? PLASTIC : i % 3 === 1 ? EMBER : DUST, 0.4 + Math.random() * 0.6, i % 3 === 0 ? 9 : 5);
+    }
+    shakeAmp = Math.max(shakeT > 0 ? shakeAmp : 0, 0.3 + c * 0.9);
+    shakeLen = shakeT = 0.25 + c * 0.35;
+    punch = Math.max(punch, c * 0.7);
+    if (c > 0.7) slowmo(0.4);
+    // A hard hit raises a cloud of dust off the bumper.
+    if (c > 0.4) {
+      explosions.puff(crashAt, 1.6 + c, 0);
+      explosions.puff(sv.copy(crashAt).add(crashDir.clone().multiplyScalar(-0.6)).setY(crashAt.y + 0.4), 1.2 + c, 0.1);
+    }
+    kartDamage = Math.min(4, kartDamage + c);
+  };
+  /** Once a frame: the crash cooldown, and smoke from a battered engine. */
+  const kartAfterCrash = (dt: number) => {
+    crashCool = Math.max(0, crashCool - dt);
+    kartDamage = Math.max(0, kartDamage - dt * (mode === 'kart' ? 0.012 : 0.004));
+    if (kartDamage < 1.2) return;
+    smokeT -= dt;
+    if (smokeT > 0) return;
+    smokeT = 0.14 + Math.random() * 0.1;
+    const b = kart.vehicle.phys.basis();
+    crashAt.copy(kart.position).addScaledVector(sv.set(b.fx, 0, b.fz), -0.9).setY(kart.position.y + 0.7);
+    explosions.puff(crashAt, 1.1 + Math.random() * 0.7, THREE.MathUtils.clamp((kartDamage - 1) / 1.6, 0, 1));
   };
 
   const toTitle = () => {
@@ -2316,7 +2436,7 @@ async function boot(): Promise<void> {
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, guns, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, guns, grenades, explosions, explode, get kartDamage() { return kartDamage; }, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
 
   let last = performance.now();
   let acc = 0;
@@ -2546,6 +2666,7 @@ async function boot(): Promise<void> {
     guns.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');
     if (playing && mode === 'foot' && !wheel.open && input.pressed('holster')) guns.toggleHolster();
     guns.syncTargets(people, missions.meleeDrones(gunDrones), onPersonShot, onDroneShot);
+    grenades.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');
     tscale.hidden = mode !== 'foot';
     let exitPressed = false;
     let look = { x: 0, y: 0 };
@@ -2577,6 +2698,9 @@ async function boot(): Promise<void> {
       if (input.pressed('KeyP')) openPause();
       if (mode === 'foot') footing();
       acc += dt;
+      // Kalki's velocity before this frame's steps: a crash is how much of it a hit takes away.
+      const kv = kart.vehicle.phys.body.linvel();
+      kartVPre.set(kv.x, kv.y, kv.z);
       let steps = 0;
       while (acc >= FIXED_DT && steps < 6) {
         player.update(FIXED_DT, input);
@@ -2598,6 +2722,7 @@ async function boot(): Promise<void> {
           const k = Math.min(1, f / 15000);
           audio.impact(k, kart.position);
           kart.vehicle.shake = Math.max(kart.vehicle.shake, k);
+          kartCrash(k);
         }
       });
     } else {
@@ -2618,6 +2743,10 @@ async function boot(): Promise<void> {
     ui.setStamina(state === 'play' && mode === 'foot' ? player.stamina : null, player.winded);
     tscale.afterAnimate(adt, time);
     guns.afterFrame(adt, playing && mode === 'foot');
+    grenades.afterAnimate(adt);
+    kartAfterCrash(adt);
+    grenades.updateHud(playing && mode === 'foot');
+    explosions.update(adt, camera);
 
     if (state !== 'title' && titleDip.style.opacity !== '0') titleDip.style.opacity = '0';
     if (state === 'title') {
@@ -2855,7 +2984,7 @@ async function boot(): Promise<void> {
       touch?.update({
         mode: mode === 'foot' ? 'foot' : 'vehicle',
         prompt: missions.promptText ? { text: missions.promptText, progress: 0 } : rovePrompt ? { text: rovePrompt, progress: 0 } : null,
-        radio: null, armed: !!guns.selected, drawn: guns.drawn, melee: !!tscale.weapon, wheel: true, needsRecovery: (mode === 'kart' && kart.vehicle.needsRecovery) || (!!rk && rk.upsetT > 0.5), flashlight: false, lights: kart.vehicle.lightsOn,
+        radio: null, armed: !!guns.selected, drawn: guns.drawn, melee: !!tscale.weapon || grenades.selected, wheel: true, needsRecovery: (mode === 'kart' && kart.vehicle.needsRecovery) || (!!rk && rk.upsetT > 0.5), flashlight: false, lights: kart.vehicle.lightsOn,
         boost: (mode === 'kart' && kart.boostUnlocked) || mode === 'race',
       });
     }

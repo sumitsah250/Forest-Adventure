@@ -225,7 +225,85 @@ for (const mode of only.filter((i) => ['kart', 'smash', 'shoot'].includes(i))) {
   await wait(1500);
 }
 
-const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people', 'kart', 'smash', 'shoot'].includes(i));
+// The grenade: wound up (the arc), thrown among three people, the blast filmed from the side at half speed.
+if (only.includes('grenade')) {
+  await page.evaluate(async () => {
+    const c = window.__campus;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    if (c.mode !== 'foot') c.exitKart?.();
+    c.equip('grenade');
+    await sleep(2500);
+    const X = -40, Z = 42;
+    c.player.teleport(X - 16, c.ground.heightAt(X - 16, Z), Z, -Math.PI / 2);
+    c.player.yaw = -Math.PI / 2;
+    c.player.pitch = -0.1;
+    const free = c.people.filter((q) => !q.route && !q.down).slice(0, 3);
+    free.forEach((q, i) => q.place(X + (i - 1) * 2.2, Z + (i === 1 ? 1.5 : -1), -Math.PI / 2));
+    window.__gPeople = free;
+    await sleep(1200);
+    c.input.simulatePress('KeyF', true);
+  });
+  await wait(900);
+  await shot('grenade-arc');
+  await page.evaluate(() => {
+    const c = window.__campus;
+    c.input.simulateRelease('KeyF');
+  });
+  await wait(700);
+  await page.evaluate(() => {
+    const c = window.__campus;
+    const V = c.camera.position.constructor;
+    const X = -40, Z = 42, h = c.ground.heightAt(X, Z);
+    c.cinema.talk(new V(X - 3, h + 3, Z + 16), new V(X - 2, h + 1.5, Z), c.camera);
+    c.cinema.setBars?.(false);
+    c.timeScale = 0.5;
+  });
+  for (let k = 0; k < 12; k += 1) {
+    await wait(330);
+    await page.screenshot({ path: join(outDir, `weapons-${label}-grenade${String(k).padStart(2, '0')}.png`), clip: { x: 140, y: 60, width: 1000, height: 600 } });
+  }
+  console.log('grenade:', JSON.stringify(await page.evaluate(() => ({ down: window.__gPeople.map((q) => q.down), left: window.__campus.grenades.count }))));
+  await page.evaluate(() => {
+    const c = window.__campus;
+    c.timeScale = 1;
+    c.cinema.release?.();
+  });
+}
+// Kalki into the library wall at about 60 km/h, from the side.
+if (only.includes('crash')) {
+  await page.evaluate(async () => {
+    const c = window.__campus;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    c.equip('tscale');
+    c.enterKart();
+    await sleep(800);
+    c.kart.place(-22, -20, Math.PI / 2, c.ground);
+    await sleep(800);
+    const V = c.camera.position.constructor;
+    const h = c.ground.heightAt(-4, -20);
+    c.cinema.talk(new V(-9, h + 1.8, -15.5), new V(-4.5, h + 0.8, -20.5), c.camera);
+    c.cinema.setBars?.(false);
+    c.input.simulatePress('KeyW', true);
+    c.kart.vehicle.phys.body.setLinvel({ x: 17, y: 0, z: 0 }, true);
+    c.timeScale = 0.4;
+  });
+  for (let k = 0; k < 12; k += 1) {
+    await wait(150);
+    await page.screenshot({ path: join(outDir, `weapons-${label}-crash${String(k).padStart(2, '0')}.png`), clip: { x: 140, y: 60, width: 1000, height: 600 } });
+  }
+  console.log('crash: kart at', JSON.stringify(await page.evaluate(() => window.__campus.kart.position.toArray().map((v) => +v.toFixed(1)))), 'damage', await page.evaluate(() => window.__campus.kartDamage.toFixed(2)), 'fx', JSON.stringify(await page.evaluate(() => {
+    const e = window.__campus.explosions;
+    return { books: [...e.books.keys()], visible: e.flips.filter((f) => f.mesh.visible).map((f) => [f.mesh.position.toArray().map((v) => +v.toFixed(1)), +f.mesh.scale.x.toFixed(2), +f.mat.uniforms.opacity.value.toFixed(2)]) };
+  })));
+  await page.evaluate(() => {
+    const c = window.__campus;
+    c.input.simulateRelease('KeyW');
+    c.timeScale = 1;
+    c.cinema.release?.();
+  });
+}
+
+const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people', 'kart', 'smash', 'shoot', 'grenade', 'crash'].includes(i));
 for (const id of ids.length || only.length ? ids : ['tscale', 'bat', 'crowbar', 'machete', 'hatchet', 'katana', 'sledgehammer']) {
   await page.evaluate((id) => window.__campus.equip(id), id);
   await wait(1200);

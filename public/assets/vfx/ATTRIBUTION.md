@@ -1,7 +1,7 @@
 # Weapon visual effects: sources and licences
 
 Downloaded 2026-12-02. Every file here is **CC0 1.0 (public domain)**: free for commercial use,
-no attribution required. Credit is listed anyway. Not wired into the game yet. Originals (zips) are kept in
+no attribution required. Credit is listed anyway. In play: the Unity flipbooks Explosion01, Explosion02, Explosion01-nofire, DiscSmoke01 and WispySmoke01 and Kenney's scorch_02 (`src/campus/explosions.ts`); the rest is on hand. Originals (zips) are kept in
 `props texture and 3d  models/weapon_vfx_sources/` (git-ignored).
 
 ## kenney_particle_pack/ — Particle Pack by Kenney (kenney.nl)

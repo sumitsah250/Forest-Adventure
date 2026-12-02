@@ -27,7 +27,7 @@ export interface Ground {
 export type RoutePt = [number, number];
 
 /** What knocked someone down (the host picks the sound and what they say). */
-export type DownCause = 'scale' | 'vehicle' | 'shot';
+export type DownCause = 'scale' | 'vehicle' | 'shot' | 'blast';
 
 /** Going over (s), the bounce on landing (s), and getting up (s). */
 const FALL = 0.42;
@@ -330,7 +330,7 @@ export class Person {
     // A shot drops them where they stand (no slide to speak of) and they stay down longer.
     this.slideV = cause === 'vehicle' ? Math.min(7, speed * 0.55) : cause === 'shot' ? Math.min(1.6, speed * 0.3) : speed;
     this.airH = cause === 'vehicle' ? Math.min(0.85, Math.max(0, speed - 4) * 0.11) : 0;
-    this.lieFor = cause === 'vehicle' ? 1.6 + Math.random() * 0.6 : cause === 'shot' ? 3.5 + Math.random() * 2.5 : 0.9 + Math.random() * 0.5;
+    this.lieFor = cause === 'vehicle' ? 1.6 + Math.random() * 0.6 : cause === 'shot' || cause === 'blast' ? 3.5 + Math.random() * 2.5 : 0.9 + Math.random() * 0.5;
     this.landed = false;
     this.offset0.copy(this.offset);
     this.dodgeT = -1;
@@ -364,6 +364,11 @@ export class Person {
       const top = new THREE.Vector3().copy(d).multiplyScalar(speed * 0.8).setY(0.3);
       v.copy(d).multiplyScalar(speed * 0.25);
       rd.launch(v, { chest: top, neck: top, head: top, shL: top, shR: top });
+    } else if (cause === 'blast') {
+      // A blast: the whole body thrown away from it and up, the side nearer it harder (it tumbles).
+      v.copy(d).multiplyScalar(speed).setY(speed * 0.45 + 1);
+      const near = new THREE.Vector3().copy(d).multiplyScalar(speed * 0.35).setY(speed * 0.2);
+      rd.launch(v, { ftL: near, ftR: near, knL: near, knR: near }, (Math.random() - 0.5) * 3);
     } else {
       // A round: a push where it struck; the rest of the body simply gives way.
       rd.launch(v.copy(d).multiplyScalar(0.4));
@@ -371,7 +376,7 @@ export class Person {
     }
     rd.onImpact = (at, sp) => Person.onLand?.(this, at, this.cause, Math.max(this.force * 0.6, sp));
     this.landed = true;
-    this.lieFor = cause === 'shot' ? 2.5 + Math.random() * 2 : 1 + Math.random() * 0.8;
+    this.lieFor = cause === 'shot' || cause === 'blast' ? 2.5 + Math.random() * 2 : 1 + Math.random() * 0.8;
   }
 
   /** Lying still: the body is the animation's again, blended out of the pose it fell into. */
