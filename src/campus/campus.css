@@ -1064,28 +1064,89 @@ body.cq-race-replay .cq-mini, body.cq-race-replay .cq-stats, body.cq-race-replay
 }
 @keyframes race-count-still { 0%, 80% { opacity: 1; transform: translate(-50%, -50%); } 100% { opacity: 0; transform: translate(-50%, -50%); } }
 
-/* The weapon wheel (arsenal.ts): hold Tab / LB, steer with the mouse or right stick, let go to take it. */
-.cq-wheel {
-  position: absolute; left: 50%; top: 50%; width: min(560px, 92vw, 92vh); aspect-ratio: 1; transform: translate(-50%, -50%) scale(0.92);
-  opacity: 0; pointer-events: none; transition: opacity 0.12s, transform 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.2); z-index: 30;
-  filter: drop-shadow(0 10px 30px rgba(0, 0, 0, 0.55));
+/* The weapon wheel (arsenal.ts): eight category segments round a hub, over a dark blurred veil, in Campus Quest's gold. */
+.cq-ww { position: fixed; inset: 0; z-index: 30; pointer-events: none; visibility: hidden; font-family: 'Barlow Condensed', 'Rajdhani', system-ui, sans-serif; }
+.cq-ww.open { pointer-events: auto; visibility: visible; }
+.cq-ww-veil {
+  position: absolute; inset: 0; opacity: 0; transition: opacity 0.16s ease-out;
+  background: radial-gradient(circle at 50% 50%, rgba(8, 12, 22, 0.28) 0, rgba(6, 9, 16, 0.62) 55%, rgba(3, 5, 10, 0.8) 100%);
+  backdrop-filter: blur(6px) saturate(0.75); -webkit-backdrop-filter: blur(6px) saturate(0.75);
 }
-.cq-wheel.open { opacity: 1; transform: translate(-50%, -50%) scale(1); pointer-events: auto; }
-.cq-wheel-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.cq-wheel-slice { fill: rgba(10, 14, 22, 0.72); stroke: rgba(255, 255, 255, 0.1); stroke-width: 1.5; cursor: pointer; transition: fill 0.08s; }
-.cq-wheel-slice.on { fill: rgba(242, 210, 122, 0.3); stroke: var(--cq-gold); stroke-width: 2.5; }
-.cq-wheel-slice.locked { fill: rgba(10, 14, 22, 0.45); cursor: default; }
-.cq-wheel-icon {
-  position: absolute; width: 21%; height: 11%; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center;
-  pointer-events: none; font-size: clamp(22px, 4.4vmin, 34px); color: #fff; opacity: 0.85;
+.cq-ww.open .cq-ww-veil, .cq-ww.open .cq-ww-hub-hint { opacity: 1; }
+.cq-ww-dial {
+  position: absolute; left: 50%; top: 50%; width: min(640px, 94vmin); aspect-ratio: 1; transform: translate(-50%, -50%) scale(0.86) rotate(-6deg);
+  opacity: 0; transition: opacity 0.14s ease-out, transform 0.22s cubic-bezier(0.18, 0.9, 0.25, 1.15);
 }
-.cq-wheel-icon img { max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.8)); }
-/* The T-scale has no model file: drawn here, a maple blade under a black head. */
-.cq-wheel-tbar { position: relative; display: block; width: 82%; height: 18%; min-height: 6px; background: #d9bb8c; border-radius: 1px; }
-.cq-wheel-tbar::after { content: ''; position: absolute; right: -4%; top: -170%; width: 8%; height: 440%; background: #17181b; border-radius: 1px; }
-.cq-wheel-mid { position: absolute; left: 50%; top: 50%; width: 34%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
-.cq-wheel-name { font-size: clamp(15px, 3vmin, 21px); font-weight: 700; color: #fff; text-transform: uppercase; letter-spacing: 0.06em; line-height: 1.1; }
-.cq-wheel-line { margin-top: 6px; font-size: clamp(11px, 2vmin, 13px); color: var(--cq-gold); line-height: 1.25; }
+.cq-ww.open .cq-ww-dial { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0); }
+.cq-ww:not(.open) .cq-ww-dial { transition-duration: 0.1s, 0.12s; }
+.cq-ww-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 18px 40px rgba(0, 0, 0, 0.6)); }
+.cq-ww-bezel { fill: none; stroke: rgba(242, 210, 122, 0.22); stroke-width: 1.5; }
+.cq-ww-bezel.inner { stroke: rgba(255, 255, 255, 0.1); }
+.cq-ww-seg { cursor: pointer; }
+.cq-ww-seg .fill { fill: url(#cq-ww-glass); stroke: rgba(255, 255, 255, 0.09); stroke-width: 1.2; transition: stroke 0.12s; }
+.cq-ww-seg .hot { fill: url(#cq-ww-hot); opacity: 0; transition: opacity 0.14s ease-out; }
+.cq-ww-seg .edge { fill: none; stroke: var(--cq-gold); stroke-width: 5; stroke-linecap: round; opacity: 0; transition: opacity 0.14s ease-out; }
+.cq-ww-seg .edge.glow { stroke-width: 12; }
+.cq-ww-seg:hover .fill { stroke: rgba(255, 255, 255, 0.2); }
+.cq-ww-seg.on .fill { stroke: rgba(242, 210, 122, 0.7); }
+.cq-ww-seg.on .hot, .cq-ww-seg.on .edge { opacity: 1; }
+.cq-ww-seg.on .edge.glow { opacity: 0.55; }
+.cq-ww-seg.empty .fill { fill: rgba(6, 9, 15, 0.58); }
+.cq-ww-seg.empty { cursor: default; }
+.cq-ww-seg.empty.on .hot { opacity: 0.35; }
+.cq-ww-content {
+  position: absolute; width: 22%; height: 16%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 4%; pointer-events: none; color: #fff; transition: transform 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+}
+.cq-ww-content.on { transform: translate(-50%, -50%) scale(1.1); }
+.cq-ww-label { font-size: clamp(10px, 1.85vmin, 13px); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55); transition: color 0.12s; }
+.cq-ww-content.on .cq-ww-label { color: var(--cq-gold); }
+.cq-ww-content.empty .cq-ww-label { color: rgba(255, 255, 255, 0.28); }
+.cq-ww-iconbox { width: 100%; height: 52%; display: flex; align-items: center; justify-content: center; }
+.cq-ww-icon { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, 0.86); }
+.cq-ww-icon img { max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.85)) brightness(1.05); }
+.cq-ww-icon svg { height: 92%; width: auto; }
+.cq-ww-content:not(.on) .cq-ww-icon img { filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.85)) brightness(0.82) saturate(0.7); }
+.cq-ww-none { font-size: clamp(11px, 2vmin, 14px); color: rgba(255, 255, 255, 0.22); letter-spacing: 0.1em; text-transform: uppercase; }
+/* The T-scale has no picture file: drawn, a maple blade under a black head. */
+.cq-ww-tbar { position: relative; display: block; width: 80%; height: 13%; min-height: 5px; background: #d9bb8c; border-radius: 1px; box-shadow: 0 2px 3px rgba(0, 0, 0, 0.6); }
+.cq-ww-tbar::after { content: ''; position: absolute; right: -4%; top: -180%; width: 7%; height: 460%; background: #17181b; border-radius: 1px; }
+.cq-ww-pips { display: flex; gap: 4px; height: 5px; }
+.cq-ww-pips span { width: 5px; height: 5px; border-radius: 50%; background: rgba(255, 255, 255, 0.28); transition: background 0.12s, transform 0.12s; }
+.cq-ww-pips span.on { background: var(--cq-gold); transform: scale(1.3); }
+.cq-ww-hub {
+  position: absolute; left: 50%; top: 50%; width: 36%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 6%; box-sizing: border-box;
+  background: radial-gradient(circle at 50% 38%, rgba(26, 38, 60, 0.95), rgba(8, 12, 21, 0.96) 70%);
+  box-shadow: inset 0 0 0 1px rgba(242, 210, 122, 0.25), inset 0 0 30px rgba(0, 0, 0, 0.5); color: #fff;
+}
+.cq-ww-hub.swap > div { animation: cq-ww-in 0.18s ease-out; }
+@keyframes cq-ww-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.cq-ww-hub-icon { width: 62%; height: 19%; display: flex; align-items: center; justify-content: center; margin-bottom: 3%; }
+.cq-ww-hub-cat { font-size: clamp(9px, 1.6vmin, 12px); letter-spacing: 0.22em; text-transform: uppercase; color: var(--cq-gold); font-weight: 600; }
+.cq-ww-hub-name { font-size: clamp(16px, 3.4vmin, 25px); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.05; margin-top: 1%; }
+.cq-ww-hub.empty .cq-ww-hub-name { color: rgba(255, 255, 255, 0.45); }
+.cq-ww-hub-ammo { display: flex; align-items: baseline; gap: 6px; margin-top: 3%; font-variant-numeric: tabular-nums; min-height: 1em; }
+.cq-ww-hub-ammo .mag { font-size: clamp(20px, 4.2vmin, 32px); font-weight: 700; line-height: 1; }
+.cq-ww-hub-ammo .mag.out { color: #ff6a5a; }
+.cq-ww-hub-ammo .res { font-size: clamp(13px, 2.4vmin, 17px); color: rgba(255, 255, 255, 0.7); }
+.cq-ww-hub-ammo .cap { font-size: clamp(9px, 1.5vmin, 11px); letter-spacing: 0.14em; text-transform: uppercase; color: rgba(255, 255, 255, 0.5); padding: 2px 6px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 3px; }
+.cq-ww-hub-ammo .cap.solo { color: rgba(255, 255, 255, 0.6); }
+.cq-ww-hub-line { margin-top: 3%; font-size: clamp(10px, 1.7vmin, 13px); color: rgba(255, 255, 255, 0.62); line-height: 1.2; }
+.cq-ww-hub-hint { position: absolute; bottom: max(3vh, 14px); left: 50%; transform: translateX(-50%); white-space: nowrap; opacity: 0; transition: opacity 0.2s 0.08s; font-size: clamp(10px, 1.6vmin, 12px); letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.5); }
+.cq-ww-step {
+  position: absolute; top: 50%; width: 13%; aspect-ratio: 1; transform: translateY(-50%); border: 0; border-radius: 50%; padding: 0;
+  background: rgba(242, 210, 122, 0.14); color: var(--cq-gold); font-size: clamp(18px, 3.4vmin, 26px); line-height: 1; cursor: pointer; font-family: inherit;
+}
+.cq-ww-step.prev { left: 3%; }
+.cq-ww-step.next { right: 3%; }
+.cq-ww-step:hover { background: rgba(242, 210, 122, 0.28); }
+/* With a mouse the steps are the scroll wheel's; the arrows are for touch. */
+.cq-ww:not(.touch) .cq-ww-step { opacity: 0.55; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cq-ww-dial, .cq-ww-content, .cq-ww-veil { transition: none; }
+  .cq-ww-hub.swap > div { animation: none; }
+}
 
 /* Guns (guns.ts): crosshair, hit marker, rounds left, the rifle's scope. */
 .cq-gunhud { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.15s; z-index: 5; }

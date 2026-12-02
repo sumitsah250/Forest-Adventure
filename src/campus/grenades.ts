@@ -52,6 +52,8 @@ export class Grenades {
   readonly root = new THREE.Group();
   selected = false;
   count = MAX;
+  /** Most carried. */
+  readonly max = MAX;
   private host: GrenadeHost;
   private proto: THREE.Object3D | null = null;
   private inHand: THREE.Object3D | null = null;

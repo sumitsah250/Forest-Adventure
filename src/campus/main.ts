@@ -66,12 +66,12 @@ import { CheckRing, Drone, coinModel, itemModel, shardModel } from './actors.ts'
 import { Cinema, type Shot } from './cinema.ts';
 import { Fireflies, Lightning, Rain, Sparks } from './fx.ts';
 import { Barks, TScale, type MeleeTarget } from './tscale.ts';
-import { WEAPONS, WeaponWheel, weaponById, weaponModel, type WeaponId } from './arsenal.ts';
+import { CATEGORIES, WEAPONS, WeaponWheel, weaponById, weaponModel, type WeaponId } from './arsenal.ts';
 import { CampusGuns, WHEEL_GUN } from './guns.ts';
 import { Grenades } from './grenades.ts';
 import { Explosions } from './explosions.ts';
 import type { ShotHit } from '../weapons/combat.ts';
-import type { WeaponDef } from '../weapons/defs.ts';
+import { CAMPUS_GUNS, type WeaponDef } from '../weapons/defs.ts';
 import { CampusSound } from './soundscape.ts';
 import { buildHumps } from './ramps.ts';
 import { WheelSpray } from '../vehicles/spray.ts';
@@ -1192,7 +1192,7 @@ async function boot(): Promise<void> {
 
   // ------------------------------------------------------------------ the weapon wheel (arsenal.ts)
   // Hold Tab (LB on a pad) on foot: the world slows, the mouse picks a slice, letting go takes it in hand.
-  const wheel = new WeaponWheel(uiRoot);
+  const wheel = new WeaponWheel(uiRoot, input.isTouch);
   /** Slices that can't be taken (none now; kept for missions that hand weapons out). */
   const lockedWeapons: WeaponId[] = [];
 
@@ -1277,7 +1277,7 @@ async function boot(): Promise<void> {
       if (d2 < 20 * 20 && Math.random() < 0.25) barks.say(p.drawnPos, pickLine(SCARED));
     }
   };
-  wheel.setLocked(lockedWeapons);
+  wheel.setOwned(WEAPONS.filter((w) => !lockedWeapons.includes(w.id)).map((w) => w.id));
   wheel.onTick = () => sfx('hover');
   let weaponId: WeaponId = 'tscale';
   try {
@@ -1328,9 +1328,22 @@ async function boot(): Promise<void> {
     } else tscale.setWeapon(null, null);
   };
   wheel.onTap = (id) => {
-    wheel.hide();
+    wheel.close();
+    sfx('select');
     void equip(id, true);
   };
+  // The hub's rounds: the gun's own magazine and reserve (full, as it would come, before it is first taken), grenades carried.
+  wheel.info = (id) => {
+    const w = weaponById(id);
+    if (w.kind === 'throw') return { mag: grenades.count, magSize: grenades.max, reserve: null };
+    if (w.kind !== 'gun') return null;
+    const g = WHEEL_GUN[id as keyof typeof WHEEL_GUN];
+    const def = CAMPUS_GUNS[g];
+    const o = guns.weapons.owned.get(g);
+    return { mag: o ? o.mag : def.magSize, magSize: def.magSize, reserve: o ? guns.weapons.reserve[def.ammo] : def.startReserve };
+  };
+  /** Closed with Escape or right-click: shut until the wheel key is let go. */
+  let wheelShut = false;
   /** The mouse wheel's step through the weapons that can be taken. */
   const stepWeapon = (d: number) => {
     const list = WEAPONS.filter((w) => !lockedWeapons.includes(w.id));
@@ -2305,7 +2318,14 @@ async function boot(): Promise<void> {
     openPause();
   };
   input.onPointerLockChange = (locked) => {
-    // Esc releases the mouse: treat it as pause (unless a dialogue or quiz took the mouse).
+    // Esc releases the mouse: treat it as pause (unless a dialogue or quiz took the mouse). With the weapon wheel
+    // open it only closes the wheel (a click on the game takes the mouse back).
+    if (!locked && wheel.open) {
+      wheel.close();
+      wheelShut = true;
+      sfx('back');
+      return;
+    }
     if (!locked && state === 'play' && !ui.modal) openPause();
   };
   canvas.addEventListener('click', () => {
@@ -2643,24 +2663,49 @@ async function boot(): Promise<void> {
 
     // The weapon wheel: held open on foot (a tap of the touch button toggles it); let go to take the pick.
     const wheelOk = playing && mode === 'foot' && !lookAt;
+    const held = input.held('inventory') || input.held('camera');
+    if (!held) wheelShut = false;
     if (!wheelOk) {
-      if (wheel.open) wheel.hide();
+      if (wheel.open) wheel.close();
     } else if (input.isTouch) {
       if (input.pressed('inventory')) {
-        if (wheel.open) wheel.hide();
-        else wheel.show(weaponId);
+        if (wheel.open) {
+          wheel.close();
+          sfx('close');
+        } else {
+          wheel.show(weaponId);
+          sfx('open');
+        }
       }
-    } else {
-      const held = input.held('inventory') || input.held('camera');
-      if (held && !wheel.open) {
-        wheel.show(weaponId);
-        sfx('open');
-      } else if (!held && wheel.open) {
-        const pick = wheel.hide();
-        if (pick !== weaponId || !tscale.drawn) void equip(pick, true);
+    } else if (wheel.open && (input.pressed('Escape') || input.pressed('MouseRight'))) {
+      // Escape or right-click: closed, nothing changed (and it stays shut while the key is still down).
+      wheel.close();
+      wheelShut = true;
+      sfx('back');
+    } else if (held && !wheel.open && !wheelShut) {
+      wheel.show(weaponId);
+      sfx('open');
+    } else if (!held && wheel.open) {
+      const pick = wheel.hide();
+      if (pick && (pick !== weaponId || (weaponById(pick).kind === 'melee' && !tscale.drawn) || (weaponById(pick).kind === 'gun' && !guns.drawn))) {
+        sfx('select');
+        void equip(pick, true);
+      } else sfx('close');
+    }
+    if (wheelOk && wheel.open) {
+      // Inside the wheel: the mouse wheel steps through the highlighted category, number keys pick one.
+      if (input.pressed('nextWeapon') || input.pressed('prevWeapon')) wheel.cycle(input.pressed('nextWeapon') ? 1 : -1);
+      for (let i = 0; i < CATEGORIES.length; i += 1) if (input.pressed(`weapon${i + 1}`)) wheel.pickCategory(i);
+    } else if (wheelOk) {
+      if (input.pressed('nextWeapon') || input.pressed('prevWeapon')) stepWeapon(input.pressed('nextWeapon') ? 1 : -1);
+      // Number keys without the wheel: that category's weapon (again to step through it).
+      for (let i = 0; i < CATEGORIES.length; i += 1) {
+        if (!input.pressed(`weapon${i + 1}`)) continue;
+        const pick = wheel.quickPick(i, weaponId);
+        if (pick) void equip(pick, true);
+        else sfx('denied');
       }
     }
-    if (wheelOk && !wheel.open && (input.pressed('nextWeapon') || input.pressed('prevWeapon'))) stepWeapon(input.pressed('nextWeapon') ? 1 : -1);
 
     // The T-scale reads the attack button and sets the body's heading, pace and arms for this frame.
     tscale.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');

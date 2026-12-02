@@ -70,16 +70,99 @@ await page.evaluate(() => {
 });
 await wait(1500);
 
-// The wheel: held open, steered toward the right (the machete's slice), let go.
+// The wheel, end to end: each check opens it (Tab held), steers, maybe scrolls or cancels, lets go, and reads what
+// is in hand. Screenshots of the open wheel along the way.
 if (!only.length || only.includes('wheel')) {
-  await page.evaluate(() => window.__campus.input.simulatePress('Tab', true));
-  await wait(400);
-  await page.evaluate(() => window.__campus.wheel.steer(60, 10));
-  await wait(300);
-  await shot('wheel');
-  await page.evaluate(() => window.__campus.input.simulateRelease('Tab'));
-  await wait(900);
-  console.log('wheel: picked', await page.evaluate(() => window.__campus.weaponId));
+  const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  const c = (fn, arg) => page.evaluate(fn, arg);
+  const open = async () => {
+    await c(() => window.__campus.input.simulatePress('Tab', true));
+    await wait(350);
+  };
+  const steer = async (dx, dy) => {
+    await c(([dx, dy]) => window.__campus.wheel.steer(dx, dy), [dx, dy]);
+    await frame();
+  };
+  const release = async () => {
+    await c(() => window.__campus.input.simulateRelease('Tab'));
+    await wait(700);
+  };
+  const state = () => c(() => ({ weapon: window.__campus.weaponId, open: window.__campus.wheel.open }));
+  const results = [];
+  const check = (name, got, want) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    results.push(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${JSON.stringify(got)}${ok ? '' : ` (wanted ${JSON.stringify(want)})`}`);
+  };
+  await c(() => window.__campus.equip('tscale'));
+  await wait(800);
+  // 1. Opens on the weapon in hand; steer to the pistol (up and right), let go: the pistol.
+  await open();
+  check('opens', (await state()).open, true);
+  await shot('wheel-open');
+  await steer(70, -70);
+  await shot('wheel-pistol');
+  await release();
+  check('pistol taken', await state(), { weapon: 'pistol', open: false });
+  // 2. Melee (up), scrolled twice: the second weapon after the one shown.
+  await open();
+  await steer(0, -90);
+  const shown = await c(() => window.__campus.wheel.current().id);
+  await c(() => window.__campus.input.simulatePress('WheelDown'));
+  await frame();
+  await c(() => window.__campus.input.simulatePress('WheelDown'));
+  await frame();
+  const scrolled = await c(() => window.__campus.wheel.current().id);
+  await shot('wheel-melee');
+  await release();
+  check(`melee scrolled from ${shown}`, (await state()).weapon, scrolled);
+  // 3. An empty category (SMG, to the right): nothing changes.
+  await open();
+  await steer(100, 0);
+  check('SMG empty', await c(() => window.__campus.wheel.current()), null);
+  await shot('wheel-empty');
+  await release();
+  check('nothing taken from empty', (await state()).weapon, scrolled);
+  // 4. Right-click cancels; held Tab doesn't reopen it; then Escape cancels too.
+  await open();
+  await steer(-70, 70);
+  await c(() => window.__campus.input.simulatePress('MouseRight'));
+  await frame();
+  await wait(200);
+  check('right-click closes', (await state()).open, false);
+  await release();
+  check('right-click kept the weapon', (await state()).weapon, scrolled);
+  await open();
+  await steer(0, 90);
+  await c(() => window.__campus.input.simulatePress('Escape'));
+  await frame();
+  await wait(200);
+  check('escape closes', (await state()).open, false);
+  await release();
+  check('escape kept the weapon', (await state()).weapon, scrolled);
+  // 5. Number keys without the wheel: 5 sniper, 7 grenade, 1 melee, 1 again the next melee weapon.
+  const key = async (k) => {
+    await c((k) => window.__campus.input.simulatePress(k), k);
+    await wait(700);
+    return (await state()).weapon;
+  };
+  check('5: sniper', await key('Digit5'), 'rifle');
+  check('7: throwable', await key('Digit7'), 'grenade');
+  const m1 = await key('Digit1');
+  const m2 = await key('Digit1');
+  check(`1, 1: melee steps (${m1} then ${m2})`, m1 !== m2 && m1 !== null && m2 !== null, true);
+  check('3: empty SMG keeps the weapon', await key('Digit3'), m2);
+  // 6. The hub's rounds: the rifle, after two shots.
+  await c(() => window.__campus.equip('rifle'));
+  await wait(2500);
+  await c(() => window.__campus.input.simulatePress('MouseLeft'));
+  await wait(1600);
+  await open();
+  await steer(0, 100);
+  const ammo = await c(() => document.querySelector('.cq-ww-hub-ammo')?.textContent);
+  await shot('wheel-sniper');
+  await release();
+  check('hub shows rifle rounds', ammo, '4/ 20Mag 5');
+  console.log(results.join(String.fromCharCode(10)));
 }
 
 // Guns: aimed, fired (frames right after each shot catch the flash), reloaded; then a shot at someone nearby.
