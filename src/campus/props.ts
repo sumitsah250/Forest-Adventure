@@ -485,8 +485,8 @@ export class Motorbike {
     // Sumit: pelvis just above the seat; the sit pose puts it 0.53 m above the character origin.
     const seat = at('seat', [0, 0.965, -0.16]);
     const origin = seat.clone().add(new THREE.Vector3(0, 0.1 - 0.53, 0.04));
+    // Its shadow comes from the character's own shadow caster (character/playerModel.ts).
     const rig = createCharacter(riderOutfit);
-    rig.mesh.castShadow = true;
     rig.mesh.frustumCulled = false;
     if (extras.length) dressExtras(rig, extras);
     rig.root.position.copy(origin);

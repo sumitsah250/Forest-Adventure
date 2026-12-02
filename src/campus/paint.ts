@@ -4,7 +4,6 @@
 import { DATA, WORLD_HALF, badmintonCourts, orientedRect, segDist, type AreaData, type LineData, type Pt } from './geo.ts';
 import { CLS } from './ground.ts';
 import { SURF, type ScanGround } from './scanGround.ts';
-import { mulberry32 } from '../world/rng.ts';
 
 type Style = 'ground' | 'map' | 'class';
 
@@ -15,7 +14,8 @@ const GROUND: Record<string, string> = {
   parking: '#8f8c84', water: '#3d5a66', plaza: '#a7a092', residential: '#86805f', basketball: '#9b9a93', tennis: '#4f6f6c', volleyball: '#9b8360',
   // The WRC ground is hard-packed earth, not turf.
   soccer: '#9a8662', table_tennis: '#9b9a93', badminton: '#4d6b5c', pitch: '#7a8a55',
-  road: '#4b4c4d', roadEdge: '#76746c', residentialRoad: '#77736a', service: '#626260', footway: '#b9b2a3', footEdge: '#58544c', path: '#8b7150', steps: '#9d978c',
+  // Roads: overridden by the asphalt texture's own average colour on the ground (paintPlan's roadTone, world.ts).
+  road: '#706f6a', roadEdge: '#76746c', residentialRoad: '#76746e', service: '#73726c', footway: '#b9b2a3', footEdge: '#58544c', path: '#8b7150', steps: '#9d978c',
   track: '#86735a', drain: '#4c524c', apron: '#a39e92', footprint: '#77746d',
 };
 
@@ -127,6 +127,12 @@ function lineStyle(l: LineData): { key: string; edge?: string; w: number } | nul
   }
 }
 
+/** A mapped road painted as asphalt (the roads and paved service roads: roadSurface.ts marks and wears these). */
+export function isAsphalt(l: LineData): boolean {
+  const k = lineStyle(l)?.key;
+  return !l.area && (k === 'road' || k === 'residentialRoad' || k === 'service');
+}
+
 /** Plan colours for the surveyed surface classes (scanGround.ts codes). */
 const SURF_FILL: Record<Exclude<Style, 'ground'>, Record<number, [number, number, number]>> = {
   map: { [SURF.grass]: [184, 214, 154], [SURF.dirt]: [222, 210, 180], [SURF.paved]: [232, 226, 212], [SURF.road]: [246, 244, 238], [SURF.scrub]: [165, 199, 140] },
@@ -155,9 +161,12 @@ function surfaceLayer(scan: ScanGround, style: Exclude<Style, 'ground'>): HTMLCa
 /**
  * Paints the plan at `size` pixels over the playable square. With the drone survey (`scan`), the
  * ground is the surveyed photo (ground style) or surface classes (map, class) under the mapped roads;
- * footpaths and paved yards then sit exactly where they are on the campus.
+ * footpaths and paved yards then sit exactly where they are on the campus. `roadTone` (ground style): the colour
+ * the asphalt is painted, the real asphalt texture's average (world.ts), where the texture has faded out.
+ * The ground's fine grain and colour variation come from the real surface textures laid over this plan
+ * (world.ts), not from noise painted here.
  */
-export function paintPlan(size: number, style: Style, scan?: ScanGround): HTMLCanvasElement {
+export function paintPlan(size: number, style: Style, scan?: ScanGround, roadTone?: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   // Every plan is kept in ordinary memory (willReadFrequently): Chrome may throw away a GPU-backed 2D
@@ -173,9 +182,9 @@ export function paintPlan(size: number, style: Style, scan?: ScanGround): HTMLCa
     if (close) ctx.closePath();
   };
   ctx.imageSmoothingEnabled = style !== 'class';
+  const tone = (key: string) => (roadTone && style === 'ground' && (key === 'road' || key === 'residentialRoad' || key === 'service') ? roadTone : fill(style, key));
   ctx.fillStyle = fill(style, 'outside');
   ctx.fillRect(0, 0, size, size);
-  if (style === 'ground') mottle(ctx, size, k, 0x51);
 
   trace(DATA.boundary, true);
   ctx.fillStyle = fill(style, 'campus');
@@ -188,7 +197,6 @@ export function paintPlan(size: number, style: Style, scan?: ScanGround): HTMLCa
     ctx.fill();
     if (a.kind === 'pitch' && style !== 'class') courtLines(ctx, a, k, P, style);
   }
-  if (style === 'ground') mottle(ctx, size, k, 0x77, true);
 
   // The surveyed ground over the mapped areas (pixel centres sit on the survey grid).
   const photo = style === 'ground' ? scan?.photo ?? null : null;
@@ -245,15 +253,15 @@ export function paintPlan(size: number, style: Style, scan?: ScanGround): HTMLCa
   }
   for (const { l, s } of lines) {
     trace(l.pts, !!l.area);
-    ctx.strokeStyle = fill(style, s.key);
+    ctx.strokeStyle = tone(s.key);
     ctx.lineWidth = Math.max(style === 'map' ? 1.2 : 1, s.w * k);
     ctx.stroke();
     if (l.area) {
-      ctx.fillStyle = fill(style, s.key);
+      ctx.fillStyle = tone(s.key);
       ctx.fill();
     }
-    if (style === 'ground' && s.key === 'road') centreLine(ctx, l, k, P);
   }
+  // (Lane markings are decals on the road, roadSurface.ts: painted here they were a blur at the canvas's 20 cm a pixel.)
 
   // Paved aprons around campus buildings (the photo has the real ones), then the footprints.
   for (const b of DATA.buildings) {
@@ -281,53 +289,7 @@ export function paintPlan(size: number, style: Style, scan?: ScanGround): HTMLCa
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  if (style === 'ground') grain(ctx, size);
   return c;
-}
-
-/** Large soft blotches (worn lawn, damp soil). */
-function mottle(ctx: CanvasRenderingContext2D, size: number, k: number, seed: number, fine = false): void {
-  const rng = mulberry32(seed);
-  const n = fine ? 2600 : 1400;
-  for (let i = 0; i < n; i += 1) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const r = (fine ? 1.5 + rng() * 6 : 6 + rng() * 26) * k;
-    const light = rng() > 0.5;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    const a = fine ? 0.06 : 0.1;
-    g.addColorStop(0, light ? `rgba(196,182,120,${a})` : `rgba(40,52,22,${a})`);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-}
-
-/** Pixel-level noise so the texture never looks flat up close. */
-function grain(ctx: CanvasRenderingContext2D, size: number): void {
-  const img = ctx.getImageData(0, 0, size, size);
-  const d = img.data;
-  let s = 1234567;
-  for (let i = 0; i < d.length; i += 4) {
-    s = (s * 1103515245 + 12345) & 0x7fffffff;
-    const n = ((s >> 8) & 255) / 255 - 0.5;
-    const v = n * 18;
-    d[i] = Math.max(0, Math.min(255, d[i] + v));
-    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + v));
-    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + v * 0.8));
-  }
-  ctx.putImageData(img, 0, 0);
-}
-
-function centreLine(ctx: CanvasRenderingContext2D, l: LineData, k: number, P: (v: number) => number): void {
-  ctx.save();
-  ctx.setLineDash([3 * k, 4 * k]);
-  ctx.strokeStyle = 'rgba(225,220,200,0.55)';
-  ctx.lineWidth = 0.15 * k;
-  ctx.beginPath();
-  l.pts.forEach((p, i) => (i ? ctx.lineTo(P(p[0]), P(p[1])) : ctx.moveTo(P(p[0]), P(p[1]))));
-  ctx.stroke();
-  ctx.restore();
 }
 
 function courtLines(ctx: CanvasRenderingContext2D, a: AreaData, k: number, P: (v: number) => number, style: Style): void {

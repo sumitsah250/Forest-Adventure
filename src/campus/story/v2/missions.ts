@@ -270,10 +270,13 @@ export const MISSIONS: MissionDef[] = [
   },
   // ------------------------------------------------------------------ Ending: Sunrise Fest
   {
-    id: 'v2-fest', title: T.ending.title, clock: '7:00 AM', location: T.ending.location, sky: 'dawn', par: 150, brief: T.ending.brief,
+    id: 'v2-fest', title: T.ending.title, clock: '7:00 AM', location: T.ending.location, sky: 'dawn', par: 330, brief: T.ending.brief,
     steps: [
       { kind: 'cutscene', id: 'C10' },
       { kind: 'talk', npc: 'chief', lines: T.ending.chief },
+      // The fest opens with the Automobile Club's go-kart race, and the hero gets a kart (race.ts).
+      { kind: 'radio', from: 'asha', lines: T.ending.ashaRace },
+      { kind: 'race', obj: T.ending.raceObj },
       { kind: 'radio', from: 'mitra', lines: T.ending.mitra },
     ],
     reward: { coins: 500, xp: 500, unlock: 'hero', card: T.ending.card },

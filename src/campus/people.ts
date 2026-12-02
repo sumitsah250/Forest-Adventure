@@ -26,8 +26,49 @@ import type { CampusGround } from './ground.ts';
 import { mulberry32, pick } from '../world/rng.ts';
 
 import { STAFF, base } from './story/outfits.ts';
+import { GUARD_POSTS, type GuardPost } from './world.ts';
 
 export { Person, STAFF };
+
+/**
+ * The campus guards (the "Mamas" everyone calls them): navy security uniform and cap. Both wear character 5,
+ * the one realistic body whose clothes take the outfit's colours (the others keep their own clothes). Gate
+ * Mama is the younger; Hostel Mama has gone grey and wears a beard.
+ */
+const GUARDS: Record<GuardPost['id'], Outfit> = {
+  gate: { ...base, id: 'cq-guard-gate', model: 'character5', skin: '#9c6a4c', hair: '#15110e', top: '#26324a', topPattern: 'twill', trousers: '#232c3e', trouserPattern: 'twill', boots: '#111111', headwear: 'cap', headwearColor: '#1b2232', backpack: null, uniform: true, hood: false },
+  hostel: { ...base, id: 'cq-guard-hostel', model: 'character5', skin: '#a77352', hair: '#8a857c', top: '#26324a', topPattern: 'twill', trousers: '#232c3e', trouserPattern: 'twill', boots: '#111111', headwear: 'cap', headwearColor: '#1b2232', backpack: null, uniform: true, beard: true, hood: false },
+};
+
+/** A name tag over a guard's head (name, and role under it), faded in as the camera comes within about 16 m. */
+function nameTag(scene: THREE.Scene, name: string, role: string, x: number, y: number, z: number): void {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 144;
+  const g = c.getContext('2d')!;
+  g.fillStyle = 'rgba(14, 18, 26, 0.72)';
+  g.beginPath();
+  g.roundRect(8, 8, 496, 128, 26);
+  g.fill();
+  g.textAlign = 'center';
+  g.fillStyle = '#ffe3a0';
+  g.font = '600 58px Mukta, "Segoe UI", sans-serif';
+  g.fillText(name, 256, 72);
+  g.fillStyle = '#cfd6e0';
+  g.font = '400 32px Mukta, "Segoe UI", sans-serif';
+  g.fillText(role, 256, 116);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 });
+  const tag = new THREE.Sprite(mat);
+  tag.name = `name-tag-${name}`;
+  tag.scale.set(1.5, 0.42, 1);
+  tag.position.set(x, y, z);
+  tag.onBeforeRender = (_r, _s, camera) => {
+    mat.opacity = Math.min(1, Math.max(0, (16 - camera.position.distanceTo(tag.position)) / 5));
+  };
+  scene.add(tag);
+}
 
 
 export const STUDENT: Outfit = {
@@ -175,6 +216,11 @@ export function populate(scene: THREE.Scene, ground: CampusGround, physics: Phys
     }
     for (const p of friends) p.friends = friends.filter((q) => q !== p);
     people.push(...friends);
+  }
+  // The guards on duty: Gate Mama inside the main gate, Hostel Mama by the Hostel Guard Room (world.ts finds the posts).
+  for (const post of GUARD_POSTS) {
+    people.push(new Person(scene, GUARDS[post.id], surface, physics, post.x, post.z, post.facing, post.name));
+    nameTag(scene, post.name, post.role, post.x, surface.heightAt(post.x, post.z) + 2.15, post.z);
   }
   return people;
 }

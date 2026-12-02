@@ -65,6 +65,8 @@ export const STORY_CHOICES: { v: 1 | 2; name: string; tag: string; art: string }
 ];
 /** Heading over the picker. */
 export const STORY_PICK = v2.T.title.pick;
+/** Both stories' mission titles (the save slots name where a save of either story stands). */
+export const MISSION_TITLES: Record<1 | 2, string[]> = { 1: v1.MISSIONS.map((m) => m.title), 2: v2.MISSIONS.map((m) => m.title) };
 
 export const STORY_VERSION: 1 | 2 = pickVersion();
 /** Story 2's text (for screens and lines that only exist in story 2). */

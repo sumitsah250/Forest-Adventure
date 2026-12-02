@@ -14,6 +14,7 @@
 //    Sounds, sparks, hit-stop and shake belong to the host (main), through MeleeHost.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Animator, HandTargets } from '../character/animator.ts';
 import type { Input } from '../core/input.ts';
 import type { Player } from '../player/player.ts';
@@ -81,18 +82,18 @@ function buildModel(): { obj: THREE.Group; glow: THREE.MeshStandardMaterial } {
   // Flush with one face of the blade, standing proud of the other (it hooks the drawing board).
   head.position.set(-(HEAD_T - BLADE_T) / 2, 0, BLADE + HEAD_W / 2 - 0.012);
   obj.add(wood, edge, head);
+  // The four brass screws are one mesh (one draw call, not four).
+  const screws: THREE.BufferGeometry[] = [];
   for (const y of [-0.012, 0.012]) for (const z of [-0.012, 0.012]) {
-    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.004, 8).rotateZ(Math.PI / 2), brass);
-    s.position.set(BLADE_T / 2 + 0.001, y, BLADE + HEAD_W / 2 - 0.012 + z);
-    obj.add(s);
+    screws.push(new THREE.CylinderGeometry(0.0045, 0.0045, 0.004, 8).rotateZ(Math.PI / 2).translate(BLADE_T / 2 + 0.001, y, BLADE + HEAD_W / 2 - 0.012 + z));
   }
+  obj.add(new THREE.Mesh(mergeGeometries(screws)!, brass));
   // A strip of grip tape over the end someone wrapped it at.
   const tape = new THREE.Mesh(new THREE.BoxGeometry(BLADE_T + 0.003, BLADE_W + 0.003, 0.15), new THREE.MeshStandardMaterial({ color: '#2b2f3a', roughness: 0.9 }));
   tape.position.set(0, 0, 0.02);
   obj.add(tape);
-  obj.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh) o.castShadow = true;
-  });
+  // The blade, the head and the tape cast its shadow (the screws and the glowing edge are too small to show).
+  for (const m of [wood, head, tape]) m.castShadow = true;
   return { obj, glow };
 }
 

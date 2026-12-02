@@ -1,133 +1,107 @@
-// Builds the game's copies of the Poly Haven 2K surface textures (CC0) in
-// "props texture and 3d  models/polyhaven_textures_2k/polyhaven_textures_2k/<slug>/textures/":
+// Builds the game's copies of the Poly Haven campus surface textures (CC0, 2K JPEGs) from
+// "props texture and 3d  models/polyhaven_campus_textures_2k/<slug>/<slug>_<map>_2k.jpg" into the served folder:
 //
-//   public/assets/textures/<slug>/diff.jpg     colour, 1024 px
-//   public/assets/textures/<slug>/nor_gl.jpg   normal (OpenGL), 1024 px
-//   public/assets/textures/<slug>/rough.jpg    roughness, 512 px (from the rough map, or the green channel of the ARM map)
+//   public/assets/textures/<slug>/<slug>_diff.jpg     colour (sRGB)
+//   public/assets/textures/<slug>/<slug>_nor_gl.jpg   normal (OpenGL convention, linear)
+//   public/assets/textures/<slug>/<slug>_arm.jpg      R = ambient occlusion, G = roughness, B = metalness (linear;
+//                                                     black where the set has no metal map: all but corrugated_iron)
 //
-// That is the layout render/textures.ts loadPbr() reads. 2K would be four times the memory on the GPU for
-// detail nobody sees at play distance (phones shrink them further, to their texture cap).
-// Resized and encoded by the local Chrome (playwright-core): there is no image encoder in Node.
-// Maps that come only as OpenEXR (some 4K sets: normal and roughness) are decoded here with three's
-// EXRLoader and box-filtered down first. A source folder's resolution suffix is dropped from the slug
-// ("grass_ground_4k.blend" is built as "grass_ground").
+// render/textureLibrary.ts reads that layout and uses the one ARM texture as aoMap, roughnessMap and metalnessMap.
+// The _disp maps are not built: the campus geometry is too coarse for a displacement map. They stay in the
+// source folders above if that changes.
 //
-//   node scripts/build-textures.mjs            every set
-//   node scripts/build-textures.mjs asphalt_02  just these
+// Resolution per set (SIZE below): 2048 only for surfaces the camera comes right up to (floors, walls at arm's
+// length, stairs and counters); 1024 for the rest. The ARM map is built at half the set's size: occlusion,
+// roughness and metalness change slowly across a surface, and it saves 17 MB of GPU memory per 2K set.
+// JPEGs are written without chroma subsampling: the normal and ARM channels are independent data, not colour.
+//
+//   node scripts/build-textures.mjs                      every set
+//   node scripts/build-textures.mjs granite_tile         just these
+//   node scripts/build-textures.mjs granite_tile --size=1024   these at another size (overrides SIZE)
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FloatType } from 'three';
-import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
+import sharp from 'sharp';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const SRC = join(ROOT, 'props texture and 3d  models', 'polyhaven_textures_2k', 'polyhaven_textures_2k');
+const SRC = join(ROOT, 'props texture and 3d  models', 'polyhaven_campus_textures_2k');
 const OUT = join(ROOT, 'public', 'assets', 'textures');
 
-const only = process.argv.slice(2);
-const sets = readdirSync(SRC, { withFileTypes: true }).filter((d) => d.isDirectory() && (!only.length || only.includes(d.name) || only.includes(d.name.replace(/_\dk(\.blend)?$/, '')))).map((d) => d.name);
-if (!sets.length) throw new Error(`No texture sets found in ${SRC}`);
+/** Served size of each set's colour and normal maps (px). Keep in step with textureLibrary.ts SURFACE_SIZE. */
+export const SIZE = {
+  // Close up: indoor floors, walls and dado, stairs, counters and benches, and the main blocks' walls.
+  terrazzo_tiles: 2048,
+  granite_tile: 2048,
+  white_plaster_rough_01: 2048,
+  painted_concrete: 2048,
+  plastered_wall_03: 2048,
+  // Seen from a few metres or more: weathering patches, house walls, roofs, the ground (packed at 1024 anyway).
+  worn_cracked_plaster: 1024,
+  yellow_plaster: 1024,
+  peeling_painted_wall: 1024,
+  painted_worn_brick: 1024,
+  brick_wall_02: 1024,
+  corrugated_iron: 1024,
+  rusty_corrugated_iron: 1024,
+  concrete_floor_worn_001: 1024,
+  clean_asphalt: 1024,
+  concrete_pavers: 1024,
+  grass_ground: 1024,
+  park_dirt: 1024,
+  stony_dirt_path: 1024,
+  dry_decay_leaves: 1024,
+};
 
-const { chromium } = await import('playwright-core');
-const exe = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => existsSync(p));
-const browser = await chromium.launch({ executablePath: exe, headless: true });
-const page = await browser.newPage();
+const args = process.argv.slice(2);
+const sizeArg = args.find((a) => a.startsWith('--size='));
+const override = sizeArg ? Number(sizeArg.slice(7)) : 0;
+if (sizeArg && ![512, 1024, 2048].includes(override)) throw new Error(`--size must be 512, 1024 or 2048, not ${sizeArg.slice(7)}`);
+const only = args.filter((a) => !a.startsWith('--'));
+const sets = Object.keys(SIZE).filter((s) => !only.length || only.includes(s));
+for (const s of only) if (!(s in SIZE)) throw new Error(`Unknown set ${s} (add it to SIZE)`);
 
-/** Resize a JPEG in the browser; `channel` keeps one channel as grey (the ARM map's roughness is green). */
-const convert = (data, size, quality, channel) => page.evaluate(async ({ data, size, quality, channel }) => {
-  const img = new Image();
-  img.src = `data:image/jpeg;base64,${data}`;
-  await img.decode();
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d');
-  g.imageSmoothingEnabled = true;
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(img, 0, 0, size, size);
-  if (channel >= 0) {
-    const d = g.getImageData(0, 0, size, size);
-    for (let i = 0; i < d.data.length; i += 4) {
-      const v = d.data[i + channel];
-      d.data[i] = d.data[i + 1] = d.data[i + 2] = v;
-    }
-    g.putImageData(d, 0, 0);
-  }
-  return c.toDataURL('image/jpeg', quality).split(',')[1];
-}, { data, size, quality, channel });
+/** The source map `<slug>_<map>_2k.jpg`, or null. */
+const source = (slug, map) => {
+  const f = join(SRC, slug, `${slug}_${map}_2k.jpg`);
+  return existsSync(f) ? f : null;
+};
 
-/** Encode raw RGBA bytes (size², top row first) as a JPEG in the browser. */
-const encode = (rgba, size, quality) => page.evaluate(async ({ data, size, quality }) => {
-  const bytes = Uint8ClampedArray.from(atob(data), (ch) => ch.charCodeAt(0));
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  c.getContext('2d').putImageData(new ImageData(bytes, size, size), 0, 0);
-  return c.toDataURL('image/jpeg', quality).split(',')[1];
-}, { data: Buffer.from(rgba).toString('base64'), size, quality });
+/** One channel of an image as size² bytes (its first channel: the greyscale maps store the same value in all three). */
+const grey = async (file, size) => (await sharp(file).resize(size, size, { kernel: 'lanczos3' }).extractChannel(0).raw().toBuffer());
 
-/**
- * An OpenEXR map box-filtered to size² RGBA bytes, top row first (EXRLoader returns rows bottom-up).
- * Values are taken as they are stored (normal and roughness maps hold 0..1 data, no tone curve);
- * `channel` >= 0 keeps one channel as grey.
- */
-function exrBytes(file, size, channel) {
-  const loader = new EXRLoader();
-  loader.setDataType(FloatType);
-  const buf = readFileSync(file);
-  const { width, height, data } = loader.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-  const fx = width / size;
-  const fy = height / size;
-  const out = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y += 1) {
-    const y0 = Math.floor(y * fy);
-    const y1 = Math.max(y0 + 1, Math.floor((y + 1) * fy));
-    for (let x = 0; x < size; x += 1) {
-      const x0 = Math.floor(x * fx);
-      const x1 = Math.max(x0 + 1, Math.floor((x + 1) * fx));
-      const s = [0, 0, 0];
-      for (let sy = y0; sy < y1; sy += 1) {
-        const row = (height - 1 - sy) * width;
-        for (let sx = x0; sx < x1; sx += 1) {
-          const i = (row + sx) * 4;
-          s[0] += data[i];
-          s[1] += data[i + 1];
-          s[2] += data[i + 2];
-        }
-      }
-      const n = (y1 - y0) * (x1 - x0);
-      const o = (y * size + x) * 4;
-      for (let k = 0; k < 3; k += 1) out[o + k] = Math.round(Math.min(1, Math.max(0, s[channel >= 0 ? channel : k] / n)) * 255);
-      out[o + 3] = 255;
-    }
-  }
-  return out;
-}
+const jpeg = (img, quality) => img.jpeg({ quality, mozjpeg: true, chromaSubsampling: '4:4:4' });
 
-for (const dirName of sets) {
-  const slug = dirName.replace(/_\dk(\.blend)?$/, '');
-  const dir = join(SRC, dirName, 'textures');
-  const files = readdirSync(dir);
-  // A JPEG or PNG where there is one, else the EXR.
-  const pick = (re) => files.find((f) => re.test(f) && !/\.exr$/i.test(f)) ?? files.find((f) => re.test(f));
-  const diff = pick(/_diff_/);
-  const nor = pick(/_nor_gl_/);
-  const rough = pick(/_rough_/);
-  const arm = pick(/_arm_/);
-  if (!diff || !nor || (!rough && !arm)) {
-    console.warn(`skip ${dirName}: missing maps (${files.join(', ')})`);
-    continue;
-  }
-  const read = (f) => readFileSync(join(dir, f)).toString('base64');
-  const exr = (f) => /\.exr$/i.test(f);
+let bytes = 0;
+for (const slug of sets) {
+  const size = override || SIZE[slug];
+  const diff = source(slug, 'diff');
+  const nor = source(slug, 'nor_gl');
+  const rough = source(slug, 'rough');
+  if (!diff || !nor || !rough) throw new Error(`${slug}: missing a colour, normal or roughness map in ${join(SRC, slug)}`);
+  const ao = source(slug, 'ao');
+  const metal = source(slug, 'metal');
   const out = join(OUT, slug);
   mkdirSync(out, { recursive: true });
-  const write = (name, b64) => writeFileSync(join(out, name), Buffer.from(b64, 'base64'));
-  write('diff.jpg', await convert(read(diff), 1024, 0.86, -1));
-  write('nor_gl.jpg', exr(nor) ? await encode(exrBytes(join(dir, nor), 1024, -1), 1024, 0.9) : await convert(read(nor), 1024, 0.9, -1));
-  const roughJpg = rough
-    ? (exr(rough) ? await encode(exrBytes(join(dir, rough), 512, 0), 512, 0.85) : await convert(read(rough), 512, 0.85, 0))
-    : await convert(read(arm), 512, 0.85, 1);
-  write('rough.jpg', roughJpg);
-  console.log(`${slug}: diff, nor_gl${exr(nor) ? ' (from EXR)' : ''}, rough${rough ? (exr(rough) ? ' (from EXR)' : '') : ' (from ARM green)'}`);
+  // The previous layout (diff.jpg, nor_gl.jpg, rough.jpg, ao.jpg): nothing reads it any more.
+  for (const old of ['diff.jpg', 'nor_gl.jpg', 'rough.jpg', 'ao.jpg', 'disp.jpg']) rmSync(join(out, old), { force: true });
+
+  await jpeg(sharp(diff).resize(size, size, { kernel: 'lanczos3' }), 86).toFile(join(out, `${slug}_diff.jpg`));
+  await jpeg(sharp(nor).resize(size, size, { kernel: 'lanczos3' }).removeAlpha(), 92).toFile(join(out, `${slug}_nor_gl.jpg`));
+
+  const a = size / 2;
+  const n = a * a;
+  const [r, g, b] = await Promise.all([ao ? grey(ao, a) : null, grey(rough, a), metal ? grey(metal, a) : null]);
+  const arm = Buffer.alloc(n * 3);
+  for (let i = 0; i < n; i += 1) {
+    arm[i * 3] = r ? r[i] : 255;
+    arm[i * 3 + 1] = g[i];
+    arm[i * 3 + 2] = b ? b[i] : 0;
+  }
+  await jpeg(sharp(arm, { raw: { width: a, height: a, channels: 3 } }), 90).toFile(join(out, `${slug}_arm.jpg`));
+
+  const kb = readdirSync(out).reduce((s, f) => s + statSync(join(out, f)).size, 0) / 1024;
+  bytes += kb;
+  console.log(`${slug.padEnd(24)} ${size} px (arm ${a})  ao ${ao ? 'yes' : 'white'}  metal ${metal ? 'yes' : 'black'}  ${kb.toFixed(0)} KB`);
 }
-await browser.close();
+console.log(`${sets.length} sets, ${(bytes / 1024).toFixed(1)} MB on disk`);

@@ -25,6 +25,9 @@ export interface Profile {
   paints: string[];
   shards: number[];
   trialBest: number | null;
+  /** The go-kart race (race.ts): best finishing time (s), and races won. */
+  raceBest: number | null;
+  raceWins: number;
   daily: { last: string; streak: number };
   /** Lifetime stats for the title screen (and badges). */
   stats: { missions: number; seconds: number; answered: number; correct: number; turbos: number; jumps: number; coinsGrabbed: number; bestCombo: number; closeCalls: number };
@@ -81,6 +84,8 @@ function fresh(): Profile {
     paints: ['crimson'],
     shards: [],
     trialBest: null,
+    raceBest: null,
+    raceWins: 0,
     daily: { last: '', streak: 0 },
     stats: { missions: 0, seconds: 0, answered: 0, correct: 0, turbos: 0, jumps: 0, coinsGrabbed: 0, bestCombo: 0, closeCalls: 0 },
     bonus: {},

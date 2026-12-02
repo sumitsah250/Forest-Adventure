@@ -988,6 +988,7 @@ function platform(W: Wall, a0: number, a1: number, top: Mat, shelf: boolean, d =
   if (shelf) W.box('concrete', ac, d / 2, 0.3, len - 0.1, 0.04, d - 0.06);
   const n = Math.max(2, Math.ceil(len / 1.2) + 1);
   for (let i = 0; i < n; i += 1) W.box('concrete', a0 + 0.05 + (i * (len - 0.1)) / (n - 1), d / 2, 0, 0.1, 0.8, d - 0.02);
+  // Wall tiles above the platform. TODO: a ceramic wall-tile texture; 'tile' is granite_tile for now (a placeholder).
   W.box('tile', ac, 0.006, 0.85, len, 0.55, 0.012);
 }
 

@@ -482,6 +482,72 @@ export class CampusSound {
     e.windFilter.frequency.setTargetAtTime(300 + sp * 45, t, 0.2);
   }
 
+  // ================================================================== rival karts (race.ts)
+
+  /** Lighter engine voices for the rival go-karts nearest the listener (pooled: three at most). */
+  private rivals: { osc: OscillatorNode; sub: OscillatorNode; tone: BiquadFilterNode; body: GainNode; panner: PannerNode; rpm: number; tune: number }[] = [];
+
+  private ensureRivals(): void {
+    if (this.rivals.length) return;
+    const c = this.ctx;
+    const wave = this.exhaustWave();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i += 1) curve[i] = Math.tanh(((i / 255) * 2 - 1) * 2.4) * 0.8;
+    for (let i = 0; i < 3; i += 1) {
+      const panner = c.createPanner();
+      panner.panningModel = 'equalpower';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = 4;
+      panner.rolloffFactor = 1.2;
+      panner.connect(this.a.buses.veh);
+      const body = this.gain(0);
+      const osc = c.createOscillator();
+      osc.setPeriodicWave(wave);
+      const sub = c.createOscillator();
+      sub.type = 'sine';
+      const mix = this.gain(1);
+      osc.connect(mix);
+      sub.connect(this.gain(0.3)).connect(mix);
+      const shaper = c.createWaveShaper();
+      shaper.curve = curve;
+      const tone = this.filter('lowpass', 1100, 0.8);
+      mix.connect(shaper).connect(tone).connect(body).connect(panner);
+      osc.start();
+      sub.start();
+      // Each engine a little off the others, so a pack never phases into one note.
+      this.rivals.push({ osc, sub, tone, body, panner, rpm: 1800, tune: 1 + (i - 1) * 0.035 });
+    }
+  }
+
+  /**
+   * Per frame during a race: the nearest rivals' engines (the same two-stroke as the player's kart,
+   * thinner); an empty list fades them out.
+   */
+  updateRivals(list: { pos: THREE.Vector3; speed: number; throttle: number }[], dt: number): void {
+    if (!this.a.running) return;
+    if (!this.rivals.length && !list.length) return;
+    this.ensureRivals();
+    const t = this.ctx.currentTime;
+    this.rivals.forEach((v, i) => {
+      const k = list[i];
+      if (!k) {
+        v.body.gain.setTargetAtTime(0, t, 0.3);
+        return;
+      }
+      const kmh = Math.abs(k.speed) * 3.6;
+      const target = Math.min(10500, kmh < 12 ? 1750 + k.throttle * 3200 : 2600 + kmh * 105 + k.throttle * 450) * v.tune;
+      v.rpm += (target - v.rpm) * Math.min(1, dt * 6);
+      const fire = v.rpm / 60;
+      v.osc.frequency.setTargetAtTime(fire, t, 0.03);
+      v.sub.frequency.setTargetAtTime(fire / 2, t, 0.03);
+      v.tone.frequency.setTargetAtTime(500 + v.rpm * 0.15 + k.throttle * 1500, t, 0.05);
+      v.body.gain.setTargetAtTime(0.06 + k.throttle * 0.08, t, 0.08);
+      v.panner.positionX.setTargetAtTime(k.pos.x, t, 0.03);
+      v.panner.positionY.setTargetAtTime(k.pos.y + 0.3, t, 0.03);
+      v.panner.positionZ.setTargetAtTime(k.pos.z, t, 0.03);
+    });
+  }
+
   // ================================================================== night ambience
 
   private amb: { crickets: GainNode; town: GainNode } | null = null;

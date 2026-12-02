@@ -1,181 +1,73 @@
-/* Campus Quest loading screen ("restoring power"), framed like the title screen it opens into:
-   the same letterbox bars, Teko title, alarm-red story and gold place line (src/campus/campus.css,
-   the lobby). Only transform and opacity animate, so motion stays smooth while the main thread
-   is busy building the world. */
-@import '../fonts/fonts.css';
+/* Campus Quest loading screen, in the menus' language (src/campus/menu/menu.css): a still from the game
+   pushing in slowly under a dark wash, condensed uppercase type, one amber hairline for the progress.
+   Only transform and opacity animate, so motion stays smooth while the main thread builds the world. */
 
 .lc {
-  --lbar: clamp(40px, 8vh, 68px);
-  --gold: #f2d27a;
-  --alarm: #ff5a66;
-  --warm: #ffd68a;
-  --cool: #d6e8ff;
-  --dim: rgba(255, 255, 255, 0.6);
-  --out: cubic-bezier(0.23, 1, 0.32, 1);
-  --in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  position: fixed; inset: 0; z-index: 60; overflow: hidden; isolation: isolate;
-  display: grid; grid-template-rows: var(--lbar) minmax(0, 1fr) var(--lbar);
-  color: #fff; background: #000; cursor: default; font-family: 'Mukta', var(--font, system-ui), sans-serif;
-  -webkit-tap-highlight-color: transparent; user-select: none;
+  --ink: #101113;
+  --text: #f1f1ed;
+  --text-2: #a5a7a9;
+  --amber: #f0a43a;
+  --yellow: #e6c45c;
+  --gut: clamp(18px, 4.4vw, 76px);
+  position: fixed; inset: 0; z-index: 100; overflow: hidden; isolation: isolate;
+  color: var(--text); background: var(--ink); font-family: 'Rajdhani', 'Barlow Condensed', 'Mukta', system-ui, sans-serif;
+  user-select: none; -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.9s cubic-bezier(0.65, 0, 0.35, 1);
 }
-@media (hover: hover) and (pointer: fine) { .lc { cursor: crosshair; } }
-
-/* ------------------------------------------------------------ the bars (as the title screen's) */
-.lc__bar {
-  position: relative; z-index: 3; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 0 max(18px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left)); background: #000;
-  font-size: 13px; font-weight: 600; color: var(--dim);
+.lc__img {
+  position: absolute; inset: -4%; background: #16181b center / cover no-repeat; opacity: 0;
+  transform: scale(1.02); transition: opacity 1.4s ease;
+  animation: lc-push 46s linear both;
 }
-.lc__bar--top { padding-top: env(safe-area-inset-top); }
-.lc__bar--bottom { padding-bottom: env(safe-area-inset-bottom); }
-.lc__hint { font-weight: 400; color: rgba(255, 255, 255, 0.4); opacity: 0; animation: lc-fade 0.6s ease 2.4s forwards; transition: opacity 0.2s ease; }
-.lc.tapped .lc__hint, .lc--live .lc__hint { animation: none; opacity: 0; }
-
-/* Status, the step under way and the percentage; a hairline of gold along the top edge fills with it. */
-.lc__line { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: rgba(242, 210, 122, 0.1); overflow: hidden; }
-.lc__line i {
-  position: absolute; inset: 0; transform: scaleX(0); transform-origin: 0 50%;
-  background: linear-gradient(90deg, rgba(242, 210, 122, 0.55), var(--gold)); box-shadow: 0 0 10px rgba(242, 210, 122, 0.7);
-  transition: transform 0.45s var(--out);
+.lc--pic .lc__img { opacity: 1; }
+.lc__wash {
+  position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, rgba(10, 11, 13, 0.92) 0%, rgba(10, 11, 13, 0.66) 34%, rgba(10, 11, 13, 0.2) 64%, rgba(10, 11, 13, 0.35) 100%),
+    linear-gradient(0deg, rgba(10, 11, 13, 0.95) 0%, rgba(10, 11, 13, 0.25) 30%, rgba(10, 11, 13, 0.55) 100%),
+    radial-gradient(130% 100% at 60% 45%, transparent 50%, rgba(5, 5, 6, 0.7) 100%);
 }
-.lc__status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lc__status::before {
-  content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 10px 1px 0; border-radius: 50%; vertical-align: middle;
-  background: var(--gold); box-shadow: 0 0 8px var(--gold); animation: lc-breathe 1.6s ease-in-out infinite;
-}
-.lc__pct { flex: none; min-width: 3.2ch; text-align: right; font: 500 clamp(20px, 2.2vw, 26px) / 1 'Teko', var(--font, sans-serif); letter-spacing: 0.04em; color: var(--gold); font-variant-numeric: tabular-nums; }
-
-/* ------------------------------------------------------------ the night */
-.lc__scene { position: relative; overflow: hidden; }
-.lc__sky { position: absolute; inset: 0; background: linear-gradient(180deg, #03060f 0%, #08122a 36%, #13234a 68%, #233766 100%); }
-.lc__stars { position: absolute; left: 0; top: 0; width: 1px; height: 1px; border-radius: 50%; animation: lc-twinkle 4.5s ease-in-out infinite alternate; }
-.lc__moon {
-  position: absolute; right: 8%; top: 12%; width: clamp(30px, 3.6vw, 52px); aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle at 36% 34%, #fffdf2 0%, #ece6cf 60%, #c9c2a8 100%);
-  box-shadow: 0 0 36px 10px rgba(220, 228, 255, 0.18), 0 0 160px 60px rgba(160, 180, 255, 0.07);
-}
-.lc__peaks { position: absolute; left: 0; bottom: 26%; width: 100%; height: 50%; display: block; opacity: 0.9; }
-.lc__haze { position: absolute; left: 0; right: 0; bottom: 22%; height: 24%; background: linear-gradient(180deg, transparent, rgba(60, 84, 140, 0.32) 60%, rgba(36, 52, 92, 0.5)); }
-/* The town beyond the wall still has power: warm specks along the far hillside. */
-.lc__town { position: absolute; left: 0; right: 0; bottom: 30%; height: 10%; }
-.lc__town i {
-  position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #ffcf7a;
-  box-shadow: 0 0 6px 1px rgba(255, 200, 110, 0.6); animation: lc-flick 6s ease-in-out var(--o) infinite;
+.lc__grain {
+  position: absolute; inset: -50%; opacity: 0.07; mix-blend-mode: overlay; pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: lc-grain 1.2s steps(6) infinite;
 }
 
-/* ------------------------------------------------------------ the campus: its windows are the progress */
-.lc__skyline { position: absolute; left: 0; right: 0; bottom: 0; height: 40%; }
-.lc__b {
-  position: absolute; bottom: 0; padding: 6% 0.5vw 0; box-sizing: border-box;
-  background: linear-gradient(180deg, #111b34, #0a1226 70%, #070d1c); border-top: 2px solid #1d2a4b;
-  box-shadow: inset 0 0 0 1px rgba(120, 150, 220, 0.05);
-}
-.lc__w { display: grid; gap: 0.9vh 0.5vw; height: calc(100% - 10%); }
-.lc__w i { display: block; min-height: 0; border-radius: 1px; background: rgba(130, 150, 200, 0.07); position: relative; }
-/* Lit glass is a pseudo-element faded in with opacity, so switching on stays cheap. */
-.lc__w i::after {
-  content: ''; position: absolute; inset: 0; border-radius: 1px; opacity: 0;
-  background: linear-gradient(180deg, var(--warm), #e9a54a); box-shadow: 0 0 8px rgba(255, 196, 110, 0.55);
-}
-.lc__w i.c::after { background: linear-gradient(180deg, #f4f9ff, var(--cool)); box-shadow: 0 0 8px rgba(190, 215, 255, 0.5); }
-/* A tube light switching on: a stutter, then on (the delay is set per window). */
-.lc__w i.on::after { animation: lc-on 0.45s steps(1, end) both; animation-delay: inherit; }
-.lc__b.flip .lc__w i::after { animation: lc-flip 1.2s var(--out); }
-.lc__b.flip .lc__w i.on::after { animation: none; opacity: 1; }
-.lc__mast { position: absolute; left: 50%; bottom: 100%; width: 2px; height: 22%; background: #1d2a4b; }
-.lc__mast i {
-  position: absolute; left: 50%; top: -3px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%;
-  background: #ff3b3b; box-shadow: 0 0 10px 3px rgba(255, 40, 40, 0.6); animation: lc-blink 1.6s steps(1, end) infinite;
-}
-.lc__sign {
-  position: absolute; left: 50%; bottom: calc(100% + 4px); transform: translateX(-50%);
-  font: 500 clamp(11px, 1.2vw, 15px) / 1 'Teko', var(--font, sans-serif); letter-spacing: 0.24em; padding: 3px 6px 1px 8px;
-  color: rgba(140, 170, 230, 0.32); border: 1px solid rgba(140, 170, 230, 0.18); border-radius: 2px;
-  transition: color 0.3s ease, border-color 0.3s ease;
-}
-.lc--live .lc__sign { color: #9fe7ff; border-color: rgba(159, 231, 255, 0.6); text-shadow: 0 0 8px rgba(120, 220, 255, 0.9); transition-delay: 0.18s; }
+.lc__brand { position: absolute; left: var(--gut); bottom: clamp(120px, 24vh, 240px); display: grid; justify-items: start; animation: lc-rise 1.1s 0.1s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.lc__pre { font: 600 12px/1 'Rajdhani', sans-serif; letter-spacing: 0.38em; text-transform: uppercase; color: var(--text-2); }
+.lc__name { margin: 10px 0 0; font: 700 clamp(46px, 7vw, 104px)/0.84 'Barlow Condensed', 'Rajdhani', sans-serif; letter-spacing: 0.015em; text-transform: uppercase; }
+.lc__rule { width: 64px; height: 2px; margin: 16px 0 12px; background: var(--amber); transform-origin: 0 0; animation: lc-rule 1s 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.lc__story { font: 700 clamp(13px, 1.25vw, 16px)/1 'Rajdhani', sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: var(--yellow); }
+.lc__place { margin-top: 8px; font: 500 14px/1.3 'Rajdhani', sans-serif; letter-spacing: 0.06em; color: var(--text-2); }
 
-/* ------------------------------------------------------------ the title lockup (as the lobby's) */
-.lc__brand {
-  position: absolute; z-index: 2; left: max(18px, env(safe-area-inset-left)); top: clamp(16px, 5.5%, 52px);
-  display: grid; justify-items: start; max-width: calc(100% - 36px); text-align: left;
-}
-.lc__brand > * { animation: lc-rise 0.5s var(--out) both; }
-.lc__name {
-  margin: 0; font: 600 clamp(58px, 9.5vw, 148px) / 0.76 'Teko', var(--font, sans-serif); letter-spacing: 0.005em; text-transform: uppercase;
-  white-space: nowrap; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.45);
-}
-.lc__story {
-  margin-top: 0.12em; font: 500 clamp(20px, 2.2vw, 30px) / 1 'Teko', var(--font, sans-serif); letter-spacing: 0.16em; text-transform: uppercase;
-  color: var(--alarm); text-shadow: 0 0 18px rgba(255, 42, 58, 0.5); animation-delay: 60ms;
-}
-.lc__place { margin-top: 12px; font-size: 15px; font-weight: 600; color: var(--gold); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6); animation-delay: 120ms; }
 .lc__tip {
-  margin: 22px 0 0; max-width: 30em; min-height: 3.2em; font-size: 14.5px; line-height: 1.5; color: rgba(255, 255, 255, 0.74);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7); animation-delay: 200ms;
-  transition: opacity 0.3s var(--out), transform 0.3s var(--out), filter 0.3s var(--out);
+  position: absolute; left: var(--gut); bottom: clamp(64px, 11vh, 110px); max-width: min(640px, calc(100vw - 2 * var(--gut))); margin: 0;
+  font: 500 clamp(14px, 1.25vw, 17px)/1.45 'Rajdhani', sans-serif; color: var(--text); transition: opacity 0.3s ease;
 }
-.lc__tip.out { opacity: 0; transform: translateY(4px); filter: blur(2px); transition-duration: 0.2s; }
-.lc__tip b { display: block; margin-bottom: 3px; font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); }
+.lc__tip small { margin-right: 14px; padding: 3px 7px; border: 1px solid var(--amber); font: 700 10.5px/1 'Rajdhani', sans-serif; letter-spacing: 0.24em; text-transform: uppercase; color: var(--amber); vertical-align: 2px; }
+.lc__tip.out { opacity: 0; }
 
-/* ------------------------------------------------------------ states */
-.lc--error .lc__status { color: #ff8f7f; }
-.lc--error .lc__status::before { animation: none; background: #ff8f7f; box-shadow: 0 0 8px #ff6a55; }
-.lc--error .lc__line i { background: #ff6a55; box-shadow: none; }
-.lc--error .lc__tip b { color: #ff8f7f; }
-.lc--error .lc__tip { color: #fff; }
-/* Ready: a warm surge rises behind the campus as everything comes on. */
-.lc__sky::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 100%, rgba(255, 220, 150, 0.32), transparent 62%); opacity: 0; }
-.lc--live .lc__sky::after { animation: lc-surge 0.9s var(--out) forwards; }
-.lc--live .lc__status::before { animation: none; }
-/* Then the bars close to black, and the title screen opens out of it with its own shutters. */
-.lc__shut { position: absolute; left: 0; right: 0; z-index: 4; height: 50.5%; background: #000; pointer-events: none; transition: transform 0.52s var(--in-out); }
-.lc__shut--top { top: 0; transform: translateY(-100%); }
-.lc__shut--bottom { bottom: 0; transform: translateY(100%); }
-.lc--close .lc__shut { transform: none; }
-.lc--done { opacity: 0; transition: opacity 0.2s ease-out; }
+.lc__foot { position: absolute; left: var(--gut); right: var(--gut); bottom: max(22px, env(safe-area-inset-bottom)); }
+.lc__meta { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; font: 600 12.5px/1 'Rajdhani', sans-serif; letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-2); }
+.lc__pct { font: 700 15px/1 'Rajdhani', sans-serif; letter-spacing: 0.08em; color: var(--text); font-variant-numeric: tabular-nums; }
+.lc__bar { position: relative; height: 2px; background: rgba(65, 67, 72, 0.7); overflow: hidden; }
+.lc__bar i { position: absolute; inset: 0; transform: scaleX(0); transform-origin: 0 50%; background: var(--amber); box-shadow: 0 0 12px rgba(240, 164, 58, 0.7); transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
 
-/* ------------------------------------------------------------ layout */
-/* Portrait phones: the title stacks over the sky, the moon drops behind the peaks' shoulder. */
-@media (max-width: 700px) and (orientation: portrait) {
-  .lc { --lbar: 44px; }
-  .lc__bar { font-size: 12px; }
-  .lc__hint { display: none; }
-  .lc__name { font-size: clamp(54px, 17vw, 84px); }
-  .lc__brand { top: 7%; }
-  .lc__moon { top: 38%; right: 9%; }
-  .lc__skyline { height: 30%; }
-  .lc__peaks { bottom: 20%; height: 36%; }
-  .lc__haze { bottom: 17%; height: 20%; }
-  .lc__town { bottom: 23%; }
-}
-/* Landscape phones (the installed app): slim bars, a smaller title, no tips. */
-@media (orientation: landscape) and (max-height: 520px) {
-  .lc { --lbar: 34px; }
-  .lc__bar { font-size: 12px; }
-  .lc__name { font-size: clamp(44px, 17vh, 72px); }
-  .lc__story { font-size: clamp(16px, 5.4vh, 22px); }
-  .lc__place { margin-top: 6px; font-size: 13px; }
-  .lc__tip { display: none; }
-  .lc__brand { top: 7%; }
-  .lc__moon { top: 9%; }
-  .lc__skyline { height: 42%; }
+.lc--error .lc__status, .lc--error .lc__tip small { color: #d9634c; border-color: #d9634c; }
+.lc--error .lc__bar i { background: #d9634c; }
+.lc--done { opacity: 0; }
+
+@keyframes lc-push { from { transform: scale(1.02) translateX(0); } to { transform: scale(1.12) translateX(-1.5%); } }
+@keyframes lc-rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes lc-rule { from { transform: scaleX(0); } }
+@keyframes lc-grain { 0% { transform: translate(0, 0); } 25% { transform: translate(-6%, 4%); } 50% { transform: translate(5%, -7%); } 75% { transform: translate(-3%, 8%); } 100% { transform: translate(7%, 2%); } }
+
+@media (max-height: 520px) {
+  .lc__brand { bottom: 100px; }
+  .lc__name { font-size: 40px; }
+  .lc__place, .lc__pre { display: none; }
+  .lc__tip { bottom: 50px; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lc__brand > *, .lc__w i.on::after, .lc__b.flip .lc__w i::after, .lc__stars, .lc__town i, .lc__mast i, .lc__status::before { animation: none; }
-  .lc__w i.on::after { opacity: 1; transition: opacity 0.3s ease; }
-  .lc__shut { transform: none; opacity: 0; transition: opacity 0.3s ease; }
-  .lc--close .lc__shut { opacity: 1; }
-  .lc__line i, .lc__tip { transition-duration: 0.15s; }
+  .lc__img, .lc__grain, .lc__brand, .lc__rule { animation: none; }
 }
-
-/* ------------------------------------------------------------ keyframes */
-@keyframes lc-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-@keyframes lc-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes lc-twinkle { from { opacity: 0.55; } to { opacity: 1; } }
-@keyframes lc-flick { 0%, 100% { opacity: 0.9; } 48% { opacity: 0.55; } 52% { opacity: 1; } }
-@keyframes lc-blink { 0% { opacity: 1; } 50% { opacity: 0.15; } }
-@keyframes lc-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-@keyframes lc-on { 0% { opacity: 0.7; } 20% { opacity: 0.15; } 40% { opacity: 1; } 60% { opacity: 0.4; } 80%, 100% { opacity: 1; } }
-@keyframes lc-flip { 0% { opacity: 1; } 70% { opacity: 0.9; } 100% { opacity: 0; } }
-@keyframes lc-surge { 0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0.4; } }

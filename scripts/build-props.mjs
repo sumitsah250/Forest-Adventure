@@ -38,6 +38,8 @@ const MODELS = [
   ['potted_plant_02', 4000, { err: 0.05 }], ['portable_welding_cart', 3000], ['cardboard_box_01', 600],
   // TCC Park's garden: the little zebra succulent in its white bowl, grown to a garden pot (decision 63).
   ['potted_plant_04', 5000, { scale: 2.5, err: 0.008 }],
+  // The go-kart race (race props, loaded only for a race): concrete barriers and oil drums along the course.
+  ['concrete_road_barrier', 1600, { err: 0.01 }], ['Barrel_01', 1200],
 ];
 
 /** Finds a model's .gltf anywhere in the packs. */

@@ -149,26 +149,6 @@ kbd {
 .cq-title__credit { font-size: 11px; color: rgba(255, 255, 255, 0.55); }
 .cq-menu { display: grid; gap: 10px; width: min(300px, 100%); }
 /* Title screen story picker: two side-by-side cards, the playing one in gold. */
-.cq-story-pick { display: grid; gap: 6px; width: min(460px, 100%); }
-.cq-story-pick__label { font-size: 11px; letter-spacing: 0.22em; text-transform: uppercase; color: rgba(255, 255, 255, 0.7); }
-.cq-story-pick__row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.cq-gfx-pick { margin-top: 10px; }
-.cq-gfx-pick .cq-story-pick__row { grid-template-columns: 1fr 1fr 1fr; }
-.cq-story-pick__opt {
-  display: grid; gap: 3px; min-height: 56px; padding: 9px 12px; border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 10px;
-  background: rgba(255, 255, 255, 0.08); color: #fff; font: 600 15px var(--font); cursor: pointer; text-align: center;
-  transition: background 0.15s, transform 0.1s; text-shadow: none;
-}
-.cq-story-pick__opt small { font-size: 12px; font-weight: 500; opacity: 0.75; }
-.cq-story-pick__opt:hover { background: rgba(255, 255, 255, 0.16); }
-.cq-story-pick__opt:active { transform: translateY(1px); }
-.cq-story-pick__opt:focus-visible { outline: 2px solid var(--cq-gold); outline-offset: 2px; }
-.cq-story-pick__opt.on { background: var(--cq-gold); border-color: var(--cq-gold); color: var(--cq-ink); cursor: default; }
-.cq-controls { display: none; padding: 12px 16px; border-radius: 12px; background: var(--cq-glass); text-shadow: none; }
-.cq-controls.show { display: block; }
-.cq-controls table { border-collapse: collapse; font-size: 14px; }
-.cq-controls td { padding: 4px 10px; text-align: left; }
-.cq-controls td:first-child { text-align: right; white-space: nowrap; }
 
 .cq-bigmap { display: grid; gap: 10px; justify-items: center; }
 .cq-bigmap canvas { width: min(86vh, 92vw); height: min(86vh, 92vw); max-height: calc(100vh - 110px); max-width: calc(100vh - 110px); border-radius: 12px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5); }
@@ -250,6 +230,19 @@ kbd {
 .cq-speed__boost i { display: block; height: 100%; background: linear-gradient(90deg, #38e1ff, #b4f6ff); }
 .cq-speed__boost.on i { background: linear-gradient(90deg, #ffd24a, #ff7a2a); }
 .cq-speed__hint { margin-top: 6px; font-size: 11px; color: rgba(255, 255, 255, 0.7); white-space: nowrap; }
+/* The dashboard (setSpeed's dash): revs across the top, brake and throttle pedals either side. */
+.cq-speed__rpm, .cq-speed__ped { display: none; }
+.cq-speed.dash { padding-left: 34px; padding-right: 34px; }
+.cq-speed.dash .cq-speed__rpm { display: block; height: 4px; margin: -2px 0 6px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.cq-speed__rpm i { display: block; height: 100%; background: linear-gradient(90deg, #4fbf6a, #ffd24a 70%, #ff5a3a); }
+.cq-speed.redline .cq-speed__rpm i { background: #ff3a2a; }
+.cq-speed.dash .cq-speed__ped { display: flex; position: absolute; bottom: 12px; width: 8px; height: 50px; flex-direction: column; justify-content: flex-end; border-radius: 4px; background: rgba(255, 255, 255, 0.12); }
+.cq-speed__ped i { display: block; width: 100%; border-radius: 4px; transition: height 0.06s linear; }
+.cq-speed__ped span { position: absolute; bottom: -12px; left: 50%; transform: translateX(-50%); font-size: 8px; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.55); }
+.cq-speed__ped--brake { left: 12px; }
+.cq-speed__ped--brake i { background: #ff4a3a; }
+.cq-speed__ped--thr { right: 12px; }
+.cq-speed__ped--thr i { background: #4fe07a; }
 .cq-speed__hint kbd { min-width: 18px; font-size: 10px; padding: 0 4px; }
 
 .cq-banner {
@@ -960,157 +953,113 @@ body.is-touch .cq-speed { bottom: max(10px, env(safe-area-inset-bottom)); }
   .cq-overlay--title .cq-goals--mini { display: none; }
 }
 
-/* ---------------------------------------------------------------- title screen: the lobby
-   Built like the install page: black letterbox bars over the live campus, the title lockup bottom-left in Teko,
-   the menu down the right. Once per visit it opens like a film (the bars part, "Press any key to start"), then the
-   story cards and menu come in. Fonts: src/fonts. */
-.cq-overlay.cq-overlay--title {
-  --lbar: clamp(40px, 8vh, 68px);
-  --alarm: #ff5a66;
-  display: grid; grid-template-rows: var(--lbar) minmax(0, 1fr) auto; place-items: stretch; padding: 0; overflow: hidden;
-  background:
-    linear-gradient(90deg, rgba(5, 8, 15, 0.8) 0%, rgba(5, 8, 15, 0.42) 38%, rgba(5, 8, 15, 0.06) 62%, rgba(5, 8, 15, 0.5) 100%),
-    linear-gradient(0deg, rgba(5, 8, 15, 0.55) 0%, transparent 40%);
+/* ---------------------------------------------------------------- go-kart race (race.ts) */
+/* While racing, the race panel takes the mission card's place and the compass steps aside. */
+body.cq-racing .cq-card, body.cq-racing .cq-compass, body.cq-racing .cq-callkart { display: none; }
+.race-hud { position: absolute; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); display: none; z-index: 4; }
+.race-hud.on { display: block; }
+body.cq-cinematic .race-hud__panel, body.cq-cinematic .race-hud__list { opacity: 0; }
+.race-hud__panel {
+  position: absolute; left: max(16px, env(safe-area-inset-left)); top: 16px; min-width: 150px; padding: 10px 16px 12px; border-radius: 10px;
+  background: var(--cq-glass); border-left: 4px solid var(--cq-gold); backdrop-filter: blur(6px); transition: opacity 0.4s;
 }
-.cq-lbar {
-  position: relative; z-index: 2; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 0 max(18px, env(safe-area-inset-right)) 0 max(18px, env(safe-area-inset-left)); background: #000;
-  font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, 0.6);
+.race-hud__pos { font-weight: 900; line-height: 1; color: var(--cq-gold); }
+.race-hud__pos b { font-size: 46px; font-style: italic; }
+.race-hud__pos small { margin-left: 4px; font-size: 18px; color: #fff; }
+.race-hud__lap { margin-top: 4px; font-size: 14px; font-weight: 800; letter-spacing: 0.12em; }
+.race-hud__clock { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; color: #7fe8ff; }
+.race-hud__last { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; opacity: 0.75; }
+.race-hud__last:empty { display: none; }
+.race-hud__list {
+  position: absolute; left: max(16px, env(safe-area-inset-left)); top: 142px; margin: 0; padding: 6px 8px; list-style: none; border-radius: 10px;
+  background: var(--cq-glass); font-size: 13px; min-width: 178px; transition: opacity 0.4s;
 }
-.cq-lbar--top { padding-top: env(safe-area-inset-top); }
-.cq-lbar--bottom { min-height: var(--lbar); padding-bottom: env(safe-area-inset-bottom); justify-content: center; text-align: center; }
-.cq-lbar__studio { white-space: nowrap; }
-.cq-lbar__profile { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cq-gold); }
-.cq-lbar__credit { max-width: 72em; font-size: 11px; font-weight: 400; line-height: 1.4; color: rgba(255, 255, 255, 0.45); }
-.cq-lbar__start { display: none; font: 500 clamp(20px, 2.4vw, 28px) / 1 'Teko', var(--font); letter-spacing: 0.08em; color: var(--cq-gold); }
+.race-hud__list li, .race-results__list li { display: grid; grid-template-columns: 16px 12px 1fr auto; gap: 6px; align-items: center; padding: 2px 4px; border-radius: 6px; }
+.race-hud__list li b, .race-results__list li b { font-variant-numeric: tabular-nums; text-align: right; }
+.race-hud__list li i, .race-results__list li i { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); }
+.race-hud__list li em, .race-results__list li em { font-style: normal; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.race-hud__list li.me { background: rgba(242, 210, 122, 0.25); color: var(--cq-gold); font-weight: 800; }
+.race-hud__count {
+  position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%) scale(0.6); font: italic 900 clamp(64px, 13vw, 140px) var(--font);
+  color: #ff3a2a; text-shadow: 0 4px 0 rgba(0, 0, 0, 0.35), 0 0 30px rgba(255, 58, 42, 0.6); opacity: 0;
+}
+.race-hud__count.go { color: #46e06a; text-shadow: 0 4px 0 rgba(0, 0, 0, 0.35), 0 0 34px rgba(70, 224, 106, 0.7); }
+.race-hud__count.show { animation: race-count 0.85s ease-out forwards; }
+@keyframes race-count {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(1.6); }
+  15% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  70% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.85); }
+}
+.race-hud__warn {
+  position: absolute; left: 50%; top: 22%; transform: translateX(-50%); padding: 6px 18px; border-radius: 999px; background: rgba(160, 16, 24, 0.82);
+  font-weight: 900; letter-spacing: 0.16em; font-size: 18px; opacity: 0; transition: opacity 0.2s;
+}
+.race-hud__warn.on { opacity: 1; animation: cq-pulse-warn 0.6s ease-in-out infinite alternate; }
+@keyframes cq-pulse-warn { to { transform: translateX(-50%) scale(1.06); } }
+.race-results { width: min(420px, 100%); }
+.race-results__list { width: 100%; margin: 0 0 8px; padding: 0; list-style: none; text-align: left; font-size: 15px; }
+.race-results__list li { grid-template-columns: 20px 14px 1fr auto; padding: 5px 8px; }
+.race-results__list li:nth-child(odd) { background: rgba(29, 63, 120, 0.06); }
+.race-results__list li.me { background: rgba(242, 210, 122, 0.45); font-weight: 800; }
+.race-results__laps { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; margin: 0 0 12px; font-size: 13px; opacity: 0.85; }
+.race-results__laps b { font-variant-numeric: tabular-nums; }
+.race-results__laps .best { color: #1f8a4c; font-weight: 800; }
+.race-results__laps .best::after { content: ' best'; font-size: 11px; }
 
-.cq-lobby {
-  min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 320px); column-gap: clamp(24px, 6vw, 96px); row-gap: 20px; align-items: end;
-  padding: clamp(16px, 3vh, 32px) max(18px, env(safe-area-inset-right)) clamp(18px, 4.5vh, 44px) max(18px, env(safe-area-inset-left));
-  color: #fff;
+/* The replay of the best moments: letterbox bars, a REPLAY tag, the moment's caption; the race panels step aside. */
+.race-hud__replay { display: none; }
+.race-hud.replaying .race-hud__replay { display: block; }
+.race-hud.replaying .race-hud__panel, .race-hud.replaying .race-hud__list, .race-hud.replaying .race-hud__warn { opacity: 0; }
+.race-hud__bar { position: absolute; left: 0; right: 0; top: 0; height: 9vh; background: #000; animation: race-bar 0.35s ease-out; }
+.race-hud__bar--b { top: auto; bottom: 0; }
+@keyframes race-bar { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+.race-hud__rtag {
+  position: absolute; left: 24px; top: calc(9vh + 14px); display: flex; align-items: center; gap: 10px; font-weight: 900; letter-spacing: 0.22em; font-size: 14px;
 }
-.cq-lobby__brand { display: grid; justify-items: start; text-align: left; min-width: 0; }
-.cq-lobby__name {
-  margin: 0; font: 600 clamp(58px, 9.5vw, 148px) / 0.76 'Teko', var(--font); letter-spacing: 0.005em; text-transform: uppercase;
-  text-shadow: 0 4px 30px rgba(0, 0, 0, 0.45);
+.race-hud__rtag b { padding: 3px 10px; border-radius: 4px; background: #c8202e; animation: race-rec 1s steps(2) infinite; }
+.race-hud__rtag span { opacity: 0.75; letter-spacing: 0.1em; }
+@keyframes race-rec { 50% { background: #7a0d12; } }
+.race-hud__rcap {
+  position: absolute; left: 50%; bottom: calc(9vh + 26px); transform: translateX(-50%); white-space: nowrap; font: italic 900 clamp(26px, 4.4vw, 46px) var(--font);
+  letter-spacing: 0.04em; color: var(--cq-gold); text-shadow: 0 3px 0 rgba(0, 0, 0, 0.4), 0 0 24px rgba(0, 0, 0, 0.5); opacity: 0;
 }
-.cq-lobby__story {
-  margin-top: 0.12em; font: 500 clamp(20px, 2.2vw, 30px) / 1 'Teko', var(--font); letter-spacing: 0.16em; text-transform: uppercase;
-  color: var(--alarm); text-shadow: 0 0 18px rgba(255, 42, 58, 0.5);
-}
-.cq-lobby__place { margin-top: 12px; font-size: 15px; font-weight: 600; color: var(--cq-gold); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6); }
-.cq-lobby__blurb { margin: 10px 0 0; max-width: 34em; font-size: 16px; line-height: 1.5; color: rgba(255, 255, 255, 0.88); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.65); }
-.cq-lobby .cq-daily, .cq-lobby .cq-goals { margin-top: 12px; }
-.cq-lobby .cq-goals--mini { justify-items: start; text-align: left; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
+.race-hud__rcap.show { animation: race-cap 2s ease-out forwards; }
+@keyframes race-cap { 0% { opacity: 0; transform: translateX(-50%) translateY(12px); } 15%, 85% { opacity: 1; transform: translateX(-50%) translateY(0); } 100% { opacity: 0.85; } }
+.race-hud__rskip { position: absolute; right: 24px; top: calc(9vh + 14px); font-size: 12px; opacity: 0.7; }
+body.cq-race-replay .cq-mini, body.cq-race-replay .cq-stats, body.cq-race-replay .cq-speed, body.cq-race-replay .cq-trick { opacity: 0; }
 
-/* Choose your story: one card per story, its art from the trailer; the one playing is framed in gold. */
-.cq-stories { margin-top: 20px; width: min(560px, 100%); display: grid; gap: 8px; }
-.cq-stories__label { font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, 0.72); text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
-.cq-stories__row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.cq-story {
-  display: grid; overflow: hidden; padding: 0; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(5, 8, 15, 0.72); color: #fff; font: inherit; text-align: left; cursor: pointer;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35); transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.2, 1), border-color 0.18s;
+/* The registration desk's sign-up card. */
+.race-signup { width: min(640px, 100%); text-align: left; }
+.race-signup h2 { margin: 4px 0 6px; }
+.race-signup h3 { margin: 12px 0 6px; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.65; }
+.race-signup__tag { display: inline-block; padding: 3px 10px; border-radius: 4px; background: #c8202e; color: #fff; font-size: 11px; font-weight: 900; letter-spacing: 0.18em; }
+.race-signup__route { margin: 0; font-size: 14px; opacity: 0.85; }
+.race-signup__cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; }
+.race-signup__field { margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.race-signup__field li { display: grid; grid-template-columns: 12px 34px 1fr; gap: 8px; align-items: center; padding: 3px 6px; border-radius: 6px; }
+.race-signup__field li i { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); }
+.race-signup__field li b { font-variant-numeric: tabular-nums; opacity: 0.7; }
+.race-signup__field li.me { background: rgba(242, 210, 122, 0.45); font-weight: 800; }
+.race-signup__prizes { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 14px; }
+.race-signup__prizes span:last-child { font-size: 12px; opacity: 0.7; }
+.race-signup__record, .race-signup__keys { font-size: 13px; }
+.race-signup__keys kbd { font-size: 10px; }
+.race-signup__buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+/* The second button on these light cards: dark outline and text (the default button is drawn for dark panels). */
+.race-signup__buttons .cq-btn:not(.cq-btn--primary) { color: var(--cq-ink); border-color: rgba(20, 22, 18, 0.35); background: rgba(20, 22, 18, 0.06); }
+.race-signup__buttons .cq-btn:not(.cq-btn--primary):hover { background: rgba(20, 22, 18, 0.12); }
+@media (max-width: 560px) {
+  .race-signup__cols { grid-template-columns: 1fr; }
 }
-.cq-story__art { display: block; aspect-ratio: 16 / 7; background: #13284d center / cover no-repeat; filter: saturate(0.7) brightness(0.75); transition: filter 0.25s; }
-.cq-story__body { display: grid; gap: 2px; padding: 9px 12px 11px; }
-.cq-story b { font: 500 25px / 1 'Teko', var(--font); }
-.cq-story small { font-size: 12.5px; color: rgba(255, 255, 255, 0.68); }
-.cq-story em { margin-top: 5px; font-style: normal; font-size: 12.5px; font-weight: 700; color: rgba(255, 255, 255, 0.85); }
-.cq-story.on { border-color: var(--cq-gold); box-shadow: 0 0 0 1px var(--cq-gold), 0 14px 34px rgba(0, 0, 0, 0.45); cursor: default; }
-.cq-story.on .cq-story__art { filter: none; }
-.cq-story.on em { color: var(--cq-gold); }
-.cq-story:active:not(.on) { transform: translateY(1px); }
-@media (hover: hover) {
-  .cq-story:not(.on):hover { transform: translateY(-3px); border-color: rgba(255, 255, 255, 0.5); }
-  .cq-story:not(.on):hover .cq-story__art { filter: none; }
-}
-
-/* A column pushed to the bottom by an auto margin, not end alignment: when it is taller than the space it scrolls from the top instead of losing its first entries off the top. */
-.cq-lobby__side { min-width: 0; display: flex; flex-direction: column; gap: 12px; align-self: end; }
-.cq-lobby__side > :first-child { margin-top: auto; }
-.cq-lobby .cq-gfx-pick { margin-top: 0; }
-.cq-lobby .cq-gfx-pick .cq-story-pick__label { font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; color: rgba(255, 255, 255, 0.72); }
-.cq-lobby .cq-menu { width: 100%; gap: 8px; }
-.cq-lobby .cq-menu .cq-btn {
-  justify-content: space-between; min-height: 46px; padding: 10px 16px; border-radius: 6px; text-align: left;
-  background: rgba(5, 8, 15, 0.6); border-color: rgba(255, 255, 255, 0.16); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-  transition: background 0.15s, transform 0.15s, border-color 0.15s;
-}
-.cq-lobby .cq-menu .cq-btn small { font-size: 12.5px; text-align: right; }
-.cq-lobby .cq-menu .cq-btn--primary {
-  min-height: 54px; font-size: 17px; background: var(--cq-gold); color: var(--cq-ink); border-color: var(--cq-gold);
-  box-shadow: 0 2px 0 var(--cq-gold-d), 0 12px 30px rgba(242, 210, 122, 0.25); backdrop-filter: none;
-}
-@media (hover: hover) {
-  .cq-lobby .cq-menu .cq-btn:not(.cq-btn--primary):hover { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.34); transform: translateX(-3px); }
-  .cq-lobby .cq-menu .cq-btn--primary:hover { background: #ffe199; }
-}
-.cq-lobby .cq-btn:focus-visible, .cq-story:focus-visible { outline: 2px solid var(--cq-gold); outline-offset: 3px; }
-
-/* Waiting for a key or a tap: the title alone, the prompt in the bottom bar. */
-.cq-overlay--title.is-splash { cursor: pointer; }
-.cq-overlay--title.is-splash .cq-lobby__more, .cq-overlay--title.is-splash .cq-lbar__credit, .cq-overlay--title.is-splash .cq-lbar__profile { display: none; }
-.cq-overlay--title.is-splash .cq-lbar__start { display: block; animation: cq-lobby-pulse 2.2s 2.2s ease-in-out infinite both; }
-.cq-overlay--title.is-splash .cq-lobby__brand { animation: cq-lobby-rise 1s 1.3s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-/* The bars part on the first open. */
-.cq-shutter { position: absolute; left: 0; right: 0; z-index: 5; height: 50.5%; background: #000; pointer-events: none; }
-.cq-shutter--top { top: 0; animation: cq-lobby-up 1.5s 0.3s cubic-bezier(0.7, 0, 0.2, 1) forwards; }
-.cq-shutter--bottom { bottom: 0; animation: cq-lobby-down 1.5s 0.3s cubic-bezier(0.7, 0, 0.2, 1) forwards; }
-/* Opening: the story cards rise, the menu entries come in from the right one after another. */
-.cq-overlay--title.is-open .cq-lobby__brand > .cq-lobby__more { animation: cq-lobby-rise 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-.cq-overlay--title.is-open .cq-stories { animation-delay: 0.08s; }
-.cq-overlay--title.is-open .cq-menu > * { animation: cq-lobby-slide 0.5s calc(0.1s + var(--i, 0) * 45ms) cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-.cq-overlay--title.is-open .cq-lbar__credit { animation: cq-lobby-fade 0.6s 0.3s ease both; }
-@keyframes cq-lobby-up { to { transform: translateY(-100%); } }
-@keyframes cq-lobby-down { to { transform: translateY(100%); } }
-@keyframes cq-lobby-rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-@keyframes cq-lobby-slide { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
-@keyframes cq-lobby-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes cq-lobby-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
-
-/* Portrait phones: one column, the menu under the story cards. */
-@media (max-width: 700px) and (orientation: portrait) {
-  .cq-overlay.cq-overlay--title {
-    --lbar: 44px;
-    background: linear-gradient(0deg, rgba(5, 8, 15, 0.9) 0%, rgba(5, 8, 15, 0.55) 55%, rgba(5, 8, 15, 0.15) 100%);
-  }
-  .cq-lobby { display: flex; flex-direction: column; gap: 20px; }
-  .cq-lobby__brand { margin-top: auto; }
-  .cq-lobby__side { align-self: stretch; }
-  .cq-lobby__name { font-size: clamp(54px, 17vw, 84px); }
-  .cq-lbar { font-size: 12px; }
-  .cq-lbar__credit { font-size: 9.5px; line-height: 1.3; padding: 6px 0; }
-}
-/* Landscape phones (the installed app): slim bars, the title and story cards left, the menu scrolling on the right. */
-@media (orientation: landscape) and (max-height: 520px) {
-  .cq-overlay.cq-overlay--title { --lbar: 34px; padding: 0; }
-  .cq-lobby { grid-template-columns: minmax(0, 1fr) minmax(210px, 280px); column-gap: 24px; padding-top: 8px; padding-bottom: 10px; align-items: stretch; }
-  .cq-lobby__brand { align-content: end; }
-  .cq-lobby__name { font-size: clamp(38px, 15vh, 62px); }
-  .cq-lobby__story { font-size: 16px; }
-  .cq-lobby__place { margin-top: 6px; font-size: 12.5px; }
-  .cq-lobby__blurb, .cq-lobby .cq-goals { display: none; }
-  .cq-lobby .cq-daily { margin-top: 8px; padding: 5px 10px; font-size: 12.5px; }
-  .cq-stories { margin-top: 10px; gap: 5px; }
-  .cq-stories__label { font-size: 11.5px; }
-  .cq-story__art { aspect-ratio: 16 / 4.2; }
-  .cq-story__body { padding: 5px 10px 7px; gap: 0; }
-  .cq-story b { font-size: 19px; }
-  .cq-story small { display: none; }
-  .cq-story em { margin-top: 1px; font-size: 11.5px; }
-  .cq-lobby__side { align-self: stretch; overflow-y: auto; overscroll-behavior: contain; gap: 8px; }
-  .cq-lobby .cq-gfx-pick .cq-story-pick__label { font-size: 11.5px; }
-  .cq-lobby .cq-story-pick__opt { min-height: 0; padding-top: 6px; padding-bottom: 6px; }
-  .cq-lobby .cq-menu { gap: 6px; }
-  .cq-lobby .cq-menu .cq-btn { min-height: 36px; padding: 6px 12px; font-size: 14px; }
-  .cq-lobby .cq-menu .cq-btn--primary { min-height: 42px; font-size: 15px; }
-  .cq-lbar { font-size: 11px; }
-  .cq-lbar__credit { font-size: 9px; }
-  .cq-lbar__start { font-size: 18px; }
+@media (max-height: 520px) {
+  .race-hud__pos b { font-size: 34px; }
+  .race-hud__list { top: 112px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cq-shutter { display: none; }
-  .cq-overlay--title *, .cq-overlay--title *::before { animation: none !important; transition-duration: 0.01s !important; }
+  .race-hud__count.show { animation-name: race-count-still; }
+  .race-hud__warn.on { animation: none; }
+  .race-hud__bar, .race-hud__rtag b { animation: none; }
+  .race-hud__rcap.show { animation: none; opacity: 1; }
 }
+@keyframes race-count-still { 0%, 80% { opacity: 1; transform: translate(-50%, -50%); } 100% { opacity: 0; transform: translate(-50%, -50%); } }

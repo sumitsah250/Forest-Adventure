@@ -66,7 +66,9 @@ try {
     await page.click('form.cq-name button[type=submit], form.cq-name .cq-btn');
     await wait(1200);
   }
-  await page.click('.cq-menu .cq-btn >> text=/Start the story|Restart story/');
+  // The main menu (src/campus/menu/mainMenu.ts): Start game on a new profile, New game (and its confirmation) otherwise.
+  await page.click('.m-mi >> text=/^(Start game|New game)$/i');
+  if (await page.$('.m-dlg')) await page.click('.m-dlg .m-btn--amber');
   await wait(1500);
   for (let i = 0; i < 6 && (await page.$('.cq-dialog')); i += 1) {
     await page.keyboard.press('KeyE');
@@ -140,7 +142,7 @@ try {
         await shot('stuck');
         throw new Error(`stuck at ${key}; ${where}`);
       }
-      if (s.ui === 'garage') await page.click('.cq-garage .cq-btn--primary');
+      if (s.ui === 'garage') await page.click('.cq-garage .m-gar__back');
       else if (s.ui === 'board') await page.click('.cq-board > .cq-btn');
       else if (s.ui === 'accuse') {
         await shot('accuse');

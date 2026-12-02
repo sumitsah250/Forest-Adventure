@@ -5,8 +5,9 @@
 import '../style.css';
 import './campus.css';
 import * as THREE from 'three';
+import type { RenderItem } from 'three/src/renderers/webgl/WebGLRenderLists.js';
 import { Input } from '../core/input.ts';
-import { PRESETS, loadSettings, qualityOverride, saveSettings, type Quality } from '../core/settings.ts';
+import { PRESETS, loadSettings, qualityOverride, resolvePreset, type Settings } from '../core/settings.ts';
 import { installGrade } from '../render/grade.ts';
 import { GROUP, PhysicsWorld, groups, initRapier } from '../physics/physics.ts';
 import { Atmosphere, type AtmosphereState } from '../render/atmosphere.ts';
@@ -33,10 +34,23 @@ import { ShardRiddles } from './shardRiddles.ts';
 import { NPC_MODELS, PLAYER_SUIT, setCharacterDetail } from '../character/humanoid.ts';
 import { characterLightForSky } from '../character/characterLight.ts';
 import { loadCharacterModel, loadPlayerModel } from '../character/playerModel.ts';
-import { CampusUI, type GarageState, type MissionCard } from './ui.ts';
+import { CampusUI, titleOpened, type GarageState, type MissionCard } from './ui.ts';
+import { MenuAudio, type UiSound } from './menu/menuAudio.ts';
+import { mainMenu } from './menu/mainMenu.ts';
+import { pauseMenu } from './menu/pauseMenu.ts';
+import { settingsScreen } from './menu/settingsScreen.ts';
+import { controls as controlsScreen } from './menu/controls.ts';
+import { credits as creditsScreen } from './menu/credits.ts';
+import { LOADED_NOTE, hasProgress, slotScreen } from './menu/saveSlots.ts';
+import { garage as garageScreen } from './menu/garage.ts';
+import { GarageStage } from './menu/garageStage.ts';
+import { confirmBox, dip } from './menu/kit.ts';
+import { installButton } from '../pwa.ts';
+import { isEnabled } from '../games.ts';
+import pkg from '../../package.json';
 import { Missions, type MissionResult } from './missions.ts';
 import { Extras } from './extras.ts';
-import { ACCUSATION, BUG_SNIPPETS, INTERLUDES, SHARD_RIDDLES, WRONG_ACCUSATION, type InterludeDef, CLUES, CUTSCENES, DEBUG_MODE, DEMO_MODE, FEST_BANNER, KART_HOME, MISSIONS, MISSION_COUNT, NPCS, STORY_CHOICES, STORY_VERSION, V2_TEXT, VOICES, WEATHER, powerLevel, type CutEvent, type ItemModel, type MissionDef, type Sky, type Where } from './story.ts';
+import { ACCUSATION, BUG_SNIPPETS, INTERLUDES, SHARD_RIDDLES, WRONG_ACCUSATION, type InterludeDef, CLUES, CUTSCENES, DEBUG_MODE, DEMO_MODE, FEST_BANNER, KART_HOME, MISSIONS, MISSION_COUNT, NPCS, STORY_CHOICES, STORY_VERSION, V2_TEXT, VOICES, WEATHER, chooseStory, powerLevel, type CutEvent, type ItemModel, type MissionDef, type Sky, type Where } from './story.ts';
 import { LocationCard, addToBoard, leaderboard, nameEntry } from './screens.ts';
 import { DebugPanel } from './debug.ts';
 import { Cutscenes } from './cutscene.ts';
@@ -47,7 +61,7 @@ import { loadBikeModel } from './bikeModel.ts';
 import { propWarmers } from './propModels.ts';
 import { ClueBook } from './clues.ts';
 import { openBoard } from './evidence.ts';
-import { createPlayerHumanoid } from '../character/playerModel.ts';
+import { createPlayerHumanoid, shadowOnlyLayer } from '../character/playerModel.ts';
 import { CheckRing, Drone, coinModel, itemModel, shardModel } from './actors.ts';
 import { Cinema, type Shot } from './cinema.ts';
 import { Fireflies, Lightning, Rain, Sparks } from './fx.ts';
@@ -56,6 +70,7 @@ import { CampusSound } from './soundscape.ts';
 import { buildHumps } from './ramps.ts';
 import { WheelSpray } from '../vehicles/spray.ts';
 import { Kalki, MAX_UPGRADE, PAINTS, UPGRADE_COST, loadKalkiModel } from './kart.ts';
+import { CLUB_RIVALS, Race, ordinal, raceSignup, type RaceResult, type Rival } from './race.ts';
 import { claimDaily, has, levelOf, loadProfile, resetForDemo, resetStory, saveProfile, titleFor } from './profile.ts';
 import { badgeViews, checkBadges, goalViews, refreshGoals, starsTotal, trackGoal, type GoalEvent } from './meta.ts';
 import { createLoadingScreen } from '../ui/loadingScreen.ts';
@@ -118,7 +133,10 @@ async function boot(): Promise<void> {
   const settings = loadSettings();
   const forced = qualityOverride();
   if (forced) settings.quality = forced;
-  const preset = PRESETS[settings.quality];
+  // The preset with the player's graphics overrides (a ?quality= in the address, used by tests, takes the preset as it is).
+  const preset = forced ? { ...PRESETS[forced] } : resolvePreset(settings);
+  /** What this world was built with: Settings asks to restart when a change needs a rebuild. */
+  const built = { quality: settings.quality, graphics: { ...settings.graphics } };
   setCharacterDetail(settings.quality !== 'low');
 
   const touchDevice = window.matchMedia('(pointer: coarse)').matches;
@@ -132,9 +150,19 @@ async function boot(): Promise<void> {
   if (preset.grading || touchDevice) installGrade(renderer);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Characters and signboards cast their shadows from one-draw casters on a shadow-only layer.
+  shadowOnlyLayer(renderer);
+  // Opaque draws grouped by shader program, then material. three.js orders them by material alone, which
+  // interleaves programs: about 125 program switches a frame, each re-sending every light uniform (the sun's
+  // shadow matrix alone went 170 times a frame). The order of opaque draws changes nothing on screen.
+  const props = renderer.properties;
+  const idOf = (m: THREE.Material) => (m as unknown as { id: number }).id;
+  const programOf = (m: THREE.Material) => (props.get(m) as { currentProgram?: { id: number } }).currentProgram?.id ?? 0;
+  renderer.setOpaqueSort((a: RenderItem, b: RenderItem) =>
+    a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || programOf(a.material) - programOf(b.material) || idOf(a.material) - idOf(b.material) || a.z - b.z || a.id - b.id);
   setMaxAnisotropy(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
   // Low (phones start there): textures at most textureSize, so the tab stays inside a phone's memory.
-  setTextureCap(settings.quality === 'low' ? preset.textureSize : 0);
+  setTextureCap(preset.textureSize < 1024 ? preset.textureSize : 0);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(settings.fov, 1, 0.08, 1600);
   camera.rotation.order = 'YXZ';
@@ -263,8 +291,22 @@ async function boot(): Promise<void> {
   const audio = new AudioEngine();
   // Kalki's engine, tyres and wind sat on top of everything else while driving: the vehicle bus runs
   // about 5 dB lower here (the forest game keeps its truck as it was).
-  audio.setVehicleLevel(0.55);
+  audio.setVehicleLevel(0.55 * settings.vehicleVolume);
   audio.setVolume(settings.masterVolume);
+  audio.setMix(settings.sfxVolume, settings.ambienceVolume);
+  input.gamepad.lookScale = settings.padLook;
+  // The menus' own sound (menu/menuAudio.ts): music, the town and the workshop, the interface's clicks.
+  const menuAudio = new MenuAudio();
+  const menuLevels = (s: Settings) => menuAudio.setLevels({ master: s.masterVolume, music: s.musicVolume, sfx: s.sfxVolume, amb: s.ambienceVolume });
+  menuLevels(settings);
+  const sfx = (s: UiSound) => menuAudio.play(s);
+  // Browsers start audio only from a user gesture: the splash's key is one, but the menu can open without
+  // it (after a story switch reloads the page), so the first key or tap anywhere also wakes the menu sound.
+  const wakeMenuAudio = () => menuAudio.unlock();
+  window.addEventListener('pointerdown', wakeMenuAudio, { once: true, capture: true });
+  window.addEventListener('keydown', wakeMenuAudio, { once: true, capture: true });
+  // Low graphics (and phones): no frosted glass behind the menu panels.
+  document.body.classList.toggle('m-lowfx', settings.quality === 'low' || touchDevice);
   player.onStep = (e) => audio.footstep(e.surface, e.intensity, player.renderPos);
   player.onLand = (e) => audio.footstep(e.surface, e.intensity, player.renderPos);
   player.onBreath = (inhale, strength) => {
@@ -564,8 +606,11 @@ async function boot(): Promise<void> {
 
   type State = 'title' | 'play' | 'pause' | 'map' | 'menu';
   let state: State = 'title';
-  let mode: 'foot' | 'kart' = 'foot';
+  /** On foot, driving Kalki, or racing a go-kart (race.ts; set while a race is on). */
+  let mode: 'foot' | 'kart' | 'race' = 'foot';
   let started = false;
+  /** The go-kart race; made once the people, effects and barks exist (below). */
+  let race = null as unknown as Race;
 
   // ------------------------------------------------------------------ sky
   let skyFrom: AtmosphereState = AFTERNOON;
@@ -588,7 +633,7 @@ async function boot(): Promise<void> {
 
   // ------------------------------------------------------------------ kart helpers
   const inKart = () => mode === 'kart';
-  const focus = () => (mode === 'kart' ? kart.position : player.renderPos);
+  const focus = () => (mode === 'kart' ? kart.position : mode === 'race' && race.playerKart ? race.playerKart.position : player.renderPos);
 
   /**
    * The ground under the player, before the physics steps: a step against the clock keeps the pace it was
@@ -606,14 +651,21 @@ async function boot(): Promise<void> {
 
   /**
    * Where the player's head turns: the person, item or device in reach; a passer-by close in front (held
-   * until they pass, so the head doesn't flick from face to face in a crowd); or, after standing still a
-   * moment, where the camera looks (to the side and ahead, never back over the shoulder).
+   * until they pass, so the head doesn't flick from face to face in a crowd); or, standing still while the
+   * camera is being turned, where the camera looks (to the side and ahead, never back over the shoulder).
+   * Otherwise nothing: left alone, the character glances around by itself (PlayerClips' look-around).
    */
   const headAt = new THREE.Vector3();
   let glance: Person | null = null;
   let idleT = 0;
+  /** The camera's last view direction and how long since it last turned (s). */
+  const lastView = new THREE.Vector3();
+  let viewStill = 99;
   const playerLook = (dt: number): THREE.Vector3 | null => {
     idleT = player.speed < 0.3 ? idleT + dt : 0;
+    const view = player.viewForward(headAt);
+    viewStill = view.angleTo(lastView) > 0.03 ? 0 : viewStill + dt;
+    lastView.copy(view);
     if (state !== 'play' || player.aim > 0.3 || player.faceYaw !== null) return (glance = null);
     const at = missions.lookPoint(headAt);
     if (at) return at;
@@ -638,7 +690,7 @@ async function boot(): Promise<void> {
       }
     }
     if (glance) return headAt.copy(glance.head);
-    if (idleT > 1.2) {
+    if (idleT > 1.2 && viewStill < 2.5) {
       const v = player.viewForward(headAt);
       if (v.x * fx + v.z * fz > -0.15) return headAt.set(p.x + v.x * 10, p.y + 1.6 + v.y * 10, p.z + v.z * 10);
     }
@@ -831,6 +883,8 @@ async function boot(): Promise<void> {
     intro,
     converse,
     placeKart: (x, z, heading) => kart.place(x, z, heading, ground as unknown as TerrainData),
+    raceStart: () => race.deskAt,
+    race: () => registerRace(),
     moment: (kind) => {
       slowmo(kind === 'caught' ? 1.1 : 0.7);
       audio.play('whoosh');
@@ -902,6 +956,129 @@ async function boot(): Promise<void> {
   };
   Person.onUp = (p, cause) => barks.say(p.drawnPos, pickLine(cause === 'vehicle' ? UP_KART : UP_SCALE));
   Person.onDodge = (p) => barks.say(p.drawnPos, pickLine(DODGE));
+
+  // ------------------------------------------------------------------ the go-kart race (race.ts)
+  race = new Race({
+    scene, physics, ground, player, ui, hud: uiRoot, people: () => people,
+    fx: {
+      sound: (n, at, g) => audio.play(n, at, g),
+      impact: (k, at) => audio.impact(k, at),
+      chime: (s) => audio.chime(s),
+      sparks: (at, v, c, life) => sparks.emit(at, v, c, life),
+      burst: (at, c, n, sp) => sparks.burst(at, c, n, sp),
+      dust: (dt, at, back, sp, surf) => dust.emit(dt, at, back, sp, surf),
+      bark: (at, line) => barks.say(at, line),
+    },
+  });
+  // The club's marshal at the registration desk (one of the campus bodies).
+  void loadCharacterModel('matt').then(() => race.desk.staff());
+  /** Story 2: Raju and Asha race too (in their own clothes), in place of two club racers. */
+  const raceRivals = (): Rival[] => {
+    if (STORY_VERSION !== 2) return CLUB_RIVALS;
+    const raju = NPCS.find((n) => n.id === 'raju');
+    const asha = NPCS.find((n) => n.id === 'asha');
+    return CLUB_RIVALS.map((r) => (r.name === 'Rohan' && raju ? { ...r, name: 'Raju', outfit: raju.outfit, skill: 0.965 } : r.name === 'Anisha' && asha ? { ...r, name: 'Asha', outfit: asha.outfit } : r));
+  };
+  /** Coins and XP by place; a first win and a new best time pay extra. */
+  const payRace = (r: RaceResult) => {
+    if (r.quit) {
+      ui.toast('Race abandoned');
+      return;
+    }
+    const coins = [250, 150, 100, 70, 50, 40][r.place - 1] ?? 40;
+    const firstWin = r.place === 1 && profile.raceWins === 0;
+    const record = profile.raceBest === null || r.time < profile.raceBest;
+    if (r.place === 1) profile.raceWins += 1;
+    if (record) profile.raceBest = r.time;
+    const total = coins + (firstWin ? 200 : 0) + (record ? 50 : 0);
+    profile.coins += total;
+    profile.xp += [120, 80, 60, 40, 30, 20][r.place - 1] ?? 20;
+    saveProfile(profile);
+    missions.refreshHud();
+    audio.play('clue');
+    ui.toast(`${ordinal(r.place)} place · +${total}◈${firstWin ? ' · first win!' : ''}${record ? ' · best time!' : ''}`, 'good');
+  };
+  let raceStarting = false;
+  /**
+   * The registration desk's sign-up card (the field, the prizes, the player's record), then the race. Resolves with
+   * the race's result, or null when the player said "not now" (or a race could not start).
+   */
+  const registerRace = async (): Promise<RaceResult | null> => {
+    if (race.active || raceStarting || ui.modal) return null;
+    const paint = PAINTS[profile.paint] ?? PAINTS.crimson;
+    // (The loop lets the mouse go while a card is open and takes it back after.)
+    const ok = await raceSignup(ui, {
+      me: { name: profile.name || 'You', colour: paint.body ?? '#2b2b2e', number: 7 },
+      field: race.field(raceRivals()),
+      best: profile.raceBest,
+      wins: profile.raceWins,
+      prizes: [250, 150, 100, 70, 50, 40],
+    });
+    if (!ok) return null;
+    return startRace();
+  };
+  /**
+   * Kalki away for a race (the player races a copy of it in their paint): its body out of the physics world
+   * and its model hidden (not its headlight: the scene's light count stays the same, so nothing recompiles).
+   * Back (`at`: where the player's race buggy stopped), it is parked there, the player beside it.
+   */
+  let kalkiStowed = false;
+  const stowKalki = (at: { x: number; z: number; heading: number } | null) => {
+    const on = !at;
+    kalkiStowed = on;
+    for (const c of kart.root.children) {
+      const l = c as THREE.SpotLight;
+      if (!l.isSpotLight && !kart.root.children.some((o) => (o as THREE.SpotLight).isSpotLight && (o as THREE.SpotLight).target === c)) c.visible = !on;
+    }
+    kart.vehicle.phys.body.setEnabled(!on);
+    if (on) {
+      kart.vehicle.setLights(false);
+      // A tarp left over Kalki from a cutscene stays with where Kalki was: take it away.
+      tarp.clear();
+    } else if (at) {
+      kart.place(at.x, at.z, at.heading, ground as unknown as TerrainData);
+    }
+  };
+  /**
+   * Starts the race from wherever the player is: out of Kalki (stowed for the race), into their buggy on the
+   * grid. Resolves once the results close (null if no race started); Kalki is then where their buggy stopped.
+   */
+  const startRace = async (): Promise<RaceResult | null> => {
+    if (race.active || raceStarting) return null;
+    raceStarting = true;
+    if (mode === 'kart') {
+      kart.vehicle.phys.engineOn = false;
+      kart.vehicle.occupied = false;
+      player.setActive(true);
+      mode = 'foot';
+    }
+    const paint = PAINTS[profile.paint] ?? PAINTS.crimson;
+    try {
+      const run = race.start({
+        playerName: profile.name || 'You',
+        player: { body: paint.body, trim: paint.trim, colour: paint.body ?? '#2b2b2e', number: 7 },
+        upgrades: profile.upgrades,
+        night,
+        rivals: raceRivals(),
+        // Free roam only: a story race moves the story on.
+        again: !missions.def,
+      });
+      stowKalki(null);
+      raceStarting = false;
+      const r = await run;
+      stowKalki(r.kart);
+      payRace(r);
+      // "Race again" on the results card: straight back onto the grid.
+      if (r.again && !missions.def) window.setTimeout(() => void startRace(), 250);
+      return r;
+    } catch (err) {
+      raceStarting = false;
+      if (kalkiStowed) stowKalki({ x: kart.position.x, z: kart.position.z, heading: kart.heading });
+      console.error('[race] could not start', err);
+      ui.toast('The race could not start', 'bad');
+      return null;
+    }
+  };
   const tscale = new TScale({
     player, physics,
     targets: (out) => {
@@ -1256,6 +1433,7 @@ async function boot(): Promise<void> {
     ui.showHud(true);
     touch?.setVisible(true);
     audio.suspend(false);
+    menuAudio.setBed('off');
     lockOrPrompt();
     // Once: say there is a T-scale on your back and how to swing it.
     try {
@@ -1344,23 +1522,45 @@ async function boot(): Promise<void> {
     dailyText = `☕ Chiya streak: day ${daily.streak} — +${daily.coins}◈${daily.streak < 7 ? ` (day ${daily.streak + 1}: +${50 + Math.min(daily.streak, 6) * 25}◈)` : ''}`;
   }
 
-  /**
-   * The graphics level picked on the title screen or the pause menu. The world is built for one level (trees,
-   * shadows, textures), so the choice is saved and the game reloads; the story continues from the saved step.
-   */
-  const graphics = {
-    current: settings.quality,
-    onPick: (q: Quality) => {
-      const saved = loadSettings();
-      saved.quality = q;
-      saveSettings(saved);
-      if (started && missions.def) saveProfile(profile);
-      // A ?quality= in the address (tests, shared links) would override the saved choice.
-      const url = new URL(location.href);
-      url.searchParams.delete('quality');
-      location.replace(url.toString());
-    },
+  // ------------------------------------------------------------------ settings (menu/settingsScreen.ts)
+  /** Everything that applies without rebuilding the world: volumes, mouse and stick, field of view, render scale. */
+  const applySettings = (s: Settings) => {
+    player.sensitivity = s.mouseSensitivity;
+    player.invertY = s.invertY;
+    player.baseFov = s.fov;
+    previewSettings(s);
+    input.gamepad.lookScale = s.padLook;
+    const scale = s.graphics.renderScale ?? PRESETS[s.quality].pixelRatio;
+    if (scale !== preset.pixelRatio && !forced) {
+      preset.pixelRatio = scale;
+      resize();
+    }
   };
+  /** While the settings screen is open: the volumes are heard (brightness is read from `settings` each frame). */
+  let previewBright: number | null = null;
+  const previewSettings = (s: Settings) => {
+    audio.setVolume(s.masterVolume);
+    audio.setMix(s.sfxVolume, s.ambienceVolume);
+    audio.setVehicleLevel(0.55 * s.vehicleVolume);
+    menuLevels(s);
+    previewBright = s === settings ? null : s.brightness;
+  };
+  /** The world is built for its graphics level (trees, shadows, textures): a change restarts the page; the story continues from the saved step. */
+  const restartGame = () => {
+    if (started && missions.def) saveProfile(profile);
+    // A ?quality= in the address (tests, shared links) would override the saved choice.
+    const url = new URL(location.href);
+    url.searchParams.delete('quality');
+    location.replace(url.toString());
+  };
+  const openSettings = (onBack: () => void) => settingsScreen(ui, sfx, {
+    settings, built, apply: applySettings, preview: previewSettings, restart: restartGame, noGraphics: DEMO_MODE,
+    onBack: () => {
+      previewBright = null;
+      onBack();
+    },
+  });
+  const openControls = (onBack: () => void) => controlsScreen(ui, sfx, onBack, { gamepad: true });
   /**
    * Kalki and people. Anyone in its path with time to see it coming (a quarter to most of a second
    * away, at 4 m/s or more) jumps clear; anyone it reaches goes over along its way (thrown, and off
@@ -1420,23 +1620,84 @@ async function boot(): Promise<void> {
     touch?.setVisible(false);
     input.exitPointerLock();
     setSky(AFTERNOON);
+    showMainMenu();
+  };
+
+  /** The main menu (menu/mainMenu.ts) over the title camera; `focus`: the entry to select (back from its screen). */
+  const showMainMenu = (focus?: string) => {
+    state = 'title';
+    menuAudio.setBed('title');
     const lv = levelOf(profile.xp);
     const fresh = profile.story === 0 && !profile.current && profile.coins === 0;
-    ui.title({
+    const back = (id: string) => () => showMainMenu(id);
+    let notice: string | null = null;
+    try {
+      notice = sessionStorage.getItem(LOADED_NOTE);
+      sessionStorage.removeItem(LOADED_NOTE);
+    } catch {
+      // no storage
+    }
+    const leave = () => menuAudio.setBed('off');
+    mainMenu(ui, sfx, {
+      splash: !titleOpened() && !DEMO_MODE && !params.has('test'),
+      onWake: () => {
+        titleOpened(true);
+        menuAudio.unlock();
+        menuAudio.setBed('title');
+      },
+      story: STORY_CHOICES.find((c) => c.v === STORY_VERSION)?.name ?? '',
+      place: 'IOE Pashchimanchal Campus · Lamachaur, Pokhara',
+      profile: fresh ? null : { level: `Lv ${lv.level} · ${titleFor(lv.level)}`, coins: profile.coins.toLocaleString(), stars: totalStars() },
       continueLabel: continueLabel(),
-      onContinue: () => void continueStory(),
-      onNew: () => void newStory(),
-      onMissions: () => openMissions(() => toTitle()),
-      onGarage: missions.kartAllowed() ? () => openGarage(() => toTitle()) : null,
-      onProgress: () => openProgress(() => toTitle()),
-      profileLine: fresh ? '' : `Lv ${lv.level} · ${titleFor(lv.level)} · ◈ ${profile.coins.toLocaleString()} · ★ ${totalStars()}`,
-      daily: dailyText,
-      goals: goalViews(profile),
-      badges: `${profile.badges.length} / ${badgeViews(profile).length}`,
+      onContinue: () => {
+        leave();
+        void continueStory();
+      },
+      onNew: async () => {
+        if (hasProgress(profile)) {
+          const ok = await confirmBox(ui, sfx, { title: 'Start a new game?', body: 'The story starts again from Mission 1. Your coins, upgrades, paint jobs, memory shards, badges and records are kept.', confirm: 'New game' });
+          if (ok !== true) return;
+        }
+        leave();
+        void newStory();
+      },
+      onLoad: DEMO_MODE ? null : () => slotScreen(ui, sfx, {
+        mode: 'load', profile, storyVersion: STORY_VERSION, onBack: back('load'),
+        onContinue: () => {
+          leave();
+          void continueStory();
+        },
+        reloadInto: (v) => (v === STORY_VERSION ? location.reload() : chooseStory(v)),
+      }),
+      onMissions: () => openMissions(back('missions')),
+      onGarage: missions.kartAllowed() ? () => openGarage(back('garage')) : null,
+      garageLocked: 'Unlocks when you find Kalki in the story',
+      onProgress: () => openProgress(back('progress')),
+      progressLine: `${profile.badges.length} / ${badgeViews(profile).length} badges · today's goals`,
+      onSettings: () => openSettings(back('settings')),
+      onControls: () => openControls(back('controls')),
+      onCredits: () => creditsScreen(ui, sfx, back('credits')),
+      onExit: async () => {
+        const ok = await confirmBox(ui, sfx, { title: 'Exit Campus Quest?', body: 'Your progress is saved. You go back to the Sumix Games home screen.', confirm: 'Exit' });
+        if (ok === true) location.assign('./');
+      },
       player: STORY_VERSION === 2
-        ? { line: ui.dialogue.fill(V2_TEXT.screens.nameMenu), onEdit: () => void askName(false).then(toTitle) }
+        ? { line: `${profile.name || 'Student'}${profile.roll ? ` · ${profile.roll}` : ''}`, onEdit: () => void askName(false).then(() => showMainMenu()) }
         : null,
-      graphics: DEMO_MODE ? undefined : graphics,
+      stories: DEMO_MODE ? null : STORY_CHOICES.map((c) => ({
+        v: c.v, name: c.name, on: c.v === STORY_VERSION,
+        pick: async () => {
+          const ok = await confirmBox(ui, sfx, { title: `Play ${c.name}?`, body: 'The game restarts into that story. Each story keeps its own progress; coins, upgrades and paint are shared.', confirm: 'Switch story' });
+          if (ok === true) chooseStory(c.v);
+        },
+      })),
+      // The streak's cup emoji does not suit the menu's type: the words alone.
+      daily: dailyText ? dailyText.replace(/^\S+\s+/u, '') : null,
+      notice,
+      version: pkg.version,
+      forest: isEnabled('forest') ? './forest.html' : null,
+      install: installButton('m-install', 'Install app'),
+      focus,
     });
     dailyText = null;
   };
@@ -1500,37 +1761,72 @@ async function boot(): Promise<void> {
     })),
   });
 
+  /**
+   * The garage (menu/garage.ts): Kalki on the turntable in the workshop (menu/garageStage.ts), drawn instead
+   * of the world while it is open. The purchases are the game's own: the same costs, levels and paint jobs.
+   */
+  const garageStage = new GarageStage(renderer, kart.root, { shadows: preset.shadows });
+  let garageBusy = false;
   const openGarage = (onClose: () => void) => {
+    if (garageBusy) return;
+    garageBusy = true;
     const prev = state;
     state = 'menu';
-    ui.garage({
-      state: garageState,
-      onUpgrade: (k) => {
-        const lvl = profile.upgrades[k];
-        const cost = UPGRADE_COST[lvl];
-        if (lvl >= MAX_UPGRADE || cost > profile.coins) return;
-        profile.coins -= cost;
-        profile.upgrades[k] = lvl + 1;
-        kart.setUpgrades(profile.upgrades);
-        saveProfile(profile);
-      },
-      onPaint: (id) => {
-        const p = PAINTS[id];
-        if (!profile.paints.includes(id)) {
-          if (p.price === 0 || p.price > profile.coins) return;
-          profile.coins -= p.price;
-          profile.paints.push(id);
-        }
-        profile.paint = id;
-        kart.setPaint(id);
-        saveProfile(profile);
-      },
-      onClose: () => {
-        state = prev === 'menu' ? 'title' : prev;
-        missions.refreshHud();
-        onClose();
-      },
-    });
+    // ('menu' here is the G key in play, which sets it first.)
+    const from: 'title' | 'pause' | 'play' = prev === 'title' ? 'title' : prev === 'pause' ? 'pause' : 'play';
+    // The HUD and touch buttons stay as they are (the garage covers them, and CSS hides the HUD under it),
+    // so every way back (play, pause, a mission's end, an interlude) finds them as it left them.
+    input.exitPointerLock();
+    menuAudio.unlock();
+    menuAudio.setBed('garage');
+    sfx('garageEnter');
+    const close = async () => {
+      const black = await dip(uiRoot, 260);
+      garageStage.exit();
+      ui.close();
+      menuAudio.setBed(from === 'title' ? 'title' : from === 'pause' ? 'pause' : 'off');
+      state = prev === 'menu' ? 'title' : prev;
+      missions.refreshHud();
+      garageBusy = false;
+      onClose();
+      black.lift();
+    };
+    void (async () => {
+      const black = await dip(uiRoot, 320);
+      await garageStage.enter();
+      garageScreen(ui, sfx, {
+        stage: garageStage,
+        state: garageState,
+        upgrades: () => profile.upgrades,
+        onUpgrade: (k) => {
+          const lvl = profile.upgrades[k];
+          const cost = UPGRADE_COST[lvl];
+          if (lvl >= MAX_UPGRADE || cost > profile.coins) return false;
+          if (k === 'boost' && !has(profile, 'boost')) return false;
+          profile.coins -= cost;
+          profile.upgrades[k] = lvl + 1;
+          kart.setUpgrades(profile.upgrades);
+          saveProfile(profile);
+          return true;
+        },
+        onPaint: (id) => {
+          const p = PAINTS[id];
+          if (!p) return false;
+          if (!profile.paints.includes(id)) {
+            if (p.price === 0 || p.price > profile.coins) return false;
+            profile.coins -= p.price;
+            profile.paints.push(id);
+          }
+          profile.paint = id;
+          kart.setPaint(id);
+          saveProfile(profile);
+          return true;
+        },
+        preview: (id) => kart.previewPaint(id),
+        onClose: () => void close(),
+      });
+      black.lift();
+    })();
   };
 
   const openRadioLog = (onClose: () => void) => {
@@ -1684,26 +1980,64 @@ async function boot(): Promise<void> {
   const openPause = () => {
     if (state !== 'play' || ui.modal || cutscenes.playing) return;
     state = 'pause';
+    // P (or a pad's Menu button) pauses with the mouse still captured: let it go, so the menu can be
+    // clicked (Esc releases it by itself, and is how this menu resumes).
+    input.exitPointerLock();
     touch?.setVisible(false);
     audio.suspend(true);
     const back = () => {
       state = 'play';
       openPause2();
     };
-    ui.pause({
+    // While racing, only what cannot get in the race's way: quitting it, the map, goals, the radio log.
+    const racing = race.active;
+    menuAudio.setBed('pause');
+    const md = missions.def;
+    pauseMenu(ui, sfx, {
+      context: racing ? { kicker: 'Go-Kart Grand Prix', title: 'Race under way', objective: '' }
+        : md ? { kicker: `Mission ${missions.index + 1} · ${md.clock}`, title: md.title, objective: ui.objectiveText } : null,
+      onSave: DEMO_MODE || racing ? null : () => slotScreen(ui, sfx, {
+        mode: 'save', profile, storyVersion: STORY_VERSION, onBack: back, flush: () => saveProfile(profile),
+        reloadInto: (v) => (v === STORY_VERSION ? location.reload() : chooseStory(v)),
+      }),
+      onSettings: () => openSettings(back),
+      onControls: () => openControls(back),
       onResume: play,
       onMap: () => openMap(),
-      onGarage: missions.kartAllowed() ? () => openGarage(back) : null,
-      onMissions: () => openMissions(back),
+      onGarage: missions.kartAllowed() && !racing ? () => openGarage(back) : null,
+      onMissions: racing ? null : () => openMissions(back),
       onProgress: () => openProgress(back),
       onRadioLog: () => openRadioLog(back),
-      onBoard: STORY_VERSION === 2 && has(profile, 'board') ? () => openBoardMenu(back) : null,
+      onBoard: STORY_VERSION === 2 && has(profile, 'board') && !racing ? () => openBoardMenu(back) : null,
       boardLabel: V2_TEXT.clueUi.boardTitle,
-      onMinis: STORY_VERSION === 2 ? () => void openMinisMenu(back) : null,
+      onMinis: STORY_VERSION === 2 && !racing ? () => void openMinisMenu(back) : null,
       minisLabel: V2_TEXT.interlude.menu,
-      onRestart: missions.def ? () => void missions.restart().then(play) : null,
-      onTitle: toTitle,
-      graphics,
+      // The race from anywhere in free roam, through the sign-up card (a mission's race step starts at the desk).
+      onRace: !racing && !missions.def ? () => {
+        play();
+        void registerRace();
+      } : null,
+      onQuitRace: racing ? () => {
+        race.quit();
+        play();
+      } : null,
+      onRestart: missions.def && !racing ? async () => {
+        const ok = await confirmBox(ui, sfx, { title: 'Restart this mission?', body: 'It starts again from its first step. Anything done in it so far is lost.', confirm: 'Restart' });
+        if (ok === true) void missions.restart().then(play);
+      } : null,
+      onTitle: async () => {
+        // Progress is saved at each objective: say what would be lost before leaving a mission or a race.
+        if (missions.def || racing) {
+          const ok = await confirmBox(ui, sfx, {
+            title: 'Return to the main menu?',
+            body: racing ? 'The race ends here and does not count.' : 'Your progress is saved at the start of each objective. What you have done since this objective began will be lost.',
+            confirm: 'Main menu',
+          });
+          if (ok !== true) return;
+        }
+        race.quit();
+        toTitle();
+      },
     });
   };
   const openMap = () => {
@@ -1715,8 +2049,10 @@ async function boot(): Promise<void> {
     touch?.setVisible(false);
     const f = focus();
     const tg = missions.targets(kart.position);
-    ui.bigMap(f.x, f.z, extras.trialTarget() ?? tg.main, tg.extra, () => (from === 'pause' ? openPause2() : play()), mode === 'foot' && missions.kartAllowed() ? { x: kart.position.x, z: kart.position.z } : null);
+    ui.bigMap(f.x, f.z, extras.trialTarget() ?? tg.main, [...tg.extra, ...raceMark()], () => (from === 'pause' ? openPause2() : play()), mode === 'foot' && missions.kartAllowed() ? { x: kart.position.x, z: kart.position.z } : null);
   };
+  /** In free roam the race's start line is marked on the map and the compass. */
+  const raceMark = () => (!missions.def && !race.active ? [{ x: race.deskAt.x, z: race.deskAt.z, label: 'Go-Kart Grand Prix' }] : []);
   const openPause2 = () => {
     state = 'play';
     ui.close();
@@ -1856,12 +2192,76 @@ async function boot(): Promise<void> {
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, get mode() { return mode; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
 
   let last = performance.now();
   let acc = 0;
   let time = 0;
   let titleT = 0;
+  /**
+   * The main menu's camera: slow shots of about 26 s with a dip to black between them. Over the campus to
+   * the Annapurnas; low past Kalki wherever it is parked; behind the player, looking where they face.
+   * A shot whose subject is indoors (or whose camera would be inside a building) is left out.
+   */
+  const TITLE_SHOT = 26;
+  const titleDip = document.createElement('div');
+  titleDip.style.cssText = 'position:absolute;inset:0;background:#050506;opacity:0;pointer-events:none';
+  canvas.after(titleDip);
+  const indoors = (x: number, z: number) => DATA.buildings.some((b) => pointInPoly(x, z, b.pts));
+  const lookTmp = new THREE.Vector3();
+  const titleShots: ((u: number, t: number) => boolean)[] = [
+    // The vista: high over the campus, the Annapurnas behind.
+    (_u, t) => {
+      const a = t * 0.03;
+      const cx = 60 + Math.sin(a) * 150;
+      const cz = 160 + Math.cos(a) * 60;
+      camera.position.set(cx, ground.heightAt(cx, cz) + 42, cz);
+      camera.lookAt(60, 10, -120);
+      camera.fov = 58;
+      return true;
+    },
+    // Kalki: a low, slow arc round the front of the buggy.
+    (u) => {
+      const k = kart.position;
+      if (!missions.kartAllowed() || indoors(k.x, k.z) || !kart.root.visible) return false;
+      const a = kart.heading + 0.75 + u * 0.55;
+      const r = 6.4 - u * 1.1;
+      const cx = k.x + Math.sin(a) * r;
+      const cz = k.z + Math.cos(a) * r;
+      if (indoors(cx, cz)) return false;
+      camera.position.set(cx, Math.max(ground.heightAt(cx, cz) + 1.05, k.y + 0.9 + u * 0.25), cz);
+      camera.lookAt(lookTmp.set(k.x, k.y + 0.35, k.z));
+      camera.fov = 42;
+      return true;
+    },
+    // The player: over the shoulder, pushing in slowly, looking the way they face.
+    (u) => {
+      const p = player.renderPos;
+      if (indoors(p.x, p.z) || mode !== 'foot') return false;
+      const fx = -Math.sin(player.renderFacing);
+      const fz = -Math.cos(player.renderFacing);
+      const back = 4.6 - u * 1.2;
+      const cx = p.x - fx * back + fz * 1.3;
+      const cz = p.z - fz * back - fx * 1.3;
+      if (indoors(cx, cz)) return false;
+      camera.position.set(cx, Math.max(ground.heightAt(cx, cz) + 1.2, p.y + 1.75), cz);
+      camera.lookAt(lookTmp.set(p.x + fx * 7, p.y + 1.35, p.z + fz * 7));
+      camera.fov = 44;
+      return true;
+    },
+  ];
+  const titleCamera = (t: number) => {
+    const n = Math.floor(t / TITLE_SHOT);
+    const u = (t % TITLE_SHOT) / TITLE_SHOT;
+    // The shot for this slot; one that can't be filmed now falls back to the vista.
+    if (!titleShots[n % titleShots.length](u, t)) titleShots[0](u, t);
+    camera.updateProjectionMatrix();
+    // Black for a moment at each cut (not before the very first shot).
+    const edge = Math.min(t < TITLE_SHOT ? Infinity : u * TITLE_SHOT, (1 - u) * TITLE_SHOT);
+    const o = 1 - THREE.MathUtils.smoothstep(edge, 0, 0.9);
+    const s = o < 0.01 ? '0' : o.toFixed(2);
+    if (titleDip.style.opacity !== s) titleDip.style.opacity = s;
+  };
   // Adaptive resolution: every 1.5 s, drop the render scale if frames averaged slower than ~38 fps; raise it again
   // after three windows near 60 fps. Long gaps (tab hidden, a dialog) are not counted.
   // A drop is kept only if it paid off. Where pixels are not what limits the frame (Iris Xe at 720p is held up by
@@ -1871,7 +2271,9 @@ async function boot(): Promise<void> {
   let winT = 0;
   let winN = 0;
   let good = 0;
-  let trial: { from: number; before: number } | null = null;
+  let trial: { from: number; before: number; up: boolean } | null = null;
+  let raiseHold = 0;
+  let raiseFails = 0;
   let holdUntil = 0;
   let settle = 0;
   // ?pinres=0.75 (tests): hold the render scale fixed, so frame-time comparisons aren't masked by the adaptive scale.
@@ -1880,14 +2282,24 @@ async function boot(): Promise<void> {
     resScale = THREE.MathUtils.clamp(pinRes, 0.3, 1);
     resize();
   }
+  // The loop's own time on the main thread each frame (scripts, physics, issuing the draw calls). When that is
+  // most of the frame, the frame is CPU-bound: fewer pixels can't make it faster, so the scale is left alone
+  // (on Iris Xe at 720p Low the loop was ~30 ms of a ~32 ms frame, and the scale sank to 0.55 for nothing).
+  let winBusy = 0;
+  let lastBusy = 0;
+  /** Drops tried and undone in a row: each doubles the wait before the next try (30 s, 1, 2, 4, 8 min). */
+  let fails = 0;
   const adapt = (ms: number, now: number) => {
     if (pinRes > 0 || ms > 250) return;
     winT += ms;
     winN += 1;
+    winBusy += lastBusy;
     if (winT < 1500) return;
     const avg = winT / winN;
+    const busy = winBusy / winN;
     winT = 0;
     winN = 0;
+    winBusy = 0;
     if (settle > 0) {
       settle -= 1;
       return;
@@ -1895,39 +2307,64 @@ async function boot(): Promise<void> {
     if (trial) {
       const t = trial;
       trial = null;
-      if (avg > t.before * 0.9) {
+      // A drop that didn't buy 10 %, or a raise that cost more than 8 %: undone, and not tried again for a while.
+      if (t.up ? avg > t.before * 1.08 : avg > t.before * 0.9) {
         resScale = t.from;
         good = 0;
         settle = 1;
-        holdUntil = now + 30000;
+        if (t.up) raiseHold = now + 30000 * 2 ** Math.min(4, raiseFails++);
+        else holdUntil = now + 30000 * 2 ** Math.min(4, fails++);
         resize();
         return;
       }
+      if (t.up) raiseFails = 0;
+      else fails = 0;
     }
-    if (avg > 26 && resScale > 0.55 && now >= holdUntil) {
-      trial = { from: resScale, before: avg };
+    const cpuBound = busy > avg * 0.8;
+    if (avg > 26 && !cpuBound && resScale > 0.55 && now >= holdUntil) {
+      trial = { from: resScale, before: avg, up: false };
       resScale = Math.max(0.55, resScale * 0.85);
       good = 0;
       settle = 1;
       resize();
-    } else if (avg < 18.5 && resScale < 1 && ++good >= 3) {
+    } else if ((avg < 18.5 || cpuBound) && resScale < 1 && now >= raiseHold && ++good >= 3) {
+      // Fast frames, or slow ones the pixels aren't to blame for: try the sharper picture back.
+      trial = { from: resScale, before: avg, up: true };
       resScale = Math.min(1, resScale * 1.1);
       good = 0;
       settle = 1;
       resize();
-    } else if (avg >= 18.5) good = 0;
+    } else if (avg >= 18.5 && !cpuBound) good = 0;
   };
   const kartHint = () => `${kart.boostUnlocked ? '<kbd>Shift</kbd> boost · ' : ''}<kbd>Space</kbd>+turn drift · <kbd>E</kbd> out${kart.vehicle.needsRecovery ? ' · <kbd>Hold R</kbd> flip' : ''}`;
 
+  let lastDrawn = 0;
   const loop = (now: number) => {
     requestAnimationFrame(loop);
-    adapt(now - last, now);
+    const t0 = performance.now();
+    try {
+      runFrame(now);
+    } finally {
+      lastBusy = performance.now() - t0;
+    }
+  };
+  const runFrame = (now: number) => {
+    // Frame-rate cap (Settings → Display): skip frames until the interval is up. While capped the frame
+    // time says nothing about load, so the automatic resolution waits.
+    if (settings.fpsCap > 0) {
+      if (now - lastDrawn < 1000 / settings.fpsCap - 2) return;
+      lastDrawn = now;
+    } else adapt(now - last, now);
     const rdt = THREE.MathUtils.clamp((now - last) / 1000, 0, 0.1);
     last = now;
     // Slow motion for big moments (eases back in over its last part); a hit-stop freezes time briefly.
     slow = Math.max(0, slow - rdt);
     freeze = Math.max(0, freeze - rdt);
-    const dt = freeze > 0 ? 0 : rdt * (slow > 0 ? THREE.MathUtils.lerp(1, 0.3, Math.min(1, slow / 0.25)) : 1) * cutscenes.timeScale;
+    const dt = freeze > 0 ? 0 : rdt * (slow > 0 ? THREE.MathUtils.lerp(1, 0.3, Math.min(1, slow / 0.25)) : 1) * cutscenes.timeScale * race.timeScale;
+    // Racing while a race is on (it seats the player in a kart); back on foot when it ends (it puts them beside the finish).
+    if (race.active && race.playerKart) mode = 'race';
+    else if (mode === 'race') mode = 'foot';
+    document.body.classList.toggle('cq-racing', mode === 'race');
     // The E / Space / tap that closed a message must not also jump, talk again or get in Kalki.
     if (wasModal && !ui.modal) input.endFrame();
     if (cinema.playingShots && state === 'play' && (input.pressed('interact') || input.pressed('jump'))) cinema.skip();
@@ -1950,7 +2387,7 @@ async function boot(): Promise<void> {
       if (skyT < 1 && Math.floor(skyT * 3) > thirdBefore && !cutscenes.playing) atmosphere.buildEnvironment(renderer, scene);
       const dark = (s: AtmosphereState) => s === SKIES.night || s === SKIES.predawn;
       atmosphere.skyUniforms.uSunVisible.value = (dark(skyTo) ? (dark(skyFrom) ? 0 : 1 - skyT) : dark(skyFrom) ? skyT : 1) * atmosphere.sunHandover;
-      renderer.toneMappingExposure = atmosphere.state.exposure;
+      renderer.toneMappingExposure = atmosphere.state.exposure * (previewBright ?? settings.brightness);
       if (skyT >= 1) {
         atmosphere.buildEnvironment(renderer, scene);
         atmosphere.apply(scene);
@@ -1960,7 +2397,7 @@ async function boot(): Promise<void> {
 
     // The T-scale reads the attack button and sets the body's heading, pace and arms for this frame.
     tscale.update(dt, input, playing && !lookAt, mode === 'foot');
-    tscale.hidden = mode === 'kart';
+    tscale.hidden = mode !== 'foot';
     let exitPressed = false;
     let look = { x: 0, y: 0 };
     if (playing) {
@@ -1970,12 +2407,14 @@ async function boot(): Promise<void> {
         player.look(look.x, look.y);
         if (input.pressed('jump')) player.requestJump();
         if (input.pressed('KeyK')) summonKart();
+      } else if (mode === 'race') {
+        race.handleInput(input, dt);
       } else {
         const { exitRequested } = kart.handleInput(input, dt);
         exitPressed = exitRequested;
       }
       if (input.pressed('map')) openMap();
-      if (input.pressed('KeyG') && missions.kartAllowed() && (mode === 'foot' || Math.abs(kart.vehicle.phys.speed) < 1)) {
+      if (input.pressed('KeyG') && mode !== 'race' && missions.kartAllowed() && (mode === 'foot' || Math.abs(kart.vehicle.phys.speed) < 1)) {
         state = 'menu';
         input.exitPointerLock();
         openGarage(play);
@@ -1987,15 +2426,20 @@ async function boot(): Promise<void> {
       let steps = 0;
       while (acc >= FIXED_DT && steps < 6) {
         player.update(FIXED_DT, input);
-        kart.fixedUpdate(FIXED_DT);
+        // (Kalki is out of the physics world while a race is on: the player races a copy of it.)
+        if (!kalkiStowed) kart.fixedUpdate(FIXED_DT);
+        race.fixedUpdate(FIXED_DT);
         physics.step();
         acc -= FIXED_DT;
         steps += 1;
       }
       if (steps === 6) acc = 0;
       kart.postPhysics();
+      race.postPhysics();
       physics.eventQueue.drainContactForceEvents((e) => {
         const f = e.totalForceMagnitude();
+        // Go-karts knocking into each other and into things are the race's to handle.
+        if (race.active && race.contact(e.collider1(), e.collider2(), f)) return;
         if (f > 2500) {
           const k = Math.min(1, f / 15000);
           audio.impact(k, kart.position);
@@ -2011,19 +2455,19 @@ async function boot(): Promise<void> {
     const alpha = acc / FIXED_DT;
     const adt = state === 'play' ? dt : 0;
     kart.update(adt, alpha, time);
+    race.update(adt, rdt, alpha, playing);
+    race.idle(adt, camera.position, player.renderPos);
+    ui.setMiniRace(race.miniMap());
     if (mode === 'kart') kart.seatDriver(player, adt || 1e-3);
+    else if (mode === 'race') race.seatPlayer(player, adt || 1e-3);
     else player.animate(adt, alpha, playerLook(adt));
     ui.setStamina(state === 'play' && mode === 'foot' ? player.stamina : null, player.winded);
     tscale.afterAnimate(adt, time);
 
+    if (state !== 'title' && titleDip.style.opacity !== '0') titleDip.style.opacity = '0';
     if (state === 'title') {
-      // Slow drift over the campus with the Annapurnas behind.
       titleT += dt;
-      const t = titleT * 0.03;
-      const cx = 60 + Math.sin(t) * 150;
-      const cz = 160 + Math.cos(t) * 60;
-      camera.position.set(cx, ground.heightAt(cx, cz) + 42, cz);
-      camera.lookAt(60, 10, -120);
+      titleCamera(titleT);
     } else if (mode === 'kart') {
       if (playing) {
         kart.vehicle.updateCamera(camera, dt, look, settings.mouseSensitivity);
@@ -2032,6 +2476,9 @@ async function boot(): Promise<void> {
         camera.fov = THREE.MathUtils.damp(camera.fov, want, 4, dt);
         camera.updateProjectionMatrix();
       }
+    } else if (mode === 'race') {
+      // The race's own cameras: the grid sweep, the chase view, jump close-ups, the finish orbit.
+      race.updateCamera(camera, rdt, look, settings.mouseSensitivity, settings.fov);
     } else {
       player.applyCamera(camera, dt);
     }
@@ -2151,7 +2598,7 @@ async function boot(): Promise<void> {
     sound.updateAmbience(rdt, state === 'title' ? 0 : dark, rain.level, wet, state === 'play');
     fireflies.amount = state === 'play' && weather !== 'storm' ? THREE.MathUtils.clamp((dark - 0.6) * 2.5, 0, 1) * (weather === 'drizzle' ? 0.4 : 1) : 0;
     fireflies.update(rdt, time, focus(), renderer.getPixelRatio());
-    if (skyT >= 1) renderer.toneMappingExposure = atmosphere.state.exposure + flash * 1.2;
+    if (skyT >= 1) renderer.toneMappingExposure = (atmosphere.state.exposure + flash * 1.2) * (previewBright ?? settings.brightness);
     if (fireworks > 0) {
       fireworks -= rdt;
       if (Math.random() < rdt * 2.8) {
@@ -2202,9 +2649,18 @@ async function boot(): Promise<void> {
       ui.toast(V2_TEXT.interlude.boostUsed, 'good');
       audio.play('boost');
     }
-    const busyTrial = !!missions.stepDef && (missions.stepDef.kind === 'drive' || missions.stepDef.kind === 'chase');
+    const busyTrial = race.active || (!!missions.stepDef && (missions.stepDef.kind === 'drive' || missions.stepDef.kind === 'chase'));
     extras.update(adt, playing, f, mode === 'kart', busyTrial);
-    if (playing && mode === 'foot' && !missions.promptText) {
+    // The race's registration desk, in free roam: on foot, or stopped in Kalki beside it (whose E would otherwise get out).
+    if (playing && !race.active && !missions.def && !missions.promptText && !gossiping && race.nearDesk(f, mode === 'kart' ? 6 : 2.6) && (mode === 'foot' || (mode === 'kart' && Math.abs(kart.vehicle.phys.speed) < 2))) {
+      rovePrompt = 'Sign up for the Go-Kart Grand Prix';
+      ui.setPrompt(rovePrompt);
+      if (interact) {
+        exitPressed = false;
+        void registerRace();
+      }
+    }
+    if (playing && mode === 'foot' && !missions.promptText && !rovePrompt) {
       const door = kart.vehicle.driverDoorWorld();
       const near = Math.hypot(door.x - player.renderPos.x, door.z - player.renderPos.z) < 2.4 || kart.position.distanceTo(player.renderPos) < 2.2;
       if (near) {
@@ -2217,8 +2673,9 @@ async function boot(): Promise<void> {
         }
       }
     }
+    if (mode === 'race') ui.setPrompt(null);
     if (mode === 'kart') {
-      ui.setPrompt(null);
+      if (!rovePrompt) ui.setPrompt(null);
       if (exitPressed) {
         if (Math.abs(kart.vehicle.phys.speed) < 3) exitKart();
         else ui.toast('Slow down to get out');
@@ -2228,27 +2685,46 @@ async function boot(): Promise<void> {
     if (state === 'play') {
       // Compass heading, degrees clockwise from north (-Z).
       const dir = camera.getWorldDirection(new THREE.Vector3());
-      const heading = mode === 'kart' ? ((Math.atan2(dir.x, -dir.z) * 180) / Math.PI + 360) % 360 : (((-player.yaw * 180) / Math.PI) % 360 + 360) % 360;
+      const heading = mode !== 'foot' ? ((Math.atan2(dir.x, -dir.z) * 180) / Math.PI + 360) % 360 : (((-player.yaw * 180) / Math.PI) % 360 + 360) % 360;
       const tg = missions.targets(kart.position);
       const trial = extras.trialTarget();
-      ui.updateNav(f.x, f.z, heading, trial ?? tg.main, trial ? [] : tg.extra, extras.nearShards(f.x, f.z), mode === 'foot' && missions.kartAllowed() ? { x: kart.position.x, z: kart.position.z } : null);
+      ui.updateNav(f.x, f.z, heading, trial ?? tg.main, trial ? [] : [...tg.extra, ...raceMark()], extras.nearShards(f.x, f.z), mode === 'foot' && missions.kartAllowed() ? { x: kart.position.x, z: kart.position.z } : null);
       ui.setCallKart(playing && mode === 'foot' && missions.kartAllowed() && kart.position.distanceTo(player.renderPos) > 15);
-      ui.setSpeed(mode === 'kart' ? { kmh: kart.speedKmh, boost: kart.boost, boostOn: kart.boostUnlocked, boosting: kart.boosting || kart.turbo > 0, hint: kartHint(), drift: kart.driftDir ? kart.driftT : 0, driftLevel: kart.driftLevel } : null);
+      const rk = mode === 'race' ? race.playerKart : null;
+      const kph = kart.vehicle.phys;
+      // The dashboard: throttle and brake pedals, the revs and the gear (Kalki's, or the race buggy's).
+      const kalkiDash = { throttle: Math.max(0, kph.input.throttle), brake: kph.braking || kph.input.handbrake ? 1 : 0, rpm: kph.rpm / kart.spec.redline, gear: kph.reversing ? 'R' : `G${kph.gear}` };
+      ui.setSpeed(mode === 'kart' ? { kmh: kart.speedKmh, boost: kart.boost, boostOn: kart.boostUnlocked, boosting: kart.boosting || kart.turbo > 0, hint: kartHint(), drift: kart.driftDir ? kart.driftT : 0, driftLevel: kart.driftLevel, dash: kalkiDash }
+        : rk && !race.replaying ? { kmh: rk.speedKmh, boost: rk.boost, boostOn: true, boosting: rk.boosting || rk.turbo > 0, hint: '<kbd>Shift</kbd> boost · <kbd>Space</kbd>+turn drift · <kbd>H</kbd> horn · <kbd>Hold R</kbd> reset', drift: rk.driftDir ? rk.driftT : 0, driftLevel: rk.driftLevel, dash: race.dash() ?? undefined }
+        : null);
       touch?.update({
-        mode: mode === 'kart' ? 'vehicle' : 'foot',
+        mode: mode === 'foot' ? 'foot' : 'vehicle',
         prompt: missions.promptText ? { text: missions.promptText, progress: 0 } : rovePrompt ? { text: rovePrompt, progress: 0 } : null,
-        radio: null, armed: false, drawn: false, melee: true, needsRecovery: mode === 'kart' && kart.vehicle.needsRecovery, flashlight: false, lights: kart.vehicle.lightsOn,
-        boost: kart.boostUnlocked,
+        radio: null, armed: false, drawn: false, melee: true, needsRecovery: (mode === 'kart' && kart.vehicle.needsRecovery) || (!!rk && rk.upsetT > 0.5), flashlight: false, lights: kart.vehicle.lightsOn,
+        boost: (mode === 'kart' && kart.boostUnlocked) || mode === 'race',
       });
     }
     const ph = kart.vehicle.phys;
     // Messages, puzzles and cutscenes: the engine and the background noise step back.
     audio.duck(!!ui.modal || cutscenes.playing);
-    sound.updateKart({
-      on: ph.engineOn && mode === 'kart', speed: ph.speed, throttle: state === 'play' ? Math.abs(ph.input.throttle) : 0,
-      drift: kart.driftDir ? 1 : 0, airborne: kart.airborne, boosting: kart.boosting || kart.turbo > 0,
-      surface: ph.wheelSurface[2], pos: kart.position,
-    }, rdt);
+    // The rivals' engines while a race is on (they fade out after it).
+    sound.updateRivals(race.rivalSounds(camera.position), rdt);
+    // One engine voice: Kalki's, or the player's race buggy while racing (the same engine).
+    const rk = mode === 'race' ? race.playerKart : null;
+    if (rk) {
+      const rp = rk.vehicle.phys;
+      sound.updateKart({
+        on: true, speed: rp.speed, throttle: state === 'play' ? Math.abs(rk.input.throttle) : 0,
+        drift: rk.driftDir || rk.spinT > 0 ? 1 : 0, airborne: rk.airborne, boosting: rk.boosting || rk.turbo > 0,
+        surface: rp.wheelSurface[2], pos: rk.position,
+      }, rdt);
+    } else {
+      sound.updateKart({
+        on: ph.engineOn && mode === 'kart', speed: ph.speed, throttle: state === 'play' ? Math.abs(ph.input.throttle) : 0,
+        drift: kart.driftDir ? 1 : 0, airborne: kart.airborne, boosting: kart.boosting || kart.turbo > 0,
+        surface: ph.wheelSurface[2], pos: kart.position,
+      }, rdt);
+    }
     world.update(time, camera);
     atmosphere.update(dt, focus(), camera);
     windUniforms.uTime.value = time + titleT;
@@ -2271,7 +2747,12 @@ async function boot(): Promise<void> {
       camera.position.add(shakeOff);
     }
     barks.update(rdt, camera);
-    renderer.render(scene, camera);
+    // The garage draws its workshop (with Kalki in it) instead of the world.
+    if (garageStage.active) {
+      garageStage.exposure = previewBright ?? settings.brightness;
+      garageStage.update(rdt);
+      garageStage.render();
+    } else renderer.render(scene, camera);
     if (shakeT > 0 || shakeOff.x !== 0) {
       camera.position.sub(shakeOff);
       if (shakeT === 0) shakeOff.set(0, 0, 0);

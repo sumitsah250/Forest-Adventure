@@ -8,6 +8,7 @@
 //   stealth  reach a target past searchlight drones       choose   pick one answer
 //   kart     get into Kalki                               riddle   work out a place from a riddle
 //   read     a document shown as a card                   cutscene a scripted camera scene (cutscene.ts)
+//   race     the WRC Go-Kart Grand Prix (race.ts): get to the start line, race, any finish counts
 //   stub     a named piece of V2 that is not built yet: the runner logs it and moves on
 
 import type { Outfit } from '../../character/humanoid.ts';
@@ -120,6 +121,11 @@ export type Step =
   | { kind: 'run'; npc: string; to: Where; clue?: ClueId }
   /** Hold E (or the use button) at a device for `seconds`. */
   | { kind: 'hold'; at: Where; label: string; obj: string; model: ItemModel; seconds: number; prompt: string }
+  /**
+   * The go-kart race: the start line on the main road (by the fountain) is the marker; reaching it starts the race
+   * (race.ts). Any finish completes the step (the place only changes the coins); quitting starts it again.
+   */
+  | { kind: 'race'; obj: string }
   | { kind: 'stub'; todo: TodoId; note: string; clue?: ClueId };
 
 export type Sky = 'dusk' | 'night' | 'predawn' | 'dawn';

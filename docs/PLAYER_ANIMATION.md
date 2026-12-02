@@ -27,4 +27,9 @@ The player's body moves with real motion capture (see CREDITS.md). Two parts:
 | Landing crouch too deep / too long | `LAND_FROM` (s into the land clip), `LAND_HOLD`; light hops dip less automatically |
 | Feet float or sink on stairs and slopes | `IK_REACH` (how far a foot reaches, m), `IK_RATE` (how fast it follows) |
 | Footsteps out of time with the feet | `RIGHT_LANDS` (where in the cycle the right heel lands; the left lands at 0) |
+| Standing still, the head starts looking around too soon / too late | `LOOK_AFTER` (s standing still first). Turning the camera makes the head follow the view instead; it goes back to looking around 2.5 s after the camera stops (`viewStill` in `playerLook`, `src/campus/main.ts`) |
+| Glances too wide / too small | `LOOK_YAW` (the widest turn to either side; past about 30° the chest helps the neck) |
+| Glances too frequent / too rare | `LOOK_HOLD` (how long each look lasts, s: shortest, longest) |
+| The head turns too fast / too slow | `LOOK_RATE` (higher is quicker) |
+| Shoulders look raised (shrugging) | `tools/retarget_player.py`, the "relaxed shoulders" step: it takes out each capture's average collarbone lift. Delete the step to get the captured shoulders back |
 | Feet float or sink on flat ground, a clip faces the wrong way, a different take | `tools/retarget_player.py` (`CLIPS`: file, loop window; the printed "floor offset" is how far the feet were moved) |

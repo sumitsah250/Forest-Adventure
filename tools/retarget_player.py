@@ -16,6 +16,7 @@ What it does, in Blender (bpy):
   - 120 fps mocap is low-pass filtered and resampled to 30 fps; hands and toes are smoothed further;
   - loops: one full gait cycle from a left heel strike to the next (the idle: the best-matching stretch of a
     few seconds), made seamless by spreading the end-to-start mismatch over the cycle;
+  - relaxed shoulders: the motion capture's average collarbone lift is taken out (the arms still hang as captured);
   - walk / jog / run in place: the forward travel is removed, the natural bob and sway are kept;
   - feet on the ground: the hips are raised or lowered until the planted foot meets the floor;
   - writes the clips into the GLB's animations (mesh, skin and textures untouched; re-running replaces them),
@@ -433,6 +434,19 @@ def retarget(clip, rig_rest):
             p = PARENT[g]
             pw = rot[p][t] if p != 'root' else Quaternion()
             local[g].append(pw.inverted() @ rot[g][t])
+
+    # ---- relaxed shoulders: mocap collarbones sit well above this rig's relaxed rest (they read as a shrug).
+    # Their average lift over the clip is taken out, keeping the shrug and drop of every step, and the upper
+    # arm is turned back by the same amount so the arm still hangs the way the actor's did.
+    if clip['src'] == 'cmu':
+        for side in ('L', 'R'):
+            c, u = f'shoulder.{side}', f'upperArm.{side}'
+            inv = qavg(local[c]).inverted()
+            for t in range(m):
+                old = local[c][t]
+                new = (inv @ old).normalized()
+                local[u][t] = (new.inverted() @ old @ local[u][t]).normalized()
+                local[c][t] = new
 
     # ---- seamless loop: spread the end-to-start mismatch over the cycle
     if loop:

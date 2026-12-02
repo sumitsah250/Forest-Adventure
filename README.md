@@ -93,6 +93,17 @@ http://localhost:5173/campus.html (or choose *Campus Quest* on the forest game's
   live ★ par clock, a combo chain, bonus coins around each objective and splits against your best run.
 - **Side activities** (`src/campus/extras.ts`): 24 memory shards around campus and the Kalki time trial
   (medals and a personal record). Missions can be replayed from the Missions menu.
+- **Menus** (`src/campus/menu/`): one dark, cinematic design for every screen. The main menu sits over the
+  live campus (slow camera shots: the skyline, Kalki, the player) with its own synthesised music and the town
+  beyond the wall. It has Continue, New game, Load game, Missions, Garage, Goals & badges, Settings, Controls,
+  Credits and Exit. The pause menu slides in over the frozen game. Settings covers display (fullscreen,
+  render resolution, frame-rate cap, brightness, quality), graphics (textures, shadows, anti-aliasing,
+  density, post-processing; these restart the game), audio (master, music, effects, ambience, vehicles) and
+  gameplay (mouse and stick sensitivity, invert Y, field of view). Controls draws a keyboard, mouse and
+  controller with each category's real keys lit; the bindings are fixed. **Save game** (pause) copies the
+  autosave to one of three slots, and **Load game** brings one back. The **garage** is a workshop with Kalki
+  on a turntable: Color (paint, previewed before you buy), Speed and Throttle (the two sides of the Engine
+  upgrade), Tyres and Boost, with every number computed from the buggy's physics and each purchase confirmed.
 - Gold beacon, compass and a heading-up minimap point the way; **M** opens the full campus map. Progress
   autosaves. The story is fictional. Campus officials (from the official Key Officials page) appear by name as
   a tribute, only in friendly helper roles; the culprit, the suspects, the students, the cafeteria owner and

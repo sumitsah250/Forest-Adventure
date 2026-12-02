@@ -11,7 +11,7 @@ import { Atmosphere } from '../render/atmosphere.ts';
 import { TerrainRenderer, makeCanopyTexture } from '../render/terrainMesh.ts';
 import { loadPbr, setMaxAnisotropy, setTextureCap } from '../render/textures.ts';
 import { Player } from '../player/player.ts';
-import { loadPlayerModel } from '../character/playerModel.ts';
+import { loadPlayerModel, shadowOnlyLayer } from '../character/playerModel.ts';
 import { setCharacterDetail } from '../character/humanoid.ts';
 import { buildFoliageAtlas } from '../render/foliageAtlas.ts';
 import { Vegetation } from '../world/vegetation.ts';
@@ -91,6 +91,8 @@ export class Game {
     if (this.preset.grading) installGrade(this.renderer);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // The player's one-draw shadow caster (character/playerModel.ts).
+    shadowOnlyLayer(this.renderer);
     setMaxAnisotropy(Math.min(8, this.renderer.capabilities.getMaxAnisotropy()));
     // Low (phones start there): textures at most textureSize, so the tab stays inside a phone's memory.
     setTextureCap(this.preset.textureSize < 1024 ? this.preset.textureSize : 0);

@@ -6,7 +6,7 @@
 // of any size and orientation. Big things get one invisible collider each (`solid`), which also
 // reserves their footprint so later `fits` checks keep aisles and doorways clear.
 import type { Furnisher, Kit, Mat, Room, Side } from './kit.ts';
-import { hasProp, type PropId } from '../propModels.ts';
+import { hasProp, propSize, type PropId } from '../propModels.ts';
 
 type Ax = 'x' | 'y' | 'z';
 type Wall = 'z0' | 'z1' | 'x0' | 'x1';
@@ -463,46 +463,35 @@ function chair(f: F, x: number, z: number, dir = 1): void {
   f.box('chair', x, z + dir * 0.2, 0.52, 0.42, 0.42, 0.05);
 }
 
-/** A car along x (front at +x), wheels on y. ~4.1 × 1.72 × 1.44 m. */
-function car(f: F, x: number, z: number, y: number, col: Mat, bonnet = false): void {
-  for (const sx of [-1.3, 1.3]) {
-    for (const sz of [-0.73, 0.73]) {
-      f.cyl('rubber', x + sx, z + sz, y + 0.31, 0.31, 0.21, 'z', 12);
-      f.cyl('steel', x + sx, z + sz * 1.01, y + 0.31, 0.17, 0.2, 'z', 8);
-    }
-  }
-  f.box(col, x, z, y + 0.3, 4.0, 0.62, 1.7);
-  f.box('black', x - 0.3, z, y + 0.92, 2.1, 0.44, 1.5);
-  f.box(col, x - 0.3, z, y + 1.36, 1.95, 0.07, 1.5);
-  f.box(col, x - 0.45, z, y + 0.92, 0.12, 0.44, 1.52);
-  for (const s of [-1, 1]) {
-    f.box('black', x + s * 2.0, z, y + 0.27, 0.08, 0.16, 1.72);
-    f.box(s > 0 ? 'cream' : 'red', x + s * 1.995, z - 0.58, y + 0.68, 0.03, 0.12, 0.3);
-    f.box(s > 0 ? 'cream' : 'red', x + s * 1.995, z + 0.58, y + 0.68, 0.03, 0.12, 0.3);
-    f.box('red', x + s * 2.03, z, y + 0.45, 0.02, 0.11, 0.36);
-  }
-  if (bonnet) {
-    f.box('machineDark', x + 1.38, z, y + 0.92, 1.15, 0.02, 1.45);
-    f.box('metal', x + 1.35, z, y + 0.92, 0.5, 0.16, 0.6);
-    f.box('black', x + 1.62, z + 0.5, y + 0.92, 0.24, 0.18, 0.18);
-    f.box(col, x + 0.76, z, y + 0.95, 0.04, Math.min(0.95, f.H - y - 1.0), 1.5);
-  }
+/**
+ * Kalki's buggy, the Automobile club's (the real model: propModels.ts), front toward (dx, dz) of this frame,
+ * its wheels on y, solid. The box cars drawn here before looked nothing like a vehicle; where the model isn't
+ * loaded the bay is left empty (false).
+ */
+function buggy(f: F, x: number, z: number, y = 0, dx = 1, dz = 0): boolean {
+  if (!f.prop('kalki', x, z, y, dx, dz)) return false;
+  const s = propSize('kalki');
+  const along = Math.abs(dx) >= Math.abs(dz);
+  f.solid(x, z, along ? s.z : s.x, along ? s.x : s.z, s.y, y);
+  return true;
 }
 
-const CAR_COLOURS: readonly Mat[] = ['white', 'red', 'blue', 'black', 'cream', 'white'];
-
-/** A motorbike along this frame's x (front at +x), centred on the origin. ~1.95 × 0.7 m. */
-function motorbike(f: F, col: Mat): void {
-  for (const sx of [-0.66, 0.66]) f.cyl('rubber', sx, 0, 0.3, 0.3, 0.09, 'z', 10);
-  f.box('metal', 0.02, 0, 0.2, 0.42, 0.3, 0.22);
-  f.box(col, 0.22, 0, 0.6, 0.44, 0.2, 0.28);
-  f.box('black', -0.3, 0, 0.68, 0.62, 0.1, 0.26);
-  f.box(col, -0.66, 0, 0.62, 0.48, 0.08, 0.16);
-  f.box('chrome', 0.6, 0, 0.3, 0.06, 0.66, 0.14);
-  f.cyl('chrome', 0.57, 0, 0.98, 0.014, 0.68, 'z', 6);
-  f.cyl('cream', 0.69, 0, 0.84, 0.07, 0.08, 'x', 8);
-  f.cyl('chrome', -0.32, 0.17, 0.3, 0.04, 0.62, 'x', 6);
+/** The scrambler (bikeModel.ts's, on its side stand), front toward (dx, dz) of this frame, solid. False when not loaded. */
+function scrambler(f: F, x: number, z: number, dx: number, dz: number): boolean {
+  if (!f.prop('bike', x, z, 0, dx, dz)) return false;
+  const s = propSize('bike');
+  const along = Math.abs(dx) >= Math.abs(dz);
+  f.solid(x, z, along ? s.z : s.x, along ? s.x : s.z, Math.min(1.2, s.y));
+  return true;
 }
+
+/** Two scramblers side by side along x (front at +x), a drip tray under their engines. 2.4 × 1.8. */
+const bikeBay = (): Item =>
+  item(2.4, 1.8, 0, (f, x, z) => {
+    for (const s of [-0.45, 0.45]) scrambler(f, x, z + s, 1, 0);
+    f.box('machineDark', x + 0.15, z, 0, 0.6, 0.01, 1.3);
+    lines(f, x, z, 2.4, 1.8, 0.2);
+  });
 
 // ==================================================================== workshop machines
 
@@ -600,19 +589,20 @@ function auto(f: F): void {
     0.72,
   );
   const band = zone.z1 - zone.z0;
-  const bays = [liftBay(), floorCar(), engineCorner()];
+  // The club's buggies (one up on the lift, one on the floor) and its scramblers, between engine stands.
+  const bays = [liftBay(), bikeBay(), floorBuggy(), engineCorner()];
   if (band >= 2.9) {
     const n = Math.floor((band + 1.4) / (2.9 + 1.4));
     const z0 = (zone.z0 + zone.z1) / 2 - (n * 4.3 - 1.4) / 2 + 1.45;
-    for (let j = 0; j < n; j += 1) alongLine(f, z0 + j * 4.3, zone.x0, zone.x1, (i) => bays[(i + j) % 3], 1.5);
+    for (let j = 0; j < n; j += 1) alongLine(f, z0 + j * 4.3, zone.x0, zone.x1, (i) => bays[(i + j) % 4], 1.5);
   } else if (band >= 1.9) {
-    alongLine(f, (zone.z0 + zone.z1) / 2, zone.x0, zone.x1, (i) => bays[1 + (i % 2)], 1.5);
+    alongLine(f, (zone.z0 + zone.z1) / 2, zone.x0, zone.x1, (i) => [bikeBay(), engineCorner()][i % 2], 1.5);
   } else if (band >= 1.3) {
-    alongLine(f, (zone.z0 + zone.z1) / 2, zone.x0, zone.x1, () => bays[2], 1.4);
+    alongLine(f, (zone.z0 + zone.z1) / 2, zone.x0, zone.x1, () => engineCorner(), 1.4);
   }
 }
 
-/** Two-post lift with a car raised on it. 4.4 × 2.9. */
+/** Two-post lift, a buggy raised on it when it fits between the posts. 4.4 × 2.9. */
 const liftBay = (): Item =>
   item(4.4, 2.9, 0, (f, x, z) => {
     const postH = Math.min(3.1, f.H - 0.08);
@@ -626,16 +616,17 @@ const liftBay = (): Item =>
       f.solid(x, pz, 0.3, 0.28, postH);
     }
     if (postH > 2.6) f.box('blue', x, z, postH - 0.16, 0.24, 0.16, 2.88);
-    car(f, x, z, raise, f.pick(CAR_COLOURS));
-    f.solid(x, z, 4.1, 1.72, 1.44, raise);
+    const s = propSize('kalki');
+    if (s.x <= 2.3 && s.z <= 4.2 && raise + s.y < postH + 0.4) buggy(f, x, z, raise);
     lines(f, x, z, 4.4, 2.9, 0.2);
   });
 
-/** A car on the floor with its bonnet up and a jack beside the front wheel. */
-const floorCar = (): Item =>
-  item(4.2, 2.4, 1.45, (f, x, z) => {
-    car(f, x, z - 0.3, 0, f.pick(CAR_COLOURS), true);
-    jack(f, x + 1.0, z + 0.95);
+/** A buggy on the floor, a jack by its front wheel. 4.2 × 2.4. */
+const floorBuggy = (): Item =>
+  item(4.2, 2.4, 1.6, (f, x, z) => {
+    if (!buggy(f, x - 0.2, z - 0.15)) return;
+    const s = propSize('kalki');
+    jack(f, x - 0.2 + s.z * 0.3, z - 0.15 + Math.min(1.05, s.x / 2 + 0.25));
   });
 
 /** Hydraulic floor jack along x (saddle at +x). */
@@ -1414,7 +1405,7 @@ function carwash(f: F): void {
   }
 }
 
-/** Car in a wash bay with a drain grate strip each side and a wet patch. */
+/** A buggy in a wash bay with a drain grate strip each side and a wet patch. */
 const washBay = (): Item =>
   item(4.6, 2.7, 0, (f, x, z) => {
     f.box('water', x, z, 0, 4.4, 0.004, 2.5);
@@ -1422,8 +1413,7 @@ const washBay = (): Item =>
       f.box('metal', x, z + s * 1.28, 0, 4.6, 0.012, 0.16);
       f.box('black', x, z + s * 1.28, 0.012, 4.5, 0.002, 0.1);
     }
-    car(f, x, z, 0, f.pick(CAR_COLOURS));
-    f.solid(x, z, 4.1, 1.72, 1.44);
+    buggy(f, x, z);
   });
 
 const hoseReel = (): Item =>
@@ -1442,20 +1432,20 @@ const pressureWasher = (): Item =>
   });
 
 function bikes(f: F): void {
+  // The real scrambler in some of the bays (a parking is never full), nose in or out; the rest stay empty.
   const bikeRow = (): Item =>
     item(0.85, 2.0, 1.0, (g, x, z) => {
-      const turn = g.rand() < 0.5 ? 1 : 3;
-      motorbike(g.sub(x, z, turn), g.pick<Mat>(['red', 'blue', 'black', 'black', 'white', 'machine', 'orange']));
+      if (g.rand() < 0.45) scrambler(g, x, z, 0, g.rand() < 0.5 ? 1 : -1);
     });
-  // Bays along the walls; rows back-to-back down the middle when the room is deep enough.
+  // Bays along the walls.
   const zone = perimeter(f, () => bikeRow(), 2.0, () => bikeRow(), 2.0, () => bikeRow(), 2.0, 1.6);
+  // A couple of the club's buggies parked across the middle.
+  if (zone.z1 - zone.z0 >= 2.6) alongLine(f, (zone.z0 + zone.z1) / 2, zone.x0, zone.x0 + 9, () => item(3.6, 2.4, 1.6, (g, x, z) => void buggy(g, x, z)), 1.2, 2);
+  // Rows back-to-back down the middle when the room is deep enough.
   if (zone.z1 - zone.z0 >= 4.0) {
     grid(f, zone, 0.85, 4.0, 0.02, 1.8, () =>
       item(0.85, 4.0, 1.0, (g, x, z) => {
-        for (const s of [-1, 1]) {
-          const turn = s > 0 ? (g.rand() < 0.7 ? 1 : 3) : g.rand() < 0.7 ? 3 : 1;
-          motorbike(g.sub(x, z + s * 1.0, turn), g.pick<Mat>(['red', 'blue', 'black', 'black', 'white', 'machine', 'orange']));
-        }
+        for (const s of [-1, 1]) if (g.rand() < 0.45) scrambler(g, x, z + s * 1.0, 0, g.rand() < 0.7 ? s : -s);
       }),
     );
   }

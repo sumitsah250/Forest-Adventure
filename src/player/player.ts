@@ -568,6 +568,7 @@ export class Player {
       active: !this.animator.handsActive && this.crouchT < 0.15 && this.actionCrouch < 0.15 && !this.firstPerson,
       fadeOut: this.clipFade,
       paces: { walk: this.walkSpeed, jog: this.jogSpeed ?? (this.walkSpeed + this.runSpeed) / 2, run: this.runSpeed },
+      look: lookAt ?? this.actionLook,
     });
   }
 

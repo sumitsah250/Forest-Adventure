@@ -1303,6 +1303,8 @@ export interface Humanoid {
   outfit: Outfit;
   /** Bind-pose joint positions (character space) the animator poses this rig from. */
   joints: Readonly<Record<BoneName, readonly [number, number, number]>>;
+  /** Loaded models: show the small face parts (eyes, teeth, lashes...) or leave them out when far. */
+  detail?: (near: boolean) => void;
 }
 
 /** Creates one character instance (own skeleton, shared geometry/materials). */

@@ -185,6 +185,7 @@ MISSIONS.forEach((m, mi) => {
         break;
       case 'kart':
       case 'quiz':
+      case 'race':
         break;
       default:
         err(`${ctx}: unknown step kind`);

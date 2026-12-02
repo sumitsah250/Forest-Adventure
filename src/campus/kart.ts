@@ -82,6 +82,9 @@ export function kartSpec(u: KartUpgrades): VehicleSpec {
   };
 }
 
+/** In the air, full steering turns the buggy at up to this rate (rad/s): a little control, not a spin. */
+const AIR_YAW = 1.2;
+
 /** Seconds of boost per full meter. */
 export function boostCapacity(u: KartUpgrades): number {
   return 2.2 + u.boost * 1.1;
@@ -118,6 +121,14 @@ export class Kalki {
     this.parts = built.parts;
     this.paint = built.paint;
     this.flame = built.flame;
+    // Small parts (under 300 triangles: bolts, lamp lenses, hubs, decals) cast no shadow, as on the race's
+    // buggies: each was another draw call in the shadow map for a shadow a texel or two across.
+    this.parts.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const tris = (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute('position').count) / 3;
+      if (tris < 300) m.castShadow = false;
+    });
     this.vehicle = new Vehicle(physics, terrain, this.spec, this.parts, x, z, heading, headlightShadows);
     this.vehicle.chaseDistance = 5.6;
     this.vehicle.chaseHeight = 1.45;
@@ -153,7 +164,36 @@ export class Kalki {
     Object.assign(this.spec, kartSpec(u));
   }
 
+  private paintAnim = 0;
+
+  /**
+   * The garage's preview: blends the buggy to a paint job over `seconds` without fitting it (paintId
+   * stays the fitted one; setPaint fits). Only the paint uniforms move, so nothing recompiles.
+   */
+  previewPaint(id: string, seconds = 0.5): void {
+    const p = PAINTS[id] ?? PAINTS.crimson;
+    const u = this.paint;
+    const from = { body: u.kalkiBody.value.clone(), trim: u.kalkiTrim.value.clone(), b: u.kalkiBodyOn.value, t: u.kalkiTrimOn.value };
+    const to = { body: p.body ? new THREE.Color(p.body) : from.body.clone(), trim: p.trim ? new THREE.Color(p.trim) : from.trim.clone(), b: p.body ? 1 : 0, t: p.trim ? 1 : 0 };
+    // From the stock paint, the new colour fades in over the buggy's own (not from the last colour used).
+    if (from.b < 0.01) from.body.copy(to.body);
+    if (from.t < 0.01) from.trim.copy(to.trim);
+    cancelAnimationFrame(this.paintAnim);
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / (seconds * 1000));
+      const e = 1 - (1 - k) ** 3;
+      u.kalkiBody.value.copy(from.body).lerp(to.body, e);
+      u.kalkiTrim.value.copy(from.trim).lerp(to.trim, e);
+      u.kalkiBodyOn.value = from.b + (to.b - from.b) * e;
+      u.kalkiTrimOn.value = from.t + (to.t - from.t) * e;
+      if (k < 1) this.paintAnim = requestAnimationFrame(step);
+    };
+    this.paintAnim = requestAnimationFrame(step);
+  }
+
   setPaint(id: string): void {
+    cancelAnimationFrame(this.paintAnim);
     const p = PAINTS[id] ?? PAINTS.crimson;
     this.paintId = id in PAINTS ? id : 'crimson';
     this.paint.kalkiBodyOn.value = p.body ? 1 : 0;
@@ -227,8 +267,18 @@ export class Kalki {
     // Air time: every wheel off the ground.
     let contact = false;
     for (let i = 0; i < 4; i += 1) if (ph.controller.wheelIsInContact(i)) contact = true;
-    if (!contact) this.airT += dt;
-    else {
+    if (!contact) {
+      this.airT += dt;
+      // A little steering in the air (as the race's go-karts): the buggy turns toward where you steer.
+      if (this.airT > 0.08 && this.vehicle.occupied) {
+        const steer = ph.input.steer;
+        const b = ph.basis();
+        const av = ph.body.angvel();
+        const yaw = av.x * b.ux + av.y * b.uy + av.z * b.uz;
+        const add = (-steer * AIR_YAW - yaw) * Math.min(1, dt * 4) * Math.abs(steer);
+        ph.body.setAngvel({ x: av.x + b.ux * add, y: av.y + b.uy * add, z: av.z + b.uz * add }, true);
+      }
+    } else {
       if (this.airT > 0.45) this.onLand?.(this.airT);
       this.airT = 0;
     }
@@ -318,7 +368,7 @@ export function loadKalkiModel(): Promise<void> {
 }
 
 /** Paint-job uniforms shared by the buggy's painted materials. */
-interface PaintUniforms {
+export interface PaintUniforms {
   kalkiBody: { value: THREE.Color };
   kalkiTrim: { value: THREE.Color };
   kalkiBodyOn: { value: number };
@@ -374,22 +424,53 @@ function nameTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** A race number on a white roundel ringed in `ring`, on a transparent canvas twice as wide as it is tall (as the name). */
+function numberTexture(n: number, ring: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  g.beginPath();
+  g.arc(256, 64, 60, 0, Math.PI * 2);
+  g.fillStyle = ring;
+  g.fill();
+  g.beginPath();
+  g.arc(256, 64, 50, 0, Math.PI * 2);
+  g.fillStyle = '#f7f7f4';
+  g.fill();
+  g.fillStyle = '#111';
+  g.font = `italic 900 ${n >= 10 ? 60 : 72}px "Segoe UI", Arial, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(String(n), 252, 68);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Shared by every buggy: the name decal's material (one texture for all). */
+let nameMat: THREE.MeshStandardMaterial | null = null;
+
 /**
- * The buggy's name on both side panels and across the hood. The panels are curved and not
- * where a box model would put them, so each decal is placed where a ray from outside first
- * meets the bodywork, lying flat on the surface it hits.
+ * The buggy's name on both side panels and across the hood (or, for a race buggy, its number on
+ * the hood). The panels are curved and not where a box model would put them, so each decal is
+ * placed where a ray from outside first meets the bodywork, lying flat on the surface it hits.
  */
-function addNameDecals(root: THREE.Group, body: THREE.Object3D): void {
+function addNameDecals(root: THREE.Group, body: THREE.Object3D, hood: THREE.Material | null): void {
   root.updateMatrixWorld(true);
   const targets: THREE.Mesh[] = [];
   body.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh && !/^(tyre_|seat_|steering_wheel|lamp_lenses)/.test(m.name)) targets.push(m);
   });
-  const mat = new THREE.MeshStandardMaterial({ map: nameTexture(), transparent: true, roughness: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+  if (!nameMat) {
+    nameMat = new THREE.MeshStandardMaterial({ map: nameTexture(), transparent: true, roughness: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+    nameMat.userData.shared = true;
+  }
   const ray = new THREE.Raycaster();
   const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
-  const place = (from: THREE.Vector3, dir: THREE.Vector3, width: number, up: THREE.Vector3) => {
+  const place = (from: THREE.Vector3, dir: THREE.Vector3, width: number, up: THREE.Vector3, mat: THREE.Material) => {
     ray.set(from.clone().applyMatrix4(root.matrixWorld), dir.clone().transformDirection(root.matrixWorld));
     const hit = ray.intersectObjects(targets, false)[0];
     if (!hit?.face) return;
@@ -406,17 +487,53 @@ function addNameDecals(root: THREE.Group, body: THREE.Object3D): void {
     root.add(decal);
   };
   // Sides: low on the body between the wheels, reading front to back on each side.
-  place(new THREE.Vector3(2.5, 0.08, -0.05), new THREE.Vector3(-1, 0, 0), 0.8, new THREE.Vector3(0, 1, 0));
-  place(new THREE.Vector3(-2.5, 0.08, -0.05), new THREE.Vector3(1, 0, 0), 0.8, new THREE.Vector3(0, 1, 0));
+  place(new THREE.Vector3(2.5, 0.08, -0.05), new THREE.Vector3(-1, 0, 0), 0.8, new THREE.Vector3(0, 1, 0), nameMat);
+  place(new THREE.Vector3(-2.5, 0.08, -0.05), new THREE.Vector3(1, 0, 0), 0.8, new THREE.Vector3(0, 1, 0), nameMat);
   // Hood: from above, in front of the driver, reading from the driver's seat.
-  place(new THREE.Vector3(0, 3, 0.62), new THREE.Vector3(0, -1, 0), 0.7, new THREE.Vector3(0, 0, 1));
+  place(new THREE.Vector3(0, 3, 0.62), new THREE.Vector3(0, -1, 0), hood ? 0.9 : 0.7, new THREE.Vector3(0, 0, 1), hood ?? nameMat);
 }
 
-function buildKartModel(): { parts: VehicleParts; paint: PaintUniforms; flame: THREE.Mesh } {
+/** A buggy built from Kalki's model: its parts for the vehicle code, its paint and its boost flame. */
+export interface KalkiBuild {
+  parts: VehicleParts;
+  paint: PaintUniforms;
+  flame: THREE.Mesh;
+}
+
+/**
+ * Another buggy from Kalki's model (the go-kart race's): its own materials, so its paint is its own,
+ * and a race number on the hood when `number` is given. `loadKalkiModel` must have finished.
+ */
+export function buildKalkiCopy(body: string | null, trim: string | null, number?: number): KalkiBuild {
+  const b = buildKartModel(number === undefined ? null : { n: number, ring: trim ?? '#f2c84b' });
+  setPaintUniforms(b.paint, body, trim);
+  return b;
+}
+
+/** A buggy's paint (null: the colour it was built in). */
+export function setPaintUniforms(u: PaintUniforms, body: string | null, trim: string | null): void {
+  u.kalkiBodyOn.value = body ? 1 : 0;
+  u.kalkiTrimOn.value = trim ? 1 : 0;
+  if (body) u.kalkiBody.value.set(body);
+  if (trim) u.kalkiTrim.value.set(trim);
+}
+
+/** The driver's layout in every buggy (measured when the first one is built): seat, wrists on the wheel, feet. */
+export function kalkiDriverLayout(): { seat: THREE.Vector3; hands: HandTargets; feet: { y: number; z: number } } {
+  return { seat: SEAT, hands: HANDS, feet: FEET };
+}
+
+function buildKartModel(race: { n: number; ring: string } | null = null): KalkiBuild {
   if (!template) throw new Error('Kalki model not loaded (call loadKalkiModel first)');
   const src = template.clone(true);
   const root = new THREE.Group();
-  root.name = 'kalki';
+  root.name = race ? `kalki-${race.n}` : 'kalki';
+  // Each buggy paints its own materials (a clone shares the template's, and the paint uniforms
+  // are per material): the race fields six of them in six colours.
+  src.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.isMesh) m.material = (m.material as THREE.Material).clone();
+  });
   const get = (name: string): THREE.Object3D => {
     const o = src.getObjectByName(name);
     if (!o) throw new Error(`kalki.glb is missing "${name}"`);
@@ -496,7 +613,9 @@ function buildKartModel(): { parts: VehicleParts; paint: PaintUniforms; flame: T
   flame.visible = false;
   root.add(flame);
   root.add(src);
-  addNameDecals(root, src);
+  const hood = race ? new THREE.MeshStandardMaterial({ map: numberTexture(race.n, race.ring), transparent: true, roughness: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }) : null;
+  if (hood) hood.userData.number = true;
+  addNameDecals(root, src, hood);
 
   // Driver layout from the seat and the wheel.
   SEAT.copy(at('seat')).add(new THREE.Vector3(0, 0.1, 0.06));

@@ -90,6 +90,9 @@ interface FootState {
   /** Current animated position (world). */
   cur: THREE.Vector3;
   normal: THREE.Vector3;
+  /** Where the ground's slope was last sampled for this foot, and what it was (reused while the foot is still). */
+  slopeAt: THREE.Vector3;
+  slope: THREE.Vector3;
   lift: number;
   heel: number;
 }
@@ -172,7 +175,7 @@ export class Animator {
     visit('root');
     const mk = (side: 1 | -1): FootState => ({
       side, plant: new THREE.Vector3(), from: new THREE.Vector3(), target: new THREE.Vector3(), swing: false,
-      cur: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), lift: 0, heel: 0,
+      cur: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0), slopeAt: new THREE.Vector3(Infinity, 0, 0), slope: new THREE.Vector3(0, 1, 0), lift: 0, heel: 0,
     });
     this.feet = [mk(1), mk(-1)];
     // Hip joint to ankle with the leg straight (thigh + shin).
@@ -501,7 +504,7 @@ export class Animator {
     this.setRot(thigh, limbQuat(thighDown, thighFront, new THREE.Quaternion()));
     this.setRot(shin, limbQuat(shinDown, thighFront, new THREE.Quaternion()));
     // Foot: flat on the ground (terrain normal), toe along the facing, heel roll.
-    const n = f.swing ? UP : this.groundNormal(f.cur, f.normal, dt);
+    const n = f.swing ? UP : this.groundNormal(f, dt);
     const fwd = new THREE.Vector3(0.08 * f.side, 0, 1).normalize();
     fwd.addScaledVector(n, -fwd.dot(n)).normalize();
     // Bind foot: length axis -Y points down from the ankle; build a frame whose
@@ -517,14 +520,24 @@ export class Animator {
   }
 
   private normalCache = new THREE.Vector3(0, 1, 0);
-  private groundNormal(p: THREE.Vector3, prev: THREE.Vector3, dt: number): THREE.Vector3 {
-    const e = 0.18;
-    const y = p.y;
-    const hx = this.ground(p.x + e, p.z, y + 0.6) - this.ground(p.x - e, p.z, y + 0.6);
-    const hz = this.ground(p.x, p.z + e, y + 0.6) - this.ground(p.x, p.z - e, y + 0.6);
-    const n = this.normalCache.set(-hx / (2 * e), 1, -hz / (2 * e)).normalize();
-    // Limit the tilt (steps and kerbs return huge gradients).
-    if (n.y < 0.8) n.set(n.x, 0.8 / Math.max(0.2, n.y) * n.y, n.z).normalize();
+  private groundNormal(f: FootState, dt: number): THREE.Vector3 {
+    const p = f.cur;
+    const prev = f.normal;
+    const n = this.normalCache;
+    // Four ground probes a foot, every frame, for every person nearby; a planted foot that hasn't moved
+    // (anyone standing, the stance foot of anyone walking) is on the same slope as last time.
+    if (f.slopeAt.distanceToSquared(p) < 0.02 * 0.02) n.copy(f.slope);
+    else {
+      const e = 0.18;
+      const y = p.y;
+      const hx = this.ground(p.x + e, p.z, y + 0.6) - this.ground(p.x - e, p.z, y + 0.6);
+      const hz = this.ground(p.x, p.z + e, y + 0.6) - this.ground(p.x, p.z - e, y + 0.6);
+      n.set(-hx / (2 * e), 1, -hz / (2 * e)).normalize();
+      // Limit the tilt (steps and kerbs return huge gradients).
+      if (n.y < 0.8) n.set(n.x, 0.8 / Math.max(0.2, n.y) * n.y, n.z).normalize();
+      f.slopeAt.copy(p);
+      f.slope.copy(n);
+    }
     prev.lerp(n, Math.min(1, dt * 10)).normalize();
     // Character space.
     return prev.clone().applyQuaternion(this.invYaw);

@@ -25,7 +25,7 @@ import type { GeoBuilder } from '../render/geoBuilder.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
 import { DATA, glowSeed, pointInPoly, polyArea, type BuildingData, type Pt } from './geo.ts';
 import type { CampusGround } from './ground.ts';
-import { Batch, allInteriorMaterials, palette, seeded, type Kit, type Mat, type Room, type Side } from './interiors/kit.ts';
+import { Batch, CEILING_TILE, FLOOR_REPEAT, allInteriorMaterials, palette, seeded, type Kit, type Mat, type Room, type Side } from './interiors/kit.ts';
 import { furnishRoom, selfLit } from './interiors/furnish.ts';
 import { PROP_FRONT, PropSet, hasProp, placeAt, type PropPlacement } from './propModels.ts';
 import type { Layout, Program, RoomSpec } from './interiors/program.ts';
@@ -72,6 +72,8 @@ export interface PlanOpts {
   scoreOut: (x: number, z: number) => number;
   /** Doorways out onto bridges: where a bridge meets this building's wall (world x, z) and on which floor (1 = first floor). */
   upperDoors?: { x: number; z: number; floor: number; w?: number }[];
+  /** Where the main door really is (world x, z): the possible doorway nearest it wins. */
+  door?: Pt;
 }
 
 export interface DoorSpot { x: number; z: number; y: number; facing: number; doorX: number; doorZ: number }
@@ -390,9 +392,9 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
   // ---------------------------------------------------------------- outside doors
   const ids0 = floorIds(0, '');
   const inStair = (u: number, v: number) => !!stair && u > stair.sU0 - 0.5 && u < stair.sU1 + 0.5 && v > stair.sV0 && v < stair.sV1;
-  const cands: { x: XDoor; score: number; id: number; key: string | null }[] = [];
+  const cands: { x: XDoor; score: number; hint: number; id: number; key: string | null }[] = [];
   const mkDoors = (w: number, h: number) => {
-    const out: { x: XDoor; score: number; id: number; key: string | null }[] = [];
+    const out: { x: XDoor; score: number; hint: number; id: number; key: string | null }[] = [];
     for (let i = 0; i < lpts.length; i += 1) {
       const p = lpts[i];
       const q = lpts[(i + 1) % lpts.length];
@@ -440,10 +442,16 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
         const key = keyAt(ci, cj);
         const [ox, oz] = F.w(pu - inU * 3, pv - inV * 3);
         let score = o.scoreOut(ox, oz) - Math.min(len, 12) * 0.15 + Math.abs(t - 0.5) * len * 0.04;
+        // The real main door's place, when given, outweighs the rest (for the main door, not a back door).
+        let hint = 0;
+        if (o.door) {
+          const [dx, dz] = F.w(pu, pv);
+          hint = Math.hypot(dx - o.door[0], dz - o.door[1]) * 10;
+        }
         // Into a room: it becomes the entrance hall, unless it is a named room (then it keeps its door).
         if (id > 0) score += key && poiKey.has(alias.get(key) ?? key) ? 1 : 2.5;
         if (inStair(probe[0], probe[1])) score += 20;
-        out.push({ x: { edge: i, t, w, h, lu: pu, lv: pv, probe, floor: 0 }, score, id, key });
+        out.push({ x: { edge: i, t, w, h, lu: pu, lv: pv, probe, floor: 0 }, score, hint, id, key });
       }
     }
     return out;
@@ -452,7 +460,7 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
   cands.push(...mkDoors(prog.doorW, doorH));
   if (!cands.length) cands.push(...mkDoors(1.0, Math.max(2.0, Math.min(2.2, H - 0.3))));
   if (!cands.length) return null;
-  cands.sort((p, q) => p.score - q.score);
+  cands.sort((p, q) => p.score + p.hint - (q.score + q.hint));
   const main = cands[0];
   const xdoors: XDoor[] = [main.x];
   const mainKey = main.key ? (alias.get(main.key) ?? main.key) : '';
@@ -840,15 +848,24 @@ function wellOutline(p: InteriorPlan, S: NonNullable<InteriorPlan['stair']>): Pt
 
 // ==================================================================== shell (built at load)
 
-const INSIDE = new THREE.Color('#efe9dc');
+const PAINT = new THREE.Color('#ffffff');
 const PLINTH = new THREE.Color('#8c877c');
+
+/**
+ * Builders: the outside faces of the walls (`see` has open windows), and their inside faces, painted
+ * (wallPaint.ts; `inSee` with the same openings). An inside face's u and v are its outside face's (bays,
+ * storeys from the ground floor), and its window seed carries what the paint needs to find each storey's floor:
+ * levels × 16 + the storey height.
+ */
+export interface ShellBuilders { facade: GeoBuilder; see: GeoBuilder; plain: GeoBuilder; inSee: GeoBuilder; inSolid: GeoBuilder }
 
 export function buildShell(
   p: InteriorPlan, ground: CampusGround, physics: PhysicsWorld,
-  B: { facade: GeoBuilder; see: GeoBuilder; plain: GeoBuilder }, shell: Batch, wall: THREE.Color,
+  B: ShellBuilders, shell: Batch, wall: THREE.Color,
 ): EnterableBuild {
   const { pts, F0, top, H, levels, y0 } = p;
   const seed = p.seed;
+  const storeys = levels * 16 + H;
   for (let i = 0; i < pts.length; i += 1) {
     const a = pts[i];
     const q = pts[(i + 1) % pts.length];
@@ -895,7 +912,8 @@ export function buildShell(
       const C0 = new THREE.Vector3(P1[0], bottom, P1[1]);
       W.quad(W.vert(A0, n, u0, v0, 0.92, seed, wall), W.vert(A1, n, u0, v1, 1, seed, wall), W.vert(C1, n, u1, v1, 1, seed, wall), W.vert(C0, n, u1, v0, 0.92, seed, wall));
       const off = (v: THREE.Vector3) => v.clone().addScaledVector(n, -EXT);
-      W.quad(W.vert(off(C0), inward, u1, v0, 0.9, 0, INSIDE), W.vert(off(C1), inward, u1, v1, 1, 0, INSIDE), W.vert(off(A1), inward, u0, v1, 1, 0, INSIDE), W.vert(off(A0), inward, u0, v0, 0.9, 0, INSIDE));
+      const In = W === B.see ? B.inSee : B.inSolid;
+      In.quad(In.vert(off(C0), inward, u1, v0, 0.9, storeys, PAINT), In.vert(off(C1), inward, u1, v1, 1, storeys, PAINT), In.vert(off(A1), inward, u0, v1, 1, storeys, PAINT), In.vert(off(A0), inward, u0, v0, 0.9, storeys, PAINT));
       if (W === B.see) {
         // Each window opening: glass a few cm in from the outside face, plastered reveals
         // through the wall, and a stone sill. A window cut by a doorway loses that reveal.
@@ -958,6 +976,42 @@ export function buildShell(
     physics.addBox({ x: (a[0] + q[0]) / 2 - (nx * EXT) / 2, y: (y0 + F0) / 2, z: (a[1] + q[1]) / 2 - (nz * EXT) / 2, hx: len / 2, hy: (F0 - y0) / 2, hz: EXT / 2, rotY: Math.atan2(-dz, dx) });
   }
 
+  // Inside corners. Each wall's inside face is its outside face moved in by the wall's thickness, over the same
+  // stretch of wall. At an outside corner the two faces cross (inside the wall, out of sight); at an inside
+  // corner (an L or a T in the footprint) they stopped short of each other and left a slot the thickness of the
+  // wall, through which you looked at the backs of the outside faces, which are not drawn: you saw daylight
+  // through the corner. Two strips close it, each carrying its wall's face on to where the faces meet.
+  for (let k = 0; k < pts.length; k += 1) {
+    const pv = pts[(k + pts.length - 1) % pts.length];
+    const P = pts[k];
+    const nx = pts[(k + 1) % pts.length];
+    const d0x = P[0] - pv[0];
+    const d0z = P[1] - pv[1];
+    const d1x = nx[0] - P[0];
+    const d1z = nx[1] - P[1];
+    const l0 = Math.hypot(d0x, d0z);
+    const l1 = Math.hypot(d1x, d1z);
+    if (l0 < 0.05 || l1 < 0.05) continue;
+    // Counter-clockwise outline: a right turn is an inside corner.
+    if (d0x * d1z - d0z * d1x >= -1e-6 * l0 * l1) continue;
+    const n0: Pt = [d0z / l0, -d0x / l0];
+    const n1: Pt = [d1z / l1, -d1x / l1];
+    const dot = n0[0] * n1[0] + n0[1] * n1[1];
+    if (1 + dot < 0.15) continue;
+    const A: Pt = [P[0] - n0[0] * EXT, P[1] - n0[1] * EXT];
+    const B2: Pt = [P[0] - n1[0] * EXT, P[1] - n1[1] * EXT];
+    const M: Pt = [P[0] - (EXT * (n0[0] + n1[0])) / (1 + dot), P[1] - (EXT * (n0[1] + n1[1])) / (1 + dot)];
+    const strip = (a: Pt, b: Pt, n: Pt) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.005) return;
+      const inward = new THREE.Vector3(-n[0], 0, -n[1]);
+      const v = (q: Pt, y: number, u: number) => B.inSolid.vert(new THREE.Vector3(q[0], y, q[1]), inward, u, (y - F0) / H, y === F0 ? 0.9 : 1, storeys, PAINT);
+      B.inSolid.quad(v(b, F0, len / 3), v(b, top, len / 3), v(a, top, 0), v(a, F0, 0));
+    };
+    strip(A, M, n0);
+    strip(M, B2, n1);
+  }
+
   // ---------------------------------------------------------------- floors and ceilings
   const S = p.stair;
   const hole: Pt[] | null = S ? wellOutline(p, S) : null;
@@ -977,7 +1031,10 @@ export function buildShell(
       for (const k of order) {
         pos.push(all[k].x, y, all[k].y);
         nor.push(0, up ? 1 : -1, 0);
-        uv.push(all[k].x / 2, all[k].y / 2);
+        // In the building's own axes, so floor tiles and the ceiling's formwork joints run with its walls.
+        const [lu, lv] = p.F.l(all[k].x, all[k].y);
+        const sc = mat === 'ceiling' ? CEILING_TILE : FLOOR_REPEAT;
+        uv.push(lu / sc, lv / sc);
       }
     }
     shell.raw(mat, pos, nor, uv);
@@ -1021,6 +1078,30 @@ export function buildShell(
     slab(y, true, true, 'floor');
     slab(y - SLAB, false, true, 'ceiling');
     floorBoxes(y, SLAB, true);
+    // The stairwell's opening: its edge faced, floor to ceiling. The slab is two sheets 22 cm apart, and from
+    // the stairs you looked between them into the next room.
+    if (hole) {
+      const pos: number[] = [];
+      const nor: number[] = [];
+      const uv: number[] = [];
+      const [cx, cz] = [hole.reduce((a, q) => a + q[0], 0) / hole.length, hole.reduce((a, q) => a + q[1], 0) / hole.length];
+      for (let k = 0; k < hole.length; k += 1) {
+        const a = hole[k];
+        const b = hole[(k + 1) % hole.length];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        // Facing into the well.
+        let nx = -(b[1] - a[1]) / len;
+        let nz = (b[0] - a[0]) / len;
+        if ((cx - (a[0] + b[0]) / 2) * nx + (cz - (a[1] + b[1]) / 2) * nz < 0) [nx, nz] = [-nx, -nz];
+        const quad: [Pt, number, number][] = [[a, y - SLAB, 0], [b, y - SLAB, len], [b, y, len], [a, y - SLAB, 0], [b, y, len], [a, y, 0]];
+        for (const [q, qy, u] of quad) {
+          pos.push(q[0], qy, q[1]);
+          nor.push(nx, 0, nz);
+          uv.push(u / CEILING_TILE, (qy - y) / CEILING_TILE);
+        }
+      }
+      shell.raw('ceiling', pos, nor, uv);
+    }
   }
   if (!p.openRoof) slab(top - 0.05, false, false, 'ceiling');
 
@@ -1067,12 +1148,25 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
   const disposables: { dispose(): void }[] = [];
   const group = new THREE.Group();
   group.name = `interior-${p.name}`;
-  const L = (u: number, v: number, y: number, w: number, h: number, d: number, mat: Mat, solid = true, rot = 0) => {
+  /** `vFrom`: how far the box's foot is above its floor (a painted wall's dado is measured from the floor). */
+  const L = (u: number, v: number, y: number, w: number, h: number, d: number, mat: Mat, solid = true, rot = 0, vFrom = 0) => {
     const [x, z] = F.w(u, v);
-    batch.box(mat, w, h, d, x, y, z, ry + rot);
+    batch.box(mat, w, h, d, x, y, z, ry + rot, vFrom);
     if (solid) colliders.push(physics.addBox({ x, y, z, hx: w / 2, hy: h / 2, hz: d / 2, rotY: ry + rot }));
   };
   const ceilOf = (f: number) => (f < levels - 1 ? F0 + (f + 1) * H - SLAB : p.openRoof ? top : top - 0.05);
+  // The outline in the plan's axes, and where a grid line (v = c along u, or u = c along v) crosses it, in order.
+  const lpts = p.pts.map(([x, z]) => F.l(x, z));
+  const crossings = (alongU: boolean, c: number): number[] => {
+    const xs: number[] = [];
+    for (let k = 0; k < lpts.length; k += 1) {
+      const a = lpts[k];
+      const q = lpts[(k + 1) % lpts.length];
+      const [a0, a1, q0, q1] = alongU ? [a[0], a[1], q[0], q[1]] : [a[1], a[0], q[1], q[0]];
+      if ((a1 > c) !== (q1 > c)) xs.push(a0 + ((c - a1) * (q0 - a0)) / (q1 - a1));
+    }
+    return xs.sort((x, y) => x - y);
+  };
 
   // ---------------------------------------------------------------- partitions and door frames
   for (let f = 0; f < levels; f += 1) {
@@ -1106,10 +1200,20 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
       }
     }
     const piece = (alongU: boolean, line: number, s0: number, s1: number, yb: number, yt: number) => {
-      const len = (s1 - s0) * CELL;
-      const mid = ((s0 + s1) / 2) * CELL;
+      // A run's end at an outer wall stops in the middle of it. Cells count as inside by their centres, so
+      // the last one can reach 25 cm past the wall's outside face: the partition showed through the facade
+      // as a strip, floor after floor.
+      const xs = crossings(alongU, line * CELL);
+      let lo = s0 * CELL - INT / 2;
+      let hi = s1 * CELL + INT / 2;
+      const enter = xs.filter((x, k) => k % 2 === 0 && x <= (s0 + 0.5) * CELL).pop();
+      const exit = xs.find((x, k) => k % 2 === 1 && x >= (s1 - 0.5) * CELL);
+      if (enter !== undefined) lo = Math.max(lo, enter + EXT / 2);
+      if (exit !== undefined) hi = Math.min(hi, exit - EXT / 2);
+      if (hi - lo < 0.05) return;
+      const mid = (lo + hi) / 2;
       const [u, v] = alongU ? [mid, line * CELL] : [line * CELL, mid];
-      L(u, v, (yb + yt) / 2, alongU ? len + INT : INT, yt - yb, alongU ? INT : len + INT, 'wall');
+      L(u, v, (yb + yt) / 2, alongU ? hi - lo : INT, yt - yb, alongU ? INT : hi - lo, 'wall', true, 0, yb - base);
     };
     for (const [runs, alongU] of [[runsV, false], [runsU, true]] as [Map<number, [number, number, boolean][]>, boolean][]) {
       for (const [line, units] of runs) {
@@ -1182,7 +1286,7 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
         L((arrive[0] + arrive[1]) / 2, S.vS + S.flightRun - (k + 0.5) * TREAD, (bot + t) / 2, arrive[1] - arrive[0] - 0.1, t - bot, TREAD + 0.01, 'stair', false);
       }
       ramp((arrive[0] + arrive[1]) / 2, arrive[1] - arrive[0] - 0.1, S.vS + S.flightRun, landY, -1);
-      L(sMid, S.vS + S.flightRun / 2, base + H / 2, 0.12, H - 0.2, S.flightRun + 0.1, 'wall');
+      L(sMid, S.vS + S.flightRun / 2, base + H / 2, 0.12, H - 0.2, S.flightRun + 0.1, 'wall', true, 0, 0.1);
     }
     for (let f = 1; f < levels; f += 1) {
       const y = F0 + f * H;

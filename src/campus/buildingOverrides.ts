@@ -7,6 +7,8 @@
 //   enterable: false leaves it solid (every campus building is walk-in otherwise; see interior.ts)
 //   use:       what it is for when the name doesn't say (interiors/program.ts: 'academic',
 //              'hostel', 'quarters', 'workshop', 'library', 'admin', 'store', 'block' ...)
+//   door:      where the main entrance really is (world x, z at the wall); otherwise the game picks
+//              the wall nearest a path
 //
 // BUILDING_REPLACEMENTS swaps a mapped outline for the buildings really standing there, and
 // BRIDGES joins two of them on an upper floor (world.ts builds both; interior.ts opens the doorways).
@@ -18,11 +20,14 @@ export interface BuildingOverride {
   height?: number;
   enterable?: boolean;
   use?: string;
+  door?: Pt;
 }
 
 export const BUILDING_OVERRIDES: Record<string, BuildingOverride> = {
   // Three storeys with departments, classrooms and labs inside.
   'Research and Innovation Centre (RIC)': { levels: 3, height: 10.8, enterable: true },
+  // The library's gate is in the recess on its east side, where the paved path from the east ends.
+  'WRC Library': { door: [19.2, -28.2] },
 };
 
 /** A roofed footbridge between two buildings (`ref`s) on an upper floor: its centreline from one wall to the other. */

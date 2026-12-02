@@ -146,6 +146,15 @@ export class PhysicsWorld {
     return hit ? fromY - hit.timeOfImpact : null;
   }
 
+  /** Ray in any direction against static geometry: distance to the first hit within `maxDist`, or null. */
+  rayDistance(x: number, y: number, z: number, dx: number, dy: number, dz: number, maxDist: number, filter = groups(0xffff, GROUP.STATIC)): number | null {
+    const R = this.R;
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const ray = new R.Ray({ x, y, z }, { x: dx / l, y: dy / l, z: dz / l });
+    const hit = this.world.castRay(ray, maxDist, true, undefined, filter);
+    return hit ? hit.timeOfImpact : null;
+  }
+
   step(): void {
     // World.step() runs the pipeline and then World.mapNewSoftBodies(), which walks every collider and body
     // handle through wasm↔JS calls to catch objects created inside wasm (torn soft bodies). With the campus's

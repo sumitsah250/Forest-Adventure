@@ -74,6 +74,8 @@ export class GamepadInput {
   active = false;
   /** CSS selector of the game's menu and dialog overlays (null: no menu control). */
   menus: string | null = null;
+  /** Right-stick look speed multiplier (the player's setting). */
+  lookScale = 1;
 
   /** The open menu (the last one shown): null in play. */
   private openMenu(): HTMLElement | null {
@@ -100,8 +102,9 @@ export class GamepadInput {
       this.menuWas.clear();
       return false;
     }
-    // The map pans with the arrows: only A and B are taken there.
-    const panning = menu.matches('.cq-overlay--map');
+    // The map pans with the arrows, and Campus Quest's menus (.m-ov) move their own selection with them:
+    // only A and B are taken there.
+    const panning = menu.matches('.cq-overlay--map, .m-ov');
     const buttons = Array.from(menu.querySelectorAll<HTMLElement>('button:not([disabled]), a.cq-btn, [role="button"]')).filter(shown);
     for (const i of MENU_BUTTONS) {
       const down = b(i);
@@ -184,7 +187,7 @@ export class GamepadInput {
     if (move.m < 0.05) this.runOn = false;
     this.set(RUN, this.runOn);
     const look = stick(pad.axes[2] ?? 0, pad.axes[3] ?? 0, 1.8);
-    if (look.m > 0) this.input.addTouchLook(look.x * LOOK_RATE * dt, look.y * LOOK_RATE * 0.7 * dt);
+    if (look.m > 0) this.input.addTouchLook(look.x * LOOK_RATE * this.lookScale * dt, look.y * LOOK_RATE * 0.7 * this.lookScale * dt);
     const trig = (i: number) => {
       const v = pad.buttons[i]?.value ?? 0;
       return v < TRIGGER_DEAD ? 0 : (v - TRIGGER_DEAD) / (1 - TRIGGER_DEAD);

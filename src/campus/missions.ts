@@ -176,6 +176,9 @@ export interface MissionContext {
   onStep?: (st: Step) => void;
   /** A diving drone's zap lands on the player: effects, the hurt reaction (the heart is taken here). */
   zap?: (from: THREE.Vector3, to: THREE.Vector3) => void;
+  /** The go-kart race (race.ts): where its start line is, and running one (resolves once its results close; null if none started). */
+  raceStart?: () => THREE.Vector3;
+  race?: () => Promise<{ quit: boolean; place: number } | null>;
 }
 
 /** A chase in progress: distance along the route, and where the target is now. */
@@ -1041,7 +1044,7 @@ export class Missions {
     if (!d) {
       ui.setMission('Free roam', '');
       if (this.roamGoal) ui.setObjective(this.roamGoal.obj, this.roamGoal.sub);
-      else ui.setObjective('Explore the campus', 'Replay missions for stars (pause menu) · find memory shards · drive the time trial');
+      else ui.setObjective('Explore the campus', 'Replay missions for stars (pause menu) · find memory shards · drive the time trial · race the go-karts (sign up at the desk by the fountain)');
       return;
     }
     ui.setMission(this.index < MISSION_COUNT ? `Mission ${this.index + 1} / ${MISSION_COUNT} · ${d.title}` : `Ending · ${d.title}`, d.clock);
@@ -1089,6 +1092,9 @@ export class Missions {
       }
       case 'hold':
         ui.setObjective(st.obj, st.prompt);
+        break;
+      case 'race':
+        ui.setObjective(st.obj, this.busy ? '' : 'Sign up at the Automobile Club desk by the start line (main road, by the fountain)');
         break;
       case 'radio':
       case 'read':
@@ -1164,6 +1170,10 @@ export class Missions {
       }
       case 'hold':
         return this.device ? { main: { x: this.device.spot.x, z: this.device.spot.z, label: st.label }, extra: [] } : { main: null, extra: [] };
+      case 'race': {
+        const s = this.busy ? null : this.c.raceStart?.();
+        return s ? { main: { x: s.x, z: s.z, label: 'Race registration desk' }, extra: [] } : { main: null, extra: [] };
+      }
       case 'radio':
       case 'read':
       case 'cutscene':
@@ -1327,6 +1337,31 @@ export class Missions {
             this.c.ui.toast(`${st.label} ✓`, 'good');
             void this.advance();
             return;
+          }
+          break;
+        }
+        case 'race': {
+          // At the registration desk by the start line: sign up (E) and the race begins. Any finish moves the story
+          // on; quitting starts the step again; "not now" at the desk leaves it as it was.
+          const s = this.c.raceStart?.();
+          if (s && this.c.race && d2(s.x, s.z) < (inKart ? 6 : 2.6)) {
+            prompt = 'Sign up for the Go-Kart Grand Prix';
+            if (interactPressed && this.cooldown <= 0) {
+              const epoch = this.epoch;
+              this.busy = true;
+              this.refreshHud();
+              void this.c.race().then((r) => {
+                this.busy = false;
+                this.cooldown = 0.5;
+                if (epoch !== this.epoch) return;
+                if (r && !r.quit) {
+                  this.earned += [120, 80, 60, 40, 30, 20][r.place - 1] ?? 20;
+                  void this.advance();
+                } else if (r) void this.enterStep();
+                else this.refreshHud();
+              });
+              return;
+            }
           }
           break;
         }

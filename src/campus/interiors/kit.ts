@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import type { Surface } from '../../render/worldTex.ts';
+import { wallPaint } from './wallPaint.ts';
 import type { PropId } from '../propModels.ts';
 
 /** Material names. Colours and textures are in `palette()`. */
@@ -112,8 +113,11 @@ export class Batch {
     return this.lists.size === 0;
   }
 
-  /** Box centred at (x, y, z), w × h × d, turned by ry about y (three.js rotation.y). */
-  box(m: Mat, w: number, h: number, d: number, x: number, y: number, z: number, ry: number): void {
+  /**
+   * Box centred at (x, y, z), w × h × d, turned by ry about y (three.js rotation.y). A metric material's v
+   * runs up the sides from the box's foot, or from `vFrom` metres (a wall over a door: its height above the floor).
+   */
+  box(m: Mat, w: number, h: number, d: number, x: number, y: number, z: number, ry: number, vFrom = 0): void {
     if (m === 'none') return;
     const L = this.get(m);
     const c = Math.cos(ry);
@@ -144,7 +148,7 @@ export class Batch {
         const lz = czl + az * ha * sa + bz * hb * sb;
         L.pos.push(x + lx * c + lz * s, y + ly, z - lx * s + lz * c);
         L.nor.push(wnx, ny, wnz);
-        if (metric) L.uv.push(((sa + 1) * ha) / metric, ((sb + 1) * hb) / metric);
+        if (metric) L.uv.push(((sa + 1) * ha) / metric, ((sb + 1) * hb + vFrom) / metric);
         else L.uv.push((sa + 1) / 2, (sb + 1) / 2);
       }
       L.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
@@ -336,54 +340,85 @@ export function allInteriorMaterials(): THREE.Material[] {
   return [...Object.values(palette()), sharedMat('matte'), sharedMat('metal')];
 }
 
-/** Materials whose texture repeats every N metres (others map 0..1 on each face). */
-const METRIC: Partial<Record<Mat, number>> = { floor: 2, tile: 1.2, wood: 1.2, darkwood: 1.2, plywood: 1.2, concrete: 2, brick: 1.8, wall: 3, stair: 1.2 };
+/** The patch of ceiling the ceiling texture covers (m): two plywood sheets across, four along (2.44 × 1.22 m each). */
+export const CEILING_TILE = 4.88;
+/**
+ * Floors' UVs are in metres: the terrazzo texture (render/textureLibrary.ts) repeats every 2.0 m by itself, its
+ * 8 × 8 tiles 25 cm square.
+ */
+export const FLOOR_REPEAT = 1;
+
+/**
+ * Metres per UV unit on box faces (others map 0..1 on each face). The real surfaces (floor, granite tile and
+ * stair, brick) take UVs in metres: their shared textures carry their real size as their repeat.
+ */
+const METRIC: Partial<Record<Mat, number>> = { floor: FLOOR_REPEAT, tile: 1, wood: 1.2, darkwood: 1.2, plywood: 1.2, concrete: 2, brick: 1, wall: 3, stair: 1, ceiling: CEILING_TILE };
 
 /**
  * Real textures indoors (Poly Haven, loaded by world.ts): terrazzo floors, granite on stairs, counters
- * and lab benches, brick, and plastered walls that keep their cream paint (the plaster's own tone is
- * divided out of the colour, its grain and relief kept).
+ * and lab benches, brick, and painted walls with a dado (wallPaint.ts). `detail`: the walls' photographed
+ * layers and relief (not on phones).
  */
-export function texturePalette(t: { floor: Surface; tile: Surface; brick: Surface; wall: Surface }): void {
+export function texturePalette(t: { floor: Surface; tile: Surface; brick: Surface; plaster: Surface; dado: Surface; detail: boolean; ceilingSize?: number }): void {
   const P = palette();
-  const use = (k: Mat, s: Surface, color: THREE.ColorRepresentation, roughness: number, relief = 1) => {
+  // Roughness 1 and metalness 0 as the base: the ARM map (roughness, occlusion) sets the finish.
+  const use = (k: Mat, s: Surface, relief = 1) => {
     const m = P[k] as THREE.MeshStandardMaterial;
     m.map = s.set.map;
     m.normalMap = s.set.normalMap;
     m.normalScale.setScalar(relief);
     m.roughnessMap = s.set.roughnessMap;
-    m.color.set(color);
-    m.roughness = roughness;
+    m.aoMap = s.set.aoMap ?? null;
+    m.color.set('#ffffff');
+    m.roughness = 1;
+    m.metalness = 0;
     m.needsUpdate = true;
   };
-  use('floor', t.floor, '#ffffff', 0.75, 0.6);
-  use('tile', t.tile, '#ffffff', 0.55);
-  use('stair', t.tile, '#ffffff', 0.7);
-  use('brick', t.brick, '#ffffff', 1);
-  const wall = P.wall as THREE.MeshStandardMaterial;
-  const cream = wall.color.clone().multiplyScalar(1 / Math.max(0.05, t.wall.mean));
-  use('wall', t.wall, cream, 1, 0.5);
+  use('floor', t.floor, 0.6);
+  terrazzoFinish(P.floor as THREE.MeshStandardMaterial);
+  // Granite: counters, lab benches and stairs. Also the washroom walls' tiles for now.
+  // TODO: give washroom walls a ceramic wall-tile texture instead of granite_tile (a placeholder).
+  use('tile', t.tile);
+  use('stair', t.tile);
+  use('brick', t.brick);
+  // Partitions: v runs up the wall in metres (METRIC 3), from the floor (Batch.box's vFrom over a door).
+  wallPaint(P.wall as THREE.MeshStandardMaterial, { key: 'partition', plaster: t.plaster, dado: t.dado, detail: t.detail, vert: 'vWpA = vec2( uv.y * 3.0, 0.0 );', height: 'vWpA.x' });
+  // Painted RCC slab ceilings (ceilingMaps): the room glow (emissive, standing in for the lights) carries the
+  // same texture, or it would wash it flat.
+  const ceil = P.ceiling as THREE.MeshStandardMaterial;
+  const cm = ceilingMaps(t.ceilingSize ?? 1024);
+  ceil.map = cm.map;
+  ceil.emissiveMap = cm.map;
+  ceil.normalMap = cm.normalMap;
+  ceil.normalScale.setScalar(0.9);
+  ceil.roughnessMap = null;
+  ceil.roughness = 0.92;
+  ceil.color.set('#ffffff');
+  ceil.emissive.set('#f4f2ec');
+  ceil.needsUpdate = true;
 }
 
 // ==================================================================== materials
 
 let PALETTE: Record<Mat, THREE.Material> | null = null;
 /** Materials whose glow follows the campus power (see `setInteriorPower`). */
-const POWERED: { m: THREE.MeshStandardMaterial; on: number; off: number }[] = [];
+const POWERED: { m: THREE.MeshStandardMaterial; on: number; off: number; day: number }[] = [];
 
 export function palette(): Record<Mat, THREE.Material> {
   if (PALETTE) return PALETTE;
   const std = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...extra });
-  const glow = (m: THREE.MeshStandardMaterial, on: number, off: number) => {
+  /** `day`: extra glow by daylight with the lights off (the light bounced up off floors and walls, which the renderer doesn't trace). */
+  const glow = (m: THREE.MeshStandardMaterial, on: number, off: number, day = 0) => {
     m.emissive = m.emissive.getHex() ? m.emissive : m.color.clone();
     m.emissiveIntensity = on;
-    POWERED.push({ m, on, off });
+    POWERED.push({ m, on, off, day });
     return m;
   };
   PALETTE = {
-    floor: std('#ffffff', { map: floorTexture(), roughness: 0.55 }),
+    // Floor, tile, stair and brick get their real textures from texturePalette (world.ts, at load).
+    floor: std('#c9c2b4', { roughness: 0.55 }),
     // Interiors sit in the roof's shadow: a soft glow stands in for the room lighting.
-    ceiling: glow(std('#f4f2ec', { roughness: 0.95, side: THREE.DoubleSide }), 0.32, 0.06),
+    ceiling: glow(std('#f4f2ec', { roughness: 0.95, side: THREE.DoubleSide }), 0.42, 0.06, 0.16),
     wall: glow(std('#ece4d2', { roughness: 0.92 }), 0.14, 0.03),
     stair: glow(std('#b7b0a4', { roughness: 0.85 }), 0.18, 0.04),
     rail: std('#3c3f42', { roughness: 0.4, metalness: 0.7 }),
@@ -393,7 +428,7 @@ export function palette(): Record<Mat, THREE.Material> {
     parapet: std('#e9e3d3', { roughness: 0.9 }),
     // Clear window glass: a faint blue-grey tint, see-through both ways.
     glass: new THREE.MeshStandardMaterial({ color: '#6c838b', roughness: 0.04, metalness: 0.2, transparent: true, opacity: 0.3, depthWrite: false }),
-    tile: std('#ffffff', { map: tileTexture(), roughness: 0.3 }),
+    tile: std('#d8d8d4', { roughness: 0.3 }),
     concrete: std('#a9a59c', { roughness: 0.95 }),
     brick: std('#a4553d', { roughness: 0.9 }),
     wood: std('#8a5e3b', { roughness: 0.65 }),
@@ -434,8 +469,160 @@ export function palette(): Record<Mat, THREE.Material> {
 }
 
 /** 0 = blackout, 1 = power on: dims room lights, screens and the fill glow. */
-export function setInteriorPower(p: number): void {
-  for (const { m, on, off } of POWERED) m.emissiveIntensity = off + (on - off) * p;
+/**
+ * Terrazzo laid as 25 cm tiles (the photo's own grid, 8 to its 2 m repeat): the joints drawn sharp in the shader
+ * (in the photo they are half a pixel wide once the texture is cut to 512 px on Low, and the floor read as flat
+ * brown), fading out where the tiles get too small to draw; each tile a shade apart, as cast tiles are; and the
+ * old polish, worn duller in broad patches where people walk.
+ */
+function terrazzoFinish(m: THREE.MeshStandardMaterial): void {
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+float tzHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+float tzNoise( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( tzHash( i ), tzHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( tzHash( i + vec2( 0.0, 1.0 ) ), tzHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+  vec2 tzG = vMapUv * 8.0;
+  vec2 tzW = fwidth( tzG );
+  vec2 tzD = abs( fract( tzG + 0.5 ) - 0.5 );
+  vec2 tzL = 1.0 - smoothstep( vec2( 0.006 ), vec2( 0.006 ) + tzW, tzD );
+  float tzJoint = max( tzL.x, tzL.y ) * ( 1.0 - smoothstep( 0.08, 0.25, max( tzW.x, tzW.y ) ) );
+  diffuseColor.rgb *= ( 0.95 + 0.08 * tzHash( floor( tzG ) + 0.37 ) ) * ( 1.0 - 0.28 * tzJoint );
+  float tzWear = tzNoise( vMapUv * 0.9 + 4.2 );`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  roughnessFactor = clamp( roughnessFactor * ( 0.8 + 0.5 * tzWear ) + 0.25 * tzJoint, 0.05, 1.0 );`);
+  };
+  m.customProgramCacheKey = () => 'terrazzo';
+  m.needsUpdate = true;
+}
+
+/** Glows with the rooms' lights as the palette's `like` does: for walls built outside the palette. */
+export function glowAs(m: THREE.MeshStandardMaterial, like: Mat): void {
+  const src = POWERED.find((x) => x.m === palette()[like]);
+  if (!src) return;
+  m.emissive.copy(m.color);
+  m.emissiveIntensity = src.m.emissiveIntensity;
+  POWERED.push({ ...src, m });
+}
+
+export function setInteriorPower(p: number, daylight = 0): void {
+  for (const { m, on, off, day } of POWERED) m.emissiveIntensity = off + (on - off) * p + day * daylight * (1 - p);
+}
+
+/**
+ * Painted RCC slab ceilings, made here (nothing to download): off-white emulsion with the roller's soft
+ * patchiness; the plywood formwork the slab was cast on showing through the paint as faint joints, each sheet a
+ * shade apart; a fine roller stipple in the relief (normal map); a few hairline cracks. All of it faint and
+ * seamless, since the tile repeats every 4.88 m along a corridor.
+ */
+export function ceilingMaps(size: number): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+  const N = size;
+  const rnd = seeded(4242);
+  /** Value noise with `cells` cells across the tile, wrapping at its edges. */
+  const lattice = (cells: number) => {
+    const g = new Float32Array(cells * cells);
+    for (let i = 0; i < g.length; i += 1) g[i] = rnd();
+    const at = (i: number, j: number) => g[(((j % cells) + cells) % cells) * cells + (((i % cells) + cells) % cells)];
+    return (u: number, v: number) => {
+      const fx = u * cells;
+      const fy = v * cells;
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      const tx = fx - x0;
+      const ty = fy - y0;
+      const sx = tx * tx * (3 - 2 * tx);
+      const sy = ty * ty * (3 - 2 * ty);
+      const a = at(x0, y0);
+      const b = at(x0 + 1, y0);
+      const c = at(x0, y0 + 1);
+      const d = at(x0 + 1, y0 + 1);
+      return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+    };
+  };
+  const roller = lattice(5);
+  const roller2 = lattice(13);
+  const waver = lattice(31);
+  const stipple = lattice(Math.round(N / 5));
+  const sheet = Array.from({ length: 8 }, () => (rnd() - 0.5) * 0.028);
+  const px = N / 1024;
+  const albedo = new Float32Array(N * N);
+  const height = new Float32Array(N * N);
+  for (let y = 0; y < N; y += 1) {
+    const v = y / N;
+    for (let x = 0; x < N; x += 1) {
+      const u = x / N;
+      let a = 1 + (roller(u, v) - 0.5) * 0.055 + (roller2(u, v) - 0.5) * 0.025 + sheet[Math.floor(v * 4) * 2 + Math.floor(u * 2)];
+      // Distance to the nearest sheet joint (pixels), wavering a little as a real one does.
+      const w = (waver(u, v) - 0.5) * 1.2 * px;
+      const ju = Math.abs(u * 2 - Math.round(u * 2)) * (N / 2) + w;
+      const jv = Math.abs(v * 4 - Math.round(v * 4)) * (N / 4) - w;
+      const joint = Math.max(0, 1 - Math.min(Math.abs(ju), Math.abs(jv)) / Math.max(1, 1.7 * px));
+      const s = stipple(u, v) - 0.5;
+      a += s * 0.016 - joint * 0.05;
+      albedo[y * N + x] = a;
+      height[y * N + x] = s * 0.9 - joint * 1.2;
+    }
+  }
+  // Hairline cracks: a few wandering lines, wrapped round the tile.
+  for (let k = 0; k < 4; k += 1) {
+    let cx = rnd() * N;
+    let cy = rnd() * N;
+    let dir = rnd() * Math.PI * 2;
+    const steps = Math.round((40 + rnd() * 110) * px);
+    for (let i = 0; i < steps; i += 1) {
+      dir += (rnd() - 0.5) * 0.7;
+      cx += Math.cos(dir) * 1.4;
+      cy += Math.sin(dir) * 1.4;
+      const ix = ((Math.round(cx) % N) + N) % N;
+      const iy = ((Math.round(cy) % N) + N) % N;
+      const fade = Math.min(1, i / 12, (steps - i) / 12);
+      albedo[iy * N + ix] -= 0.05 * fade;
+      height[iy * N + ix] -= 0.8 * fade;
+    }
+  }
+  const mapC = document.createElement('canvas');
+  const norC = document.createElement('canvas');
+  mapC.width = mapC.height = norC.width = norC.height = N;
+  const mg = mapC.getContext('2d')!;
+  const ng = norC.getContext('2d')!;
+  const md = mg.createImageData(N, N);
+  const nd = ng.createImageData(N, N);
+  const h = (x: number, y: number) => height[(((y % N) + N) % N) * N + (((x % N) + N) % N)];
+  for (let y = 0; y < N; y += 1) {
+    for (let x = 0; x < N; x += 1) {
+      const i = (y * N + x) * 4;
+      const a = albedo[y * N + x];
+      // Warm off-white paint.
+      md.data[i] = Math.min(255, 240 * a);
+      md.data[i + 1] = Math.min(255, 237 * a);
+      md.data[i + 2] = Math.min(255, 229 * a);
+      md.data[i + 3] = 255;
+      // Tangent-space normal from the relief (the canvas's rows run down, its v up).
+      const dx = (h(x + 1, y) - h(x - 1, y)) * 0.5;
+      const dy = (h(x, y - 1) - h(x, y + 1)) * 0.5;
+      const k = 0.55;
+      const l = Math.hypot(dx * k, dy * k, 1);
+      nd.data[i] = Math.round((-dx * k / l * 0.5 + 0.5) * 255);
+      nd.data[i + 1] = Math.round((-dy * k / l * 0.5 + 0.5) * 255);
+      nd.data[i + 2] = Math.round((1 / l * 0.5 + 0.5) * 255);
+      nd.data[i + 3] = 255;
+    }
+  }
+  mg.putImageData(md, 0, 0);
+  ng.putImageData(nd, 0, 0);
+  const tex = (c: HTMLCanvasElement, srgb: boolean) => {
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  };
+  return { map: tex(mapC, true), normalMap: tex(norC, false) };
 }
 
 function canvasTex(w: number, h: number, draw: (x: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
@@ -448,28 +635,6 @@ function canvasTex(w: number, h: number, draw: (x: CanvasRenderingContext2D) => 
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
-}
-
-function floorTexture(): THREE.CanvasTexture {
-  return canvasTex(128, 128, (x) => {
-    x.fillStyle = '#c9c2b4';
-    x.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 2; i += 1) for (let j = 0; j < 2; j += 1) {
-      x.fillStyle = (i + j) % 2 ? '#c4bdaf' : '#cec7ba';
-      x.fillRect(i * 64 + 1, j * 64 + 1, 62, 62);
-    }
-  });
-}
-
-function tileTexture(): THREE.CanvasTexture {
-  return canvasTex(128, 128, (x) => {
-    x.fillStyle = '#b9bdbd';
-    x.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 4; i += 1) for (let j = 0; j < 4; j += 1) {
-      x.fillStyle = (i * 7 + j * 3) % 5 ? '#eef0ee' : '#e6eae8';
-      x.fillRect(i * 32 + 1, j * 32 + 1, 30, 30);
-    }
-  });
 }
 
 function booksTexture(): THREE.CanvasTexture {

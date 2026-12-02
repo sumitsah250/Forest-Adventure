@@ -38,6 +38,8 @@ export interface BuildingData {
   floorWith?: string[];
   /** Doorways out onto bridges (interior.ts PlanOpts.upperDoors). */
   upperDoors?: { x: number; z: number; floor: number; w?: number }[];
+  /** Where the main door really is (x, z, on or near the wall): the entrance goes there (interior.ts PlanOpts.door). */
+  door?: Pt;
   /** false: no walkable interior (every campus building has one otherwise; buildingOverrides.ts). */
   enterable?: boolean;
   /** What the building is for, when its name doesn't say (interiors/program.ts Use). */
@@ -107,6 +109,7 @@ for (const b of DATA.buildings) {
   if (o.height !== undefined || o.levels !== undefined) b.height = o.height;
   if (o.enterable !== undefined) b.enterable = o.enterable;
   if (o.use) b.use = o.use;
+  if (o.door) b.door = o.door;
 }
 // The "Table Tennis" building is the table itself (its footprint is 1.3 x 2.6 m): an outdoor table.
 for (const b of DATA.buildings) if (/^table tennis$/i.test(b.name ?? '') && Math.abs(polyArea(b.pts)) < 12) b.standIn = 'table-tennis';

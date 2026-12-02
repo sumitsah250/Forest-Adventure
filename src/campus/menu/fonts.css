@@ -1,0 +1,11 @@
+/* Menu faces: Barlow Condensed (Jeremy Tribby) for headings and menu entries, Rajdhani (Indian Type Foundry)
+   for labels and numbers. Both SIL Open Font License 1.1, Latin subsets from Google Fonts (via Fontsource),
+   bundled with the app so they work offline. */
+
+@font-face { font-family: 'Barlow Condensed'; src: url('../../fonts/barlow-condensed-400-latin.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed'; src: url('../../fonts/barlow-condensed-500-latin.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed'; src: url('../../fonts/barlow-condensed-600-latin.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed'; src: url('../../fonts/barlow-condensed-700-latin.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Rajdhani'; src: url('../../fonts/rajdhani-500-latin.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Rajdhani'; src: url('../../fonts/rajdhani-600-latin.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Rajdhani'; src: url('../../fonts/rajdhani-700-latin.woff2') format('woff2'); font-weight: 700; font-display: swap; }

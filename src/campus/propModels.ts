@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { assetUrl, shrinkTexture } from '../render/textures.ts';
 
 export const PROP_IDS = [
@@ -18,10 +19,23 @@ export const PROP_IDS = [
   'clipboard', 'pot_enamel_01', 'planter_pot_clay', 'plastic_monobloc_chair_01', 'round_wooden_table_01', 'metal_trash_can',
   'street_lamp_01', 'flood_lights', 'WetFloorSign_01', 'security_camera_01', 'water_manhole_cover', 'potted_plant_02',
   'portable_welding_cart', 'cardboard_box_01', 'potted_plant_04',
+  // The go-kart race's course (raceTrack.ts), with old_tyre above: barriers closing side roads, oil drums.
+  'concrete_road_barrier', 'Barrel_01',
+  // The game's own vehicles, parked: Kalki's buggy (kart.ts) and the scrambler (bikeModel.ts), in the
+  // Automobile workshops, the car wash and the motorcycle parking.
+  'kalki', 'bike',
 ] as const;
 export type PropId = (typeof PROP_IDS)[number];
 
-type Part = { geometry: THREE.BufferGeometry; material: THREE.Material };
+/** `cast`: false for a small part that throws no shadow worth its draw (see VEHICLES). */
+type Part = { geometry: THREE.BufferGeometry; material: THREE.Material; cast?: boolean };
+
+/**
+ * The vehicles aren't built like the props (their origin is not at their foot, and Kalki is 37 textured parts):
+ * here they are set down on y = 0, centred, the scrambler leaning on its side stand, and only the biggest parts
+ * cast shadows (each part is a draw, again in the shadow map).
+ */
+const VEHICLES: Partial<Record<PropId, { lean: number; casters: number }>> = { kalki: { lean: 0, casters: 8 }, bike: { lean: 0.11, casters: 3 } };
 
 interface PropDef {
   /** The full model. */
@@ -61,10 +75,42 @@ export async function loadProps(maxTex = 512): Promise<void> {
         }
         (/^far/.test(m.name) ? far : parts).push({ geometry: g, material: mat });
       });
+      // A vehicle's parts sharing a material become one (the scrambler: six parts, two materials).
+      if (VEHICLES[id]) {
+        const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+        for (const p of parts) byMat.set(p.material, [...(byMat.get(p.material) ?? []), p.geometry]);
+        const merged: Part[] = [];
+        for (const [material, gs] of byMat) {
+          const g = gs.length > 1 ? mergeGeometries(gs) : gs[0];
+          if (!g) {
+            merged.length = 0;
+            break;
+          }
+          merged.push({ geometry: g, material });
+        }
+        if (merged.length) parts.splice(0, parts.length, ...merged);
+      }
       const box = new THREE.Box3();
       for (const p of parts) {
         p.geometry.computeBoundingBox();
         box.union(p.geometry.boundingBox!);
+      }
+      const veh = VEHICLES[id];
+      if (veh) {
+        const c = box.getCenter(new THREE.Vector3());
+        const m = new THREE.Matrix4().makeRotationZ(veh.lean).multiply(new THREE.Matrix4().makeTranslation(-c.x, -box.min.y, -c.z));
+        box.makeEmpty();
+        for (const p of parts) {
+          p.geometry.applyMatrix4(m);
+          p.geometry.computeBoundingBox();
+          box.union(p.geometry.boundingBox!);
+        }
+        // A lean lifts one side's tyre edge off the ground: set it back down.
+        const lift = box.min.y;
+        for (const p of parts) p.geometry.translate(0, -lift, 0);
+        box.translate(new THREE.Vector3(0, -lift, 0));
+        const big = parts.map((p) => p.geometry.boundingBox!.getSize(new THREE.Vector3()).length()).sort((a, b) => b - a)[veh.casters - 1] ?? 0;
+        for (const p of parts) p.cast = p.geometry.boundingBox!.getSize(new THREE.Vector3()).length() >= big;
       }
       for (const p of [...parts, ...far]) p.geometry.computeBoundingSphere();
       // A part without a light version keeps its full one at a distance too.
@@ -141,7 +187,7 @@ class Batch {
       group.add(im);
       return im;
     };
-    for (const p of def.parts) this.near.push(make(p, shadows, ''));
+    for (const p of def.parts) this.near.push(make(p, shadows && p.cast !== false, ''));
     for (const p of def.far) this.far.push(make(p, false, '-far'));
   }
 

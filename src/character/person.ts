@@ -56,6 +56,8 @@ const ARMS = {
   // Sitting: hands resting on the thighs, and one up in front as they talk.
   lap: handsPair(0.15, 0.66, 0.3, [0.05, -0.35, 1], [-0.8, 0.4, 0.2]),
   talk: handsPair(0.2, 0.93, 0.36, [-0.2, 0.35, 1], [0.3, 1, 0]),
+  // Cheering: both fists up over the head.
+  cheer: handsPair(0.3, 1.92, 0.14, [0.15, 1, 0.15], [0, 0, 1]),
 };
 type ArmPose = keyof typeof ARMS;
 
@@ -102,6 +104,20 @@ export class Person {
   private ground: Ground;
 
   private oneWay = false;
+
+  /** Cheering (a crowd at a race): seconds left, the beat, and what they cheer at. */
+  private cheerT = 0;
+  private cheerPh = 0;
+  private cheerAt = new THREE.Vector3();
+  private cheering = false;
+
+  /** Cheers for `seconds` (fists pumping over the head, a bounce), looking at `at` (a passing racer). */
+  cheer(seconds: number, at: THREE.Vector3): void {
+    if (this.cheerT <= 0) this.cheerPh = Math.random() * 2;
+    this.cheerT = Math.max(this.cheerT, seconds);
+    this.cheerAt.copy(at);
+    this.cheering = true;
+  }
 
   /** Runs to (x, z) at `speed` m/s in a straight line, then stands there. */
   runTo(x: number, z: number, speed: number): void {
@@ -308,9 +324,16 @@ export class Person {
     this.talkK = 0;
   }
 
+  /** Half-rate posing beyond 35 m: time saved up from the skipped frame, and which frame this is. */
+  private halfDt = 0;
+  private halfTick = false;
+
   update(dt: number, camera: THREE.Vector3, player: THREE.Vector3 | null): void {
-    const far = this.pos.distanceToSquared(camera) > 75 * 75;
+    const d2 = this.pos.distanceToSquared(camera);
+    const far = d2 > 75 * 75;
     this.rig.root.visible = !far;
+    // Eyes, teeth and lashes only close up (each is a draw call; past 12 m they are a pixel or two).
+    this.rig.detail?.(d2 < 12 * 12);
     if (this.route && !this.busy && !this.returning) this.walk(dt);
     if (far) {
       // Whatever happened, it is over by the time anyone looks again.
@@ -319,6 +342,18 @@ export class Person {
       return;
     }
     if (dt <= 0) return;
+    // Beyond 35 m a body is posed every other frame, with both frames' time: a walker there moves a pixel or two
+    // between poses, and posing (foot placement, ground probes, the skeleton) is most of what a passer-by costs.
+    if (d2 > 35 * 35) {
+      this.halfDt += dt;
+      this.halfTick = !this.halfTick;
+      if (this.halfTick) return;
+      dt = this.halfDt;
+      this.halfDt = 0;
+    } else if (this.halfDt > 0) {
+      dt += this.halfDt;
+      this.halfDt = 0;
+    }
     if (this.wasFar) {
       // Back in view after walking unseen: the feet were still planted where they were last drawn,
       // metres behind, and the legs stretched back to them for the first steps. Stand afresh.
@@ -390,9 +425,22 @@ export class Person {
     }
     const at = this.drawnPos;
     at.y = this.offset.lengthSq() > 0 ? this.ground.heightAt(at.x, at.z) : this.pos.y;
+    // Cheering (standing still): fists pumping over the head, a bounce at the knees, eyes on the racer.
+    let hands: HandTargets | null = null;
+    let crouch = this.flinch * 0.25;
+    if (this.cheering && !this.route && this.glareT <= 0 && !this.returning) {
+      this.cheerT -= dt;
+      this.cheerPh += dt;
+      const up = Math.min(1, this.cheerPh / 0.25, Math.max(0, this.cheerT) / 0.35);
+      const beat = Math.sin(this.cheerPh * 9);
+      hands = this.arms('hang', 'cheer', up * (0.84 + 0.16 * beat));
+      crouch += Math.max(0, beat) * 0.12 * up;
+      lookAt = this.cheerAt;
+      if (this.cheerT <= 0) this.cheering = false;
+    }
     this.anim.update(dt, {
-      pos: at, vel, facing: this.facing, grounded: true, crouch: this.flinch * 0.25, sprint: false,
-      aimPitch: 0, aimAmount: 0, lookAt, hands: null, pose: 'normal', flinch: this.flinch,
+      pos: at, vel, facing: this.facing, grounded: true, crouch, sprint: false,
+      aimPitch: 0, aimAmount: 0, lookAt, hands, pose: 'normal', flinch: this.flinch,
       torso: this.flinch > 0 ? this.recoil(this.flinch) : null,
     });
   }

@@ -78,6 +78,26 @@ export const PRESETS: Record<Quality, GraphicsPreset> = {
   },
 };
 
+export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
+
+/**
+ * Campus Quest's graphics overrides on top of the preset (Settings → Graphics). An empty object is the
+ * preset as it is; picking a preset clears them. All of them need the game to restart (the world is
+ * built for them).
+ */
+export interface GraphicsCustom {
+  /** Render resolution (the preset's pixelRatio). This one applies live. */
+  renderScale?: number;
+  antialias?: boolean;
+  shadows?: ShadowQuality;
+  /** 'reduced' caps textures at 512 px. */
+  textures?: 'full' | 'reduced';
+  /** Trees, bushes and people (the preset's vegetationDensity). */
+  density?: number;
+  /** The colour grade in tone mapping (post-processing). */
+  grading?: boolean;
+}
+
 export interface Settings {
   quality: Quality;
   mouseSensitivity: number;
@@ -85,27 +105,83 @@ export interface Settings {
   fov: number;
   masterVolume: number;
   showFps: boolean;
+  /** Campus Quest's mix: the menu music, and the game's effects, ambience and vehicle buses (0..1). */
+  musicVolume: number;
+  sfxVolume: number;
+  ambienceVolume: number;
+  vehicleVolume: number;
+  /** Exposure multiplier (0.7..1.3). */
+  brightness: number;
+  /** Frames per second cap (0: the display's rate). */
+  fpsCap: number;
+  /** Gamepad right-stick look speed multiplier. */
+  padLook: number;
+  graphics: GraphicsCustom;
 }
 
 const KEY = 'hollow-creek.settings.v1';
 
-const DEFAULTS: Settings = {
+export const DEFAULTS: Settings = {
   quality: 'medium',
   mouseSensitivity: 1,
   invertY: false,
   fov: 68,
   masterVolume: 0.8,
   showFps: false,
+  musicVolume: 0.7,
+  sfxVolume: 1,
+  ambienceVolume: 1,
+  vehicleVolume: 1,
+  brightness: 1,
+  fpsCap: 0,
+  padLook: 1,
+  graphics: {},
 };
+
+/** Shadow map size and range for each shadow quality (the presets' own pairs). */
+export const SHADOW_LEVELS: Record<Exclude<ShadowQuality, 'off'>, { size: number; range: number }> = {
+  low: { size: PRESETS.low.shadowMapSize, range: PRESETS.low.shadowRange },
+  medium: { size: PRESETS.medium.shadowMapSize, range: PRESETS.medium.shadowRange },
+  high: { size: PRESETS.high.shadowMapSize, range: PRESETS.high.shadowRange },
+};
+
+/** The shadow quality a preset ships with. */
+export function presetShadows(p: GraphicsPreset): ShadowQuality {
+  if (!p.shadows) return 'off';
+  return p.shadowMapSize >= 4096 ? 'high' : p.shadowMapSize >= 2048 ? 'medium' : 'low';
+}
+
+/** The preset for `s.quality` with the player's graphics overrides applied (a copy: PRESETS stay as built). */
+export function resolvePreset(s: Settings): GraphicsPreset {
+  const p: GraphicsPreset = { ...PRESETS[s.quality] };
+  const g = s.graphics ?? {};
+  if (g.renderScale !== undefined) p.pixelRatio = g.renderScale;
+  if (g.antialias !== undefined) p.antialias = g.antialias;
+  if (g.shadows !== undefined) {
+    p.shadows = g.shadows !== 'off';
+    if (g.shadows !== 'off') {
+      p.shadowMapSize = SHADOW_LEVELS[g.shadows].size;
+      p.shadowRange = SHADOW_LEVELS[g.shadows].range;
+    }
+  }
+  if (g.textures !== undefined) p.textureSize = g.textures === 'reduced' ? 512 : 1024;
+  if (g.density !== undefined) p.vegetationDensity = g.density;
+  if (g.grading !== undefined) p.grading = g.grading;
+  return p;
+}
 
 export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) };
+    if (raw) {
+      const s = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) };
+      s.graphics = { ...(s.graphics ?? {}) };
+      return s;
+    }
   } catch {
     // Storage unavailable (private mode); fall back to defaults.
   }
-  return { ...DEFAULTS, quality: detectQuality() };
+  return { ...DEFAULTS, graphics: {}, quality: detectQuality() };
 }
 
 /**

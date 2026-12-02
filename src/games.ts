@@ -114,7 +114,7 @@ export const GAMES: GameEntry[] = [
       'assets/textures/bark_brown_02/',
       'assets/textures/concrete_floor_worn_001/',
       // Roads, paths, walls, roofs and floors (src/campus/world.ts surfaces; decision 57).
-      ...['asphalt_02', 'concrete_pavers', 'painted_concrete', 'plastered_wall_03', 'worn_cracked_plaster', 'yellow_plaster', 'peeling_painted_wall',
+      ...['clean_asphalt', 'concrete_pavers', 'painted_concrete', 'plastered_wall_03', 'worn_cracked_plaster', 'yellow_plaster', 'peeling_painted_wall',
         'white_plaster_rough_01', 'corrugated_iron', 'painted_worn_brick', 'brick_wall_02', 'terrazzo_tiles', 'granite_tile', 'grass_ground',
         'park_dirt', 'stony_dirt_path', 'dry_decay_leaves', 'rusty_corrugated_iron'].map((s) => `assets/textures/${s}/`),
     ],

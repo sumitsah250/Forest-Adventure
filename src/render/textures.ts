@@ -29,12 +29,19 @@ export function loadImage(rel: string): Promise<HTMLImageElement> {
 export interface PbrSet {
   map: THREE.Texture;
   normalMap: THREE.Texture;
+  /** Roughness in the green channel (the campus sets' ARM texture: AO red, roughness green, metalness blue). */
   roughnessMap: THREE.Texture;
+  /** Ambient occlusion (linear, red channel): the campus sets (textureLibrary.ts) have one. */
+  aoMap?: THREE.Texture;
 }
 
 let maxAniso = 4;
 export function setMaxAnisotropy(value: number): void {
   maxAniso = value;
+}
+/** The anisotropy textures are made with (set by the game: min(8, the GPU's maximum)). */
+export function maxAnisotropy(): number {
+  return maxAniso;
 }
 
 /**
@@ -78,7 +85,10 @@ function imageTexture(img: HTMLImageElement, srgb: boolean, repeat: number): THR
 
 const pbrCache = new Map<string, Promise<PbrSet>>();
 
-/** Loads public/assets/textures/<slug>/{diff,nor_gl,rough}.jpg. */
+/**
+ * The forest game's sets: public/assets/textures/<slug>/{diff,nor_gl,rough}.jpg. (Campus Quest's surfaces use
+ * textureLibrary.ts and its <slug>_{diff,nor_gl,arm}.jpg layout.)
+ */
 export function loadPbr(slug: string): Promise<PbrSet> {
   let p = pbrCache.get(slug);
   if (!p) {
@@ -94,17 +104,6 @@ export function loadPbr(slug: string): Promise<PbrSet> {
     pbrCache.set(slug, p);
   }
   return p;
-}
-
-/** Clones a PBR set with its own repeat (textures share the same image). */
-export function pbrWithRepeat(set: PbrSet, rx: number, ry = rx): PbrSet {
-  const c = (t: THREE.Texture) => {
-    const k = t.clone();
-    k.repeat.set(rx, ry);
-    k.needsUpdate = true;
-    return k;
-  };
-  return { map: c(set.map), normalMap: c(set.normalMap), roughnessMap: c(set.roughnessMap) };
 }
 
 function pixels(img: HTMLImageElement | HTMLCanvasElement, size: number): Uint8ClampedArray {

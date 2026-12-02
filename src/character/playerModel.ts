@@ -273,6 +273,63 @@ export function createCharacter(outfit: Outfit): Humanoid {
   return outfit.model ? createModelHumanoid(outfit.model, outfit) : createHumanoid(outfit);
 }
 
+/**
+ * The layer of things drawn only into shadow maps (characters' and signboards' one-draw shadow casters). three.js
+ * tests a shadow caster's layers against the view camera, not the light's, so the shadow pass is wrapped to turn
+ * this layer on for its length only (`shadowOnlyLayer`); the view's draw list is made before it and never has them.
+ */
+export const SHADOW_ONLY_LAYER = 1;
+
+/** Call once per renderer (both games): lets layer SHADOW_ONLY_LAYER into its shadow maps and nowhere else. */
+export function shadowOnlyLayer(renderer: THREE.WebGLRenderer): void {
+  const sm = renderer.shadowMap as THREE.WebGLShadowMap & { render: (lights: THREE.Light[], scene: THREE.Object3D, camera: THREE.Camera) => void };
+  const render = sm.render.bind(sm);
+  sm.render = (lights, scene, camera) => {
+    const had = camera.layers.isEnabled(SHADOW_ONLY_LAYER);
+    camera.layers.enable(SHADOW_ONLY_LAYER);
+    try {
+      render(lights, scene, camera);
+    } finally {
+      if (!had) camera.layers.disable(SHADOW_ONLY_LAYER);
+    }
+  };
+}
+/** A shadow caster is never drawn in colour: any material does. */
+const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false });
+/** Face parts too small to see beyond FAR_DETAIL metres (eyes, teeth, nails, lashes, brows, the mouth). */
+const FACE_PARTS = /eye|teeth|tongue|nail|lash|brow|mouth|tearline|occlusion|cornea/i;
+
+/**
+ * Draw calls, not pixels, are what a character costs: each model is one skinned mesh in 7 to 19 parts (one per
+ * material), and every part was a draw call in the view and another in the shadow map. Per model, made once:
+ *  - `shadow`: the opaque parts in one group, a single draw for the shadow map (hair and lash cards, which
+ *    are alpha-tested, are left out: a few centimetres of hair in a shadow texel tens of centimetres wide);
+ *  - `far`: the part list without the face details, for a character more than a few metres away.
+ */
+const lods = new WeakMap<Template, { shadow: THREE.BufferGeometry; far: THREE.BufferGeometry['groups'] }>();
+function lodsOf(t: Template): { shadow: THREE.BufferGeometry; far: THREE.BufferGeometry['groups'] } {
+  let l = lods.get(t);
+  if (l) return l;
+  const g = t.geometry;
+  const src = g.index!;
+  const idx: number[] = [];
+  for (const grp of g.groups) {
+    const m = t.materials[grp.materialIndex ?? 0] as THREE.MeshStandardMaterial;
+    if (m.alphaTest > 0 || m.transparent) continue;
+    for (let i = grp.start; i < grp.start + grp.count; i += 1) idx.push(src.getX(i));
+  }
+  const shadow = new THREE.BufferGeometry();
+  for (const [k, a] of Object.entries(g.attributes)) if (k === 'position' || k === 'skinIndex' || k === 'skinWeight') shadow.setAttribute(k, a);
+  shadow.setIndex(g.attributes.position.count > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
+  const far = g.groups.filter((grp) => !FACE_PARTS.test(t.materials[grp.materialIndex ?? 0].name));
+  l = { shadow, far };
+  lods.set(t, l);
+  return l;
+}
+
+/** Bounds a posed character stays inside (character space: feet at 0), lying down or arms up included. */
+const CHARACTER_BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2.1);
+
 function createModelHumanoid(id: CharacterModel, outfit: Outfit): Humanoid {
   const t = templates[id];
   if (!t) return createHumanoid(outfit);
@@ -297,16 +354,41 @@ function createModelHumanoid(id: CharacterModel, outfit: Outfit): Humanoid {
     t.order.map((n) => bones[n]),
     t.boneInverses.map((m) => m.clone()),
   );
-  const mesh = new THREE.SkinnedMesh(t.geometry, t.materials);
+  // This character's own view of the model's buffers (shared, uploaded once), so its part list can drop the
+  // face details when it is far without touching anyone else's.
+  const geometry = new THREE.BufferGeometry();
+  for (const [k, a] of Object.entries(t.geometry.attributes)) geometry.setAttribute(k, a);
+  geometry.setIndex(t.geometry.index);
+  for (const grp of t.geometry.groups) geometry.addGroup(grp.start, grp.count, grp.materialIndex);
+  const near = geometry.groups;
+  const lod = lodsOf(t);
+  const mesh = new THREE.SkinnedMesh(geometry, t.materials);
   mesh.add(bones.root);
   mesh.bind(skeleton, new THREE.Matrix4());
-  mesh.castShadow = true;
+  // Its shadow comes from the one-draw caster below.
+  mesh.castShadow = false;
   mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
+  // Culled against fixed bounds (the bind-pose bounds would be computed from every vertex): people behind the
+  // camera were drawn too.
+  mesh.boundingSphere = CHARACTER_BOUNDS.clone();
+  mesh.frustumCulled = true;
   mesh.name = id === 'player' ? 'character-player-model' : `character-model-${id}`;
+  const shadow = new THREE.SkinnedMesh(lod.shadow, SHADOW_ONLY);
+  shadow.bind(skeleton, new THREE.Matrix4());
+  shadow.castShadow = true;
+  shadow.receiveShadow = false;
+  shadow.layers.set(SHADOW_ONLY_LAYER);
+  shadow.boundingSphere = CHARACTER_BOUNDS.clone();
+  shadow.name = `${mesh.name}-shadow`;
   const root = new THREE.Group();
-  root.add(mesh);
-  return { root, mesh, bones, outfit, joints: t.joints };
+  root.add(mesh, shadow);
+  let showFace = true;
+  const detail = (on: boolean) => {
+    if (on === showFace) return;
+    showFace = on;
+    geometry.groups = on ? near : lod.far;
+  };
+  return { root, mesh, bones, outfit, joints: t.joints, detail };
 }
 
 // ------------------------------------------------------------------ clips
@@ -326,6 +408,8 @@ export interface ClipState {
    * speed. Default: Campus Quest's walk 1.9, jog 3.4, sprint 5.8.
    */
   paces?: { walk: number; jog: number; run: number };
+  /** Something to look at (world), e.g. whoever the player is talking to; the head turns to it while standing. */
+  look?: THREE.Vector3 | null;
 }
 
 // Tuning (see docs/PLAYER_ANIMATION.md).
@@ -355,6 +439,15 @@ const IK_REACH = 0.35;
 const IK_RATE = 18;
 /** Where in a gait cycle the right foot lands (the left lands at 0: retarget_player.py cuts every cycle there). */
 const RIGHT_LANDS = 0.5;
+/**
+ * Looking around while standing: after LOOK_AFTER seconds still, the head glances here and there (up to
+ * LOOK_YAW to either side, a little up or down), holding each look LOOK_HOLD seconds, now and then back to
+ * straight ahead. LOOK_RATE is how quickly the head turns (1/s).
+ */
+const LOOK_AFTER = 1.5;
+const LOOK_YAW = THREE.MathUtils.degToRad(70);
+const LOOK_HOLD: [number, number] = [1.1, 3.2];
+const LOOK_RATE = 5;
 
 const smoothstep = (x: number) => {
   const t = THREE.MathUtils.clamp(x, 0, 1);
@@ -414,6 +507,9 @@ export class PlayerClips {
   private ground: ((x: number, z: number, fromY: number) => number) | null;
   private ikL = 0;
   private ikR = 0;
+  /** Looking around: how long the player has stood still, the gaze now and where it is going (radians), and when to look elsewhere. */
+  private stillT = 0;
+  private gaze = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0, next: 0, amount: 0, side: 1 };
   /** Overall blend over the procedural pose (0..1). */
   weight = 0;
   /** A foot landing in a gait clip (for footstep sounds): side (1 left, -1 right) and strength (0..1). */
@@ -627,6 +723,9 @@ export class PlayerClips {
     this.mixer.update(0);
     this.armature.updateMatrixWorld(true);
     this.apply();
+    // Standing still (the idle showing): look around, or at whatever the game points out.
+    this.stillT = s.grounded && v < 0.15 && !this.airborne ? this.stillT + dt : 0;
+    this.lookAround(dt, this.weight * (this.w.idle / sum), s.look ?? null);
     if (this.ground && s.grounded && !this.airborne) this.feetOnGround(dt);
     else {
       this.ikL = THREE.MathUtils.damp(this.ikL, 0, IK_RATE, dt);
@@ -665,6 +764,75 @@ export class PlayerClips {
       }
       bone.quaternion.copy(bw);
       if (parent) bone.quaternion.premultiply(this.qProc.copy(this.world[parent]).invert());
+    }
+    this.rig.root.updateMatrixWorld(true);
+  }
+
+  // ---------------------------------------------------------------- looking around
+
+  private axis = new THREE.Vector3();
+  private qa = new THREE.Quaternion();
+  private qb = new THREE.Quaternion();
+
+  /**
+   * Curious glances while standing: a gaze (yaw, pitch relative to the body) that eases toward a new target
+   * every second or three, spread over the chest (big turns only), the neck and the head, the way a person
+   * turns to look. `weight` is how much the standing idle shows; `look` overrides the random glances.
+   */
+  private lookAround(dt: number, weight: number, look: THREE.Vector3 | null): void {
+    const g = this.gaze;
+    const want = look ? 1 : smoothstep((this.stillT - LOOK_AFTER) / 1.2);
+    g.amount = THREE.MathUtils.damp(g.amount, want * weight, 3, dt);
+    if (look) {
+      // Toward the point, relative to the body (capped to what a neck can do).
+      const head = this.rig.bones.head.getWorldPosition(this.v1);
+      const d = this.v2.copy(look).sub(head);
+      const inv = this.qa.copy(this.rig.root.quaternion).invert();
+      d.applyQuaternion(inv);
+      g.toYaw = THREE.MathUtils.clamp(Math.atan2(d.x, d.z), -LOOK_YAW, LOOK_YAW);
+      g.toPitch = THREE.MathUtils.clamp(Math.atan2(d.y, Math.hypot(d.x, d.z)), -0.5, 0.35);
+    } else if (g.amount > 0.01) {
+      g.next -= dt;
+      if (g.next <= 0) {
+        // Alternate sides mostly, glance back ahead now and then, sometimes down at the ground or up.
+        const r = Math.random();
+        if (r < 0.22) {
+          g.toYaw = (Math.random() - 0.5) * 0.2;
+          g.toPitch = (Math.random() - 0.5) * 0.1;
+        } else {
+          g.side = Math.random() < 0.75 ? -g.side : g.side;
+          g.toYaw = g.side * LOOK_YAW * (0.3 + Math.random() * 0.7);
+          const p = Math.random();
+          g.toPitch = p < 0.18 ? -0.3 - Math.random() * 0.15 : p > 0.88 ? 0.15 + Math.random() * 0.12 : (Math.random() - 0.5) * 0.16;
+        }
+        g.next = LOOK_HOLD[0] + Math.random() * (LOOK_HOLD[1] - LOOK_HOLD[0]);
+      }
+    } else {
+      g.toYaw = 0;
+      g.toPitch = 0;
+      g.next = 0.4;
+    }
+    g.yaw = THREE.MathUtils.damp(g.yaw, g.toYaw, LOOK_RATE, dt);
+    g.pitch = THREE.MathUtils.damp(g.pitch, g.toPitch, LOOK_RATE, dt);
+    const yaw = g.yaw * g.amount;
+    const pitch = g.pitch * g.amount;
+    if (Math.abs(yaw) < 1e-3 && Math.abs(pitch) < 1e-3) return;
+    const b = this.rig.bones;
+    const up = this.axis.set(0, 1, 0);
+    // Chest takes part of a big turn, then the neck and the head share the rest; pitch is neck and head only.
+    const chestYaw = Math.sign(yaw) * Math.max(0, Math.abs(yaw) - 0.5) * 0.45;
+    const rest = yaw - chestYaw;
+    const parts: [BoneName, number, number][] = [['chest', chestYaw, 0], ['neck', rest * 0.4, pitch * 0.4], ['head', rest * 0.6, pitch * 0.6]];
+    for (const [name, y, p] of parts) {
+      if (Math.abs(y) < 1e-4 && Math.abs(p) < 1e-4) continue;
+      const bone = b[name];
+      bone.updateMatrixWorld(true);
+      const world = bone.getWorldQuaternion(this.qb);
+      // Yaw about the world vertical; pitch about the body's own side-to-side axis.
+      const turn = this.qa.setFromAxisAngle(up, y);
+      const side = this.v3.set(1, 0, 0).applyQuaternion(this.rig.root.quaternion).applyAxisAngle(up, y);
+      turn.premultiply(new THREE.Quaternion().setFromAxisAngle(side, -p));
+      this.setWorld(bone, world.premultiply(turn));
     }
     this.rig.root.updateMatrixWorld(true);
   }

@@ -1,17 +1,14 @@
 // Campus Quest interface: HUD (mission, objective, hearts, coins, level, compass, minimap,
 // timer, drone alarm, Kalki speedometer), dialogue, the quiz card, the mission banner and
-// the mission-complete rewards, and the title / pause / missions / garage / map / ending screens.
+// the mission-complete rewards, and the missions / progress / map / ending screens. The main menu,
+// pause, settings, controls, saves, credits and the garage are in ./menu/ (they open through open()).
 
 import { DATA, WORLD_HALF, centroid } from './geo.ts';
 import { shuffled, type Question } from './questions.ts';
 import '../fonts/fonts.css';
-import { installButton } from '../pwa.ts';
-import { isEnabled } from '../games.ts';
 import type { ModalHost } from './minigames.ts';
 import { paintPlan } from './paint.ts';
 import { scanGround } from './scanGround.ts';
-import type { Quality } from '../core/settings.ts';
-import { DEMO_MODE, STORY_BLURB, STORY_CHOICES, STORY_PICK, STORY_VERSION, chooseStory } from './story.ts';
 import { openRadioLog, runDialogue, type DialogueDeps, type PinOptions, type RadioLogEntry } from './dialogue.ts';
 
 const TEST = new URLSearchParams(location.search).has('test');
@@ -34,7 +31,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''):
 
 let titleWasOpened = false;
 /** Whether the title screen has been opened (past "Press any key") in this tab; `set` records that it has. */
-function titleOpened(set = false): boolean {
+export function titleOpened(set = false): boolean {
   if (set) titleWasOpened = true;
   try {
     if (set) sessionStorage.setItem('campus-title-opened', '1');
@@ -213,6 +210,9 @@ export class CampusUI implements ModalHost {
     this.trickEl = el('div', 'cq-trick');
     this.badgeEl = el('div', 'cq-badgepop');
     (this.speedEl.querySelector('.cq-speed__boost') as HTMLElement).after(el('div', 'cq-speed__drift', '<i></i>'));
+    // The dashboard: the engine's revs across the top, brake and throttle pedals either side, the gear.
+    this.speedEl.prepend(el('div', 'cq-speed__rpm', '<i></i>'));
+    this.speedEl.append(el('div', 'cq-speed__ped cq-speed__ped--brake', '<i></i><span>BRK</span>'), el('div', 'cq-speed__ped cq-speed__ped--thr', '<i></i><span>THR</span>'));
     root.append(el('div', 'cq-vignette'), this.linesEl, this.flashEl, this.hitEl, this.hud, this.trickEl, this.bannerEl, this.badgeEl);
     this.setBonus(null);
     this.hud.style.display = 'none';
@@ -244,6 +244,11 @@ export class CampusUI implements ModalHost {
       this.objEl.classList.add('flash');
     }
     this.subEl.textContent = sub;
+  }
+
+  /** The objective on the HUD card now (the pause menu repeats it). */
+  get objectiveText(): string {
+    return this.objEl.textContent ?? '';
   }
 
   setHearts(n: number, max: number): void {
@@ -449,11 +454,29 @@ export class CampusUI implements ModalHost {
     this.trickEl.classList.add('show');
   }
 
-  /** Kalki speedometer (null hides it). */
-  setSpeed(s: { kmh: number; boost: number; boostOn: boolean; boosting: boolean; hint: string; drift?: number; driftLevel?: number } | null): void {
+  /**
+   * Kalki speedometer (null hides it); `dash` adds the dashboard: throttle and brake (0..1), the revs as a share
+   * of the redline, and the gear ("R" in reverse).
+   */
+  setSpeed(s: { kmh: number; boost: number; boostOn: boolean; boosting: boolean; hint: string; drift?: number; driftLevel?: number; dash?: { throttle: number; brake: number; rpm: number; gear: string } } | null): void {
     if (!s) {
       this.speedEl.style.display = 'none';
       return;
+    }
+    const d = s.dash;
+    this.speedEl.classList.toggle('dash', !!d);
+    if (d) {
+      const set = (sel: string, prop: 'width' | 'height', v: number) => ((this.speedEl.querySelector(sel) as HTMLElement).style[prop] = `${Math.round(Math.min(1, Math.max(0, v)) * 100)}%`);
+      set('.cq-speed__rpm i', 'width', d.rpm);
+      set('.cq-speed__ped--thr i', 'height', d.throttle);
+      set('.cq-speed__ped--brake i', 'height', d.brake);
+      this.speedEl.classList.toggle('redline', d.rpm > 0.9);
+      const u = this.speedEl.querySelector('.cq-speed__u') as HTMLElement;
+      const label = `km/h · ${d.gear}`;
+      if (u.textContent !== label) u.textContent = label;
+    } else {
+      const u = this.speedEl.querySelector('.cq-speed__u') as HTMLElement;
+      if (u.textContent !== 'km/h') u.textContent = 'km/h';
     }
     const dr = this.speedEl.querySelector('.cq-speed__drift') as HTMLElement;
     const lvl = s.driftLevel ?? 0;
@@ -534,6 +557,13 @@ export class CampusUI implements ModalHost {
 
   private miniChecks = 0;
 
+  /** While racing: the course (world points) and every buggy (its colour; `me` is the player, drawn as the arrow). */
+  private miniRace: { route: [number, number][]; racers: { x: number; z: number; colour: string; me: boolean }[] } | null = null;
+
+  setMiniRace(r: { route: [number, number][]; racers: { x: number; z: number; colour: string; me: boolean }[] } | null): void {
+    this.miniRace = r;
+  }
+
   private drawMini(px: number, pz: number, heading: number, target: NavTarget | null, extra: NavTarget[], shards: { x: number; z: number }[], kart: { x: number; z: number } | null): void {
     // Every couple of seconds: the plan is painted opaque edge to edge, so a see-through pixel means the
     // browser threw it away (a GPU reset); paint it again rather than show a blank minimap all game.
@@ -588,6 +618,31 @@ export class CampusUI implements ModalHost {
       c.strokeStyle = '#1b1d18';
       c.stroke();
     };
+    // The race: the course as a band (dark under bright, so it reads over the plan), the other buggies on it.
+    const race = this.miniRace;
+    if (race) {
+      const lim2 = (S / 2 + 30) ** 2;
+      for (const [w, col] of [[7, 'rgba(20,22,18,0.55)'], [3.5, '#ffd23f']] as const) {
+        c.beginPath();
+        let on = false;
+        for (const [x, z] of race.route) {
+          const [sx, sy] = toScreen(x, z);
+          if ((sx - S / 2) ** 2 + (sy - S / 2) ** 2 > lim2) {
+            on = false;
+            continue;
+          }
+          if (on) c.lineTo(sx, sy);
+          else c.moveTo(sx, sy);
+          on = true;
+        }
+        c.lineWidth = w;
+        c.lineJoin = 'round';
+        c.lineCap = 'round';
+        c.strokeStyle = col;
+        c.stroke();
+      }
+      for (const r of race.racers) if (!r.me) marker(r, r.colour, 6);
+    }
     for (const s of shards) marker(s, '#38e1ff', 4, false);
     if (kart) marker(kart, '#c8202e', 5);
     for (const e of extra) marker(e, e.danger ? '#ff3b3b' : '#e9a23b', e.danger ? 4 : 5);
@@ -876,163 +931,6 @@ export class CampusUI implements ModalHost {
     });
   }
 
-  // ------------------------------------------------------------ screens
-
-  title(o: {
-    continueLabel: string | null;
-    onContinue: () => void;
-    onNew: () => void;
-    onMissions: () => void;
-    onGarage: (() => void) | null;
-    onProgress: () => void;
-    profileLine: string;
-    daily: string | null;
-    goals: { text: string; progress: number; target: number; done: boolean }[];
-    badges: string;
-    /** Story 2: who is playing, and a way to change it. */
-    player?: { line: string; onEdit: () => void } | null;
-    /** Extra menu entries (label, small text, action), shown after the main ones. */
-    extra?: { label: string; small: string; run: () => void }[];
-    graphics?: GraphicsPick;
-  }): void {
-    const ov = this.open('cq-overlay--title');
-    // Once per visit the title opens like a film (the bars part over the campus) and waits for a key or a tap;
-    // after that (back from a menu, or the reload after picking a story) the menu is open straight away.
-    const splash = !titleOpened() && !DEMO_MODE && !new URLSearchParams(location.search).has('test');
-    ov.classList.add(splash ? 'is-splash' : 'is-open');
-    const touch = document.body.classList.contains('is-touch');
-    ov.innerHTML = `
-      ${splash ? '<div class="cq-shutter cq-shutter--top"></div><div class="cq-shutter cq-shutter--bottom"></div>' : ''}
-      <header class="cq-lbar cq-lbar--top">
-        <span class="cq-lbar__studio">Sumix Developers presents</span>
-        ${o.profileLine ? `<span class="cq-lbar__profile">${o.profileLine}</span>` : ''}
-      </header>
-      <footer class="cq-lbar cq-lbar--bottom">
-        <span class="cq-lbar__start">${touch ? 'Tap to start' : 'Press any key to start'}</span>
-        <span class="cq-lbar__credit">Campus map © OpenStreetMap contributors (ODbL) · Footprints © Microsoft (ODbL) · Elevation: SRTM · The story is fictional; campus officials appear by name as a tribute, in friendly roles only, and the campus has not endorsed this fan game</span>
-      </footer>`;
-    const box = el('div', 'cq-lobby');
-    const brand = el('div', 'cq-lobby__brand', `
-      <h1 class="cq-lobby__name">Campus Quest</h1>
-      <div class="cq-lobby__story">${esc(STORY_CHOICES.find((c) => c.v === STORY_VERSION)?.name ?? '')}</div>
-      <div class="cq-lobby__place">IOE Pashchimanchal Campus, Lamachaur, Pokhara</div>
-      <p class="cq-lobby__blurb cq-lobby__more">${STORY_BLURB}</p>
-      ${o.daily ? `<div class="cq-daily cq-lobby__more">${o.daily}</div>` : ''}
-      ${o.goals.length ? `<div class="cq-goals cq-goals--mini cq-lobby__more"><b>Today</b>${o.goals.map((g) => `<span class="${g.done ? 'done' : ''}">${g.done ? '✓' : `${g.progress}/${g.target}`} ${esc(g.text)}</span>`).join('')}</div>` : ''}`);
-    // Choose your story: both are playable; picking the other one reloads into it.
-    if (!DEMO_MODE) {
-      const pick = el('div', 'cq-stories cq-lobby__more');
-      pick.setAttribute('role', 'radiogroup');
-      pick.setAttribute('aria-label', STORY_PICK);
-      pick.append(el('div', 'cq-stories__label', esc(STORY_PICK)));
-      const row = el('div', 'cq-stories__row');
-      for (const c of STORY_CHOICES) {
-        const on = c.v === STORY_VERSION;
-        const b = el('button', `cq-story${on ? ' on' : ''}`, `<span class="cq-story__art" style="background-image: url('${c.art}')"></span><span class="cq-story__body"><b>${esc(c.name)}</b><small>${esc(c.tag)}</small><em>${on ? 'Now playing' : 'Play this story'}</em></span>`);
-        b.setAttribute('role', 'radio');
-        b.setAttribute('aria-checked', String(on));
-        if (!on) b.onclick = () => chooseStory(c.v);
-        row.append(b);
-      }
-      pick.append(row);
-      brand.append(pick);
-    }
-    const side = el('div', 'cq-lobby__side cq-lobby__more');
-    const menu = el('div', 'cq-menu');
-    if (o.continueLabel) {
-      const c = el('button', 'cq-btn cq-btn--primary', `Continue <small>${esc(o.continueLabel)}</small>`);
-      c.onclick = o.onContinue;
-      menu.append(c);
-    }
-    const s = el('button', `cq-btn ${o.continueLabel ? '' : 'cq-btn--primary'}`, o.continueLabel ? 'Restart story' : 'Start the story');
-    s.onclick = o.onNew;
-    menu.append(s);
-    const m = el('button', 'cq-btn', 'Missions <small>replay for ★★★</small>');
-    m.onclick = o.onMissions;
-    menu.append(m);
-    if (o.onGarage) {
-      const g = el('button', 'cq-btn', 'Garage <small>Kalki</small>');
-      g.onclick = o.onGarage;
-      menu.append(g);
-    }
-    const pr = el('button', 'cq-btn', `Goals &amp; badges <small>${esc(o.badges)}</small>`);
-    pr.onclick = o.onProgress;
-    menu.append(pr);
-    for (const x of o.extra ?? []) {
-      const b = el('button', 'cq-btn', `${esc(x.label)} <small>${esc(x.small)}</small>`);
-      b.onclick = x.run;
-      menu.append(b);
-    }
-    if (o.player) {
-      const p = el('button', 'cq-btn cq-btn--player');
-      p.textContent = o.player.line;
-      p.onclick = o.player.onEdit;
-      menu.prepend(p);
-    }
-    const controls = el('button', 'cq-btn', 'Controls');
-    controls.onclick = () => box.querySelector('.cq-controls')?.classList.toggle('show');
-    menu.append(controls);
-    const back = el('a', 'cq-btn', 'Play Poacher Panic (forest)');
-    back.href = './forest.html';
-    if (isEnabled('forest')) menu.append(back);
-    menu.append(installButton('cq-btn'));
-    // The entries come in one after another as the menu opens.
-    [...menu.children].forEach((b, i) => (b as HTMLElement).style.setProperty('--i', String(i)));
-    side.append(menu);
-    if (o.graphics) side.append(graphicsPicker(o.graphics));
-    side.append(el('div', 'cq-controls', CONTROLS));
-    box.append(brand, side);
-    (ov.querySelector('.cq-lbar--bottom') as HTMLElement).before(box);
-
-    if (splash) {
-      const start = (byKey: boolean) => {
-        if (!ov.classList.contains('is-splash')) return;
-        titleOpened(true);
-        ov.classList.replace('is-splash', 'is-open');
-        this.keyHandler = null;
-        // From the keyboard, the next key goes straight to the first entry (Continue or Start).
-        if (byKey) (menu.querySelector('.cq-btn--primary') as HTMLElement | null)?.focus({ preventScroll: true });
-      };
-      ov.addEventListener('click', () => start(false));
-      this.keyHandler = (e) => {
-        if (e.repeat || e.key === 'Tab' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
-        e.preventDefault();
-        start(true);
-      };
-    }
-  }
-
-  pause(o: { onResume: () => void; onMap: () => void; onRestart: (() => void) | null; onMissions: () => void; onGarage: (() => void) | null; onProgress: () => void; onRadioLog: () => void; onBoard?: (() => void) | null; boardLabel?: string; onMinis?: (() => void) | null; minisLabel?: string; onTitle: () => void; graphics?: GraphicsPick }): void {
-    const ov = this.open('cq-overlay--pause');
-    const box = el('div', 'cq-title cq-title--small', '<div class="cq-title__name">PAUSED</div>');
-    const menu = el('div', 'cq-menu');
-    const items: [string, (() => void) | null, string][] = [
-      ['Resume', o.onResume, 'cq-btn--primary'],
-      ['Campus map', o.onMap, ''],
-      ['Garage', o.onGarage, ''],
-      ['Missions', o.onMissions, ''],
-      [o.boardLabel ?? '', o.onBoard ?? null, ''],
-      [o.minisLabel ?? '', o.onMinis ?? null, ''],
-      ['Goals & badges', o.onProgress, ''],
-      ['Radio log', o.onRadioLog, ''],
-      ['Restart this mission', o.onRestart, ''],
-      ['Quit to title', o.onTitle, ''],
-    ];
-    for (const [label, fn, cls] of items) {
-      if (!fn) continue;
-      const b = el('button', `cq-btn ${cls}`, label);
-      b.onclick = fn;
-      menu.append(b);
-    }
-    box.append(menu);
-    if (o.graphics) box.append(graphicsPicker(o.graphics));
-    box.append(el('div', 'cq-controls show', CONTROLS));
-    ov.append(box);
-    this.keyHandler = (e) => {
-      if (e.code === 'KeyM') o.onMap();
-    };
-  }
-
   /** All missions with stars and best times; done ones replay, the next one plays. */
   missions(list: MissionCard[], o: { onPick: (i: number) => void; onClose: () => void; totalStars: string }): void {
     const ov = this.open('cq-overlay--pause');
@@ -1081,52 +979,6 @@ export class CampusUI implements ModalHost {
     ov.append(box);
     this.keyHandler = (e) => {
       if (e.code === 'Escape') onClose();
-    };
-  }
-
-  /** Kalki's garage: upgrades and paint jobs, re-rendered after every purchase. */
-  garage(o: { state: () => GarageState; onUpgrade: (k: 'engine' | 'grip' | 'boost') => void; onPaint: (id: string) => void; onClose: () => void }): void {
-    const ov = this.open('cq-overlay--pause');
-    const box = el('div', 'cq-panel cq-garage');
-    const render = () => {
-      const s = o.state();
-      box.innerHTML = '';
-      box.append(el('div', 'cq-panel__head', `<h2>Kalki's Garage</h2><span class="cq-coins big"><b>◈</b> ${s.coins.toLocaleString()}</span>`));
-      const ups = el('div', 'cq-upgrades');
-      for (const u of s.upgrades) {
-        const row = el('div', 'cq-up');
-        const pips = Array.from({ length: u.max }, (_, i) => `<i class="${i < u.level ? 'on' : ''}"></i>`).join('');
-        row.innerHTML = `<div class="cq-up__n">${esc(u.name)}</div><div class="cq-up__p">${pips}</div>`;
-        const b = el('button', 'cq-btn', u.locked ? esc(u.locked) : u.cost === null ? 'MAX' : `Upgrade · ${u.cost}◈`);
-        b.disabled = !!u.locked || u.cost === null || u.cost > s.coins;
-        b.onclick = () => {
-          o.onUpgrade(u.key);
-          this.onSound?.('pickup');
-          render();
-        };
-        row.append(b);
-        ups.append(row);
-      }
-      box.append(el('h3', '', 'Upgrades'), ups, el('h3', '', 'Paint'));
-      const paints = el('div', 'cq-paints');
-      for (const p of s.paints) {
-        const b = el('button', `cq-paint ${p.current ? 'current' : ''}`, `<i style="background:linear-gradient(135deg, ${p.body} 60%, ${p.trim} 60%)"></i><span>${esc(p.name)}</span><small>${p.current ? 'Fitted' : p.owned ? 'Fit' : p.locked ? esc(p.locked) : `${p.price}◈`}</small>`);
-        b.disabled = !p.owned && (!!p.locked || p.price > s.coins);
-        b.onclick = () => {
-          o.onPaint(p.id);
-          this.onSound?.('click');
-          render();
-        };
-        paints.append(b);
-      }
-      const close = el('button', 'cq-btn cq-btn--primary', 'Done <kbd>Esc</kbd>');
-      close.onclick = o.onClose;
-      box.append(paints, close);
-    };
-    render();
-    ov.append(box);
-    this.keyHandler = (e) => {
-      if (e.code === 'Escape' || e.code === 'KeyG') o.onClose();
     };
   }
 
@@ -1403,22 +1255,6 @@ export class CampusUI implements ModalHost {
   }
 }
 
-const CONTROLS = `
-  <table>
-    <tr><td><kbd>W A S D</kbd></td><td>Walk / drive (relative to the camera)</td></tr>
-    <tr><td><kbd>Mouse</kbd></td><td>Look around</td></tr>
-    <tr><td><kbd>Shift</kbd></td><td>Run · Kalki boost</td></tr>
-    <tr><td><kbd>Space</kbd></td><td>Jump · Kalki: hold while turning to drift, let go for a mini-turbo</td></tr>
-    <tr><td><kbd>E</kbd></td><td>Talk / use / pick up / get in and out of Kalki</td></tr>
-    <tr><td><kbd>K</kbd></td><td>Call Kalki to you</td></tr>
-    <tr><td><kbd>Left click</kbd> · <kbd>F</kbd></td><td>Swing your T-scale: tap for a three-hit combo, keep holding to charge a spin, in the air to smash down. Hit a diving drone to knock it out</td></tr>
-    <tr><td><kbd>1</kbd>–<kbd>6</kbd></td><td>Answer / pick in puzzles (or click)</td></tr>
-    <tr><td><kbd>M</kbd> · <kbd>G</kbd></td><td>Campus map · Garage</td></tr>
-    <tr><td><kbd>Hold R</kbd></td><td>Flip Kalki back onto its wheels</td></tr>
-    <tr><td><kbd>Esc</kbd></td><td>Pause</td></tr>
-    <tr><td><kbd>Gamepad</kbd></td><td>Left stick walk (press it to run) · right stick look · <kbd>A</kbd> jump · <kbd>X</kbd> talk / use · <kbd>RT</kbd> swing · <kbd>Y</kbd> map · <kbd>Menu</kbd> pause · in Kalki <kbd>RT</kbd> / <kbd>LT</kbd> drive and brake. In menus the D-pad picks, <kbd>A</kbd> presses, <kbd>B</kbd> goes back</td></tr>
-  </table>`;
-
 function confetti(n = 90): HTMLDivElement {
   const c = el('div', 'cq-confetti');
   const colours = ['#dc143c', '#003893', '#f2c84b', '#ffffff', '#3fa34d', '#38e1ff'];
@@ -1434,33 +1270,3 @@ function confetti(n = 90): HTMLDivElement {
   return c;
 }
 
-/** The graphics level and what picking another one does (main.ts saves it and reloads). */
-export interface GraphicsPick {
-  current: Quality;
-  onPick: (q: Quality) => void;
-}
-
-const GRAPHICS: { q: Quality; name: string; tag: string }[] = [
-  { q: 'low', name: 'Low', tag: 'Smoothest' },
-  { q: 'medium', name: 'Medium', tag: 'Balanced' },
-  { q: 'high', name: 'High', tag: 'Best looking' },
-];
-
-/** Low / Medium / High, in the story picker's style. Picking another level reloads the game. */
-function graphicsPicker(g: GraphicsPick): HTMLElement {
-  const pick = el('div', 'cq-story-pick cq-gfx-pick');
-  pick.setAttribute('role', 'radiogroup');
-  pick.setAttribute('aria-label', 'Graphics');
-  pick.append(el('div', 'cq-story-pick__label', 'Graphics · lower it if the game lags'));
-  const row = el('div', 'cq-story-pick__row');
-  for (const o of GRAPHICS) {
-    const on = o.q === g.current;
-    const b = el('button', `cq-story-pick__opt${on ? ' on' : ''}`, `<b>${o.name}</b><small>${o.tag}</small>`);
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(on));
-    if (!on) b.onclick = () => g.onPick(o.q);
-    row.append(b);
-  }
-  pick.append(row);
-  return pick;
-}

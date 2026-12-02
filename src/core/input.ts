@@ -47,6 +47,11 @@ const BINDINGS: Record<Action, string[]> = {
   weapon8: ['Digit8'],
 };
 
+/** The key codes an action is bound to (a copy; read by the controls screen, so it always shows the real bindings). */
+export function keysFor(action: Action): string[] {
+  return [...BINDINGS[action]];
+}
+
 export class Input {
   private down = new Set<string>();
   private pressedNow = new Set<string>();

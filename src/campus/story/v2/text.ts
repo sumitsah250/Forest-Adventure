@@ -591,6 +591,12 @@ export const T = {
       'So you are the student who kept our campus safe tonight. Thank you.',
       'On behalf of everyone here: you are the Hero of WRC.',
     ],
+    ashaRace: [
+      'One more thing, hero. The Automobile Club\'s go-kart race opens the fest, and they kept a kart for you.',
+      'Sign up at their desk by the start line, on the main road by the fountain. Two laps of the whole campus!',
+      'Raju says he will win. Prove him wrong!',
+    ],
+    raceObj: 'Sign up for the go-kart race at the desk by the fountain',
     mitra: ['The fest is open. Try the chiya.'],
     c10Mitra: 'Good morning, WRC. Gates opening.',
     c10Kicker: '7:00 AM',

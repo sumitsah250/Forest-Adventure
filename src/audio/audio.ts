@@ -140,7 +140,20 @@ export class AudioEngine implements SfxApi {
     this.ducked = on;
     const t = this.ctx.currentTime;
     this.veh.gain.setTargetAtTime((on ? 0.08 : 1) * this.vehLevel, t, on ? 0.15 : 0.4);
-    this.amb.gain.setTargetAtTime(on ? 0.45 : 0.9, t, on ? 0.2 : 0.6);
+    this.amb.gain.setTargetAtTime((on ? 0.45 : 0.9) * this.ambLevel, t, on ? 0.2 : 0.6);
+  }
+
+  /** The player's mix (Campus Quest's audio settings): effects and ambience levels, 0..1 (1 as built). */
+  private ambLevel = 1;
+  setMix(sfx: number, amb: number): void {
+    const t = this.ctx.currentTime;
+    this.ambLevel = amb;
+    this.sfx.gain.cancelScheduledValues(t);
+    this.sfx.gain.value = sfx;
+    this.reverbSend.gain.cancelScheduledValues(t);
+    this.reverbSend.gain.value = 0.35 * sfx;
+    this.amb.gain.cancelScheduledValues(t);
+    this.amb.gain.value = (this.ducked ? 0.45 : 0.9) * amb;
   }
 
   suspend(on: boolean): void {
@@ -925,6 +938,36 @@ export class AudioEngine implements SfxApi {
         this.burst(out, t + 0.01, { buf: this.pink, type: 'bandpass', freq: 900, q: 0.7, dur: 0.1, vol: 0.22 });
         for (let i = 0; i < 4; i += 1) this.burst(out, t + 0.08 + i * 0.07 + Math.random() * 0.03, { buf: this.pink, type: 'bandpass', freq: 1800 + Math.random() * 1400, q: 1.2, dur: 0.07, vol: 0.12 - i * 0.02 });
         break;
+      case 'airHorn': {
+        // A stadium air horn (a lap done at the go-kart race): two blasts of a brassy chord, the second longer.
+        out.connect(this.reverbSend);
+        for (const [d, len] of [[0, 0.32], [0.42, 0.9]] as const) {
+          for (const [f, v] of [[349, 0.07], [440, 0.06], [523, 0.045], [698, 0.02]] as const) this.tone(out, t + d, f * 1.004, f, len, v, 'sawtooth');
+          this.burst(out, t + d, { buf: this.pink, type: 'bandpass', freq: 900, q: 1.2, dur: len, vol: 0.12, attack: 0.02 });
+        }
+        break;
+      }
+      case 'horn':
+        // A buggy's horn: two short honks of a pair of tones a third apart.
+        for (const d of [0, 0.2]) {
+          this.tone(out, t + d, 415, 415, 0.14, 0.09, 'square');
+          this.tone(out, t + d, 523, 523, 0.14, 0.07, 'square');
+        }
+        break;
+      case 'crash': {
+        // Two buggies colliding hard: a deep crunch of the frames, sheet metal folding, bits of plastic and
+        // glass skittering away.
+        out.connect(this.reverbSend);
+        this.tone(out, t, 95, 38, 0.45, 0.7);
+        this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 600, dur: 0.5, vol: 0.95, attack: 0.003 });
+        this.burst(out, t, { type: 'bandpass', freq: 1300, q: 1.5, dur: 0.35, vol: 0.45 });
+        for (let i = 0; i < 4; i += 1) {
+          const f = 380 + Math.random() * 500;
+          this.tone(out, t + 0.02 + i * 0.05, f, f * 0.82, 0.22, 0.05, 'sawtooth');
+        }
+        for (let i = 0; i < 12; i += 1) this.burst(out, t + 0.08 + Math.random() * 0.55, { type: 'bandpass', freq: 2600 + Math.random() * 3000, q: 4, dur: 0.035, vol: 0.12 + Math.random() * 0.1 });
+        break;
+      }
       case 'carBump':
         // Kalki's nose into a person: a padded thud through the frame and a rattle of the body panels.
         this.tone(out, t, 130, 70, 0.16, 0.55);
