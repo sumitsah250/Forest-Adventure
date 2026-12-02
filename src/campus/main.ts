@@ -1783,7 +1783,7 @@ async function boot(): Promise<void> {
         const side = Math.sign(rx * -vz + rz * vx) || 1;
         p.knockDown(vx + -vz * side * 0.45, vz + vx * side * 0.45, sp, 'vehicle', kp.x, kp.z);
         barks.say(p.drawnPos, pickLine(OOF));
-        audio.play('carBump', at, Math.min(1.3, 0.6 + sp * 0.05));
+        audio.play('carBump', at, Math.min(0.7, 0.3 + sp * 0.025));
         bumped = true;
         continue;
       }
@@ -1825,7 +1825,7 @@ async function boot(): Promise<void> {
     const fb = kart.vehicle.phys.basis();
     const dir = kartVPre.lengthSq() > 0.5 ? crashDir.copy(kartVPre).setY(0).normalize() : crashDir.set(fb.fx, 0, fb.fz);
     crashAt.copy(kart.position).addScaledVector(dir, 1.5).setY(kart.position.y + 0.25);
-    audio.playSample('crash', crashAt, { gain: 0.5 + c * 0.9, ref: 4, rolloff: 1, room: 0.2, echo: 0.15 * c });
+    audio.playSample('crash', crashAt, { gain: 0.2 + c * 0.4, ref: 3, rolloff: 1.2, room: 0.08, echo: 0.05 * c });
     const n = Math.round(10 + c * 40);
     for (let i = 0; i < n; i += 1) {
       const back = -1.5 - Math.random() * 3;
@@ -1847,14 +1847,16 @@ async function boot(): Promise<void> {
   /** Once a frame: the crash cooldown, and smoke from a battered engine. */
   const kartAfterCrash = (dt: number) => {
     crashCool = Math.max(0, crashCool - dt);
-    kartDamage = Math.max(0, kartDamage - dt * (mode === 'kart' ? 0.012 : 0.004));
+    // The damage wears off in half a minute or so: the smoke thins (smaller, paler, further apart) and stops.
+    kartDamage = Math.max(0, kartDamage - dt * 0.1);
     if (kartDamage < 1.2) return;
+    const heavy = THREE.MathUtils.clamp((kartDamage - 1.2) / 1.5, 0, 1);
     smokeT -= dt;
     if (smokeT > 0) return;
-    smokeT = 0.14 + Math.random() * 0.1;
+    smokeT = 0.14 + (1 - heavy) * 0.45 + Math.random() * 0.1;
     const b = kart.vehicle.phys.basis();
     crashAt.copy(kart.position).addScaledVector(sv.set(b.fx, 0, b.fz), -0.9).setY(kart.position.y + 0.7);
-    explosions.puff(crashAt, 1.1 + Math.random() * 0.7, THREE.MathUtils.clamp((kartDamage - 1) / 1.6, 0, 1));
+    explosions.puff(crashAt, (0.6 + heavy * 0.6) * (1 + Math.random() * 0.5), heavy);
   };
 
   const toTitle = () => {
@@ -2720,7 +2722,7 @@ async function boot(): Promise<void> {
         if (race.active && race.contact(e.collider1(), e.collider2(), f)) return;
         if (f > 2500) {
           const k = Math.min(1, f / 15000);
-          audio.impact(k, kart.position);
+          audio.impact(k * 0.45, kart.position);
           kart.vehicle.shake = Math.max(kart.vehicle.shake, k);
           kartCrash(k);
         }
