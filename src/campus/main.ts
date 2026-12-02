@@ -20,7 +20,7 @@ import type { TerrainData } from '../world/terrain.ts';
 import { DATA, GATE, GATE_SITE, WORLD_HALF, centroid, pointInPoly } from './geo.ts';
 import { CampusGround, CLS } from './ground.ts';
 import { buildCampus } from './world.ts';
-import { crowd, populate, Person } from './people.ts';
+import { PROBE, crowd, populate, Person } from './people.ts';
 import { GATE_ROAD } from './story/routes.ts';
 import { openShareCard } from './share.ts';
 import { decide, offerSkip, runMini, runPuzzle } from './minigames.ts';
@@ -965,6 +965,25 @@ async function boot(): Promise<void> {
   const UP_SHOT = ['Are you out of your mind?!', 'Somebody call the police!', "Aama... I can't feel my arm!", 'Stay away from me!', 'Help! Help!'];
   Person.onUp = (p, cause) => barks.say(p.drawnPos, pickLine(cause === 'vehicle' ? UP_KART : cause === 'shot' ? UP_SHOT : UP_SCALE));
   Person.onDodge = (p) => barks.say(p.drawnPos, pickLine(DODGE));
+  // Knocked down, people go limp (character/ragdoll.ts): the ground, and walls, steps and Kalki through Rapier's
+  // point projection (the terrain left out: the ground height covers it, exactly and for less).
+  const limpFilter = groups(PROBE, GROUP.STATIC | GROUP.VEHICLE);
+  const limpN = new THREE.Vector3();
+  Person.ragdolls = {
+    heightAt: (x, z) => ground.standAt(x, z),
+    collide: (p, r) => {
+      const hit = physics.world.projectPoint(p, false, undefined, limpFilter, physics.terrainCollider);
+      if (!hit) return false;
+      limpN.set(p.x - hit.point.x, p.y - hit.point.y, p.z - hit.point.z);
+      const d = limpN.length();
+      if (!hit.isInside && d >= r) return false;
+      if (d < 1e-6) return false;
+      // Inside: out through the nearest face; just touching: back to the radius.
+      limpN.multiplyScalar((hit.isInside ? -1 : 1) / d);
+      p.set(hit.point.x + limpN.x * r, hit.point.y + limpN.y * r, hit.point.z + limpN.z * r);
+      return true;
+    },
+  };
 
   // ------------------------------------------------------------------ the go-kart race (race.ts)
   race = new Race({
@@ -1186,7 +1205,7 @@ async function boot(): Promise<void> {
   const shotDir = new THREE.Vector3();
   const onPersonShot = (p: Person, hit: ShotHit, def: WeaponDef) => {
     shotDir.set(hit.point.x - player.position.x, 0, hit.point.z - player.position.z).normalize();
-    p.knockDown(shotDir.x, shotDir.z, 2.5 + def.damage / 25, 'shot', player.position.x, player.position.z);
+    p.knockDown(shotDir.x, shotDir.z, 2.5 + def.damage / 25, 'shot', player.position.x, player.position.z, hit.point);
     barks.say(p.drawnPos, pickLine(SHOT_OOF));
     // The rifle's hit lands in a beat of slow motion.
     if (def.id === 'mosin') slowmo(0.35);

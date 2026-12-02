@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import type { Humanoid, Outfit } from './humanoid.ts';
 import { createCharacter } from './playerModel.ts';
 import { Animator, type HandTargets } from './animator.ts';
+import { Ragdoll, type RagdollHost } from './ragdoll.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
 import { range } from '../world/rng.ts';
 
@@ -41,6 +42,8 @@ const DODGE_DIST = 1.9;
 const BACK_SPEED = 1.25;
 
 const ZERO = new THREE.Vector3();
+const _dv = new THREE.Vector3();
+const _bq = new THREE.Quaternion();
 
 /** A pair of wrist targets (character space: +X left, +Z forward, origin at the feet). */
 function handsPair(lx: number, y: number, z: number, dir: [number, number, number], thumb: [number, number, number]): [THREE.Vector3, THREE.Vector3, THREE.Vector3] {
@@ -85,6 +88,20 @@ export class Person {
   static onLand: ((p: Person, at: THREE.Vector3, cause: DownCause, force: number) => void) | null = null;
   static onUp: ((p: Person, cause: DownCause) => void) | null = null;
   static onDodge: ((p: Person) => void) | null = null;
+  /**
+   * Where ragdolls live (Campus Quest sets it): with it, someone knocked down goes limp and falls as a body would
+   * (ragdoll.ts) before getting up; without it (or with too many down at once) the drawn fall stands in.
+   */
+  static ragdolls: RagdollHost | null = null;
+  private static live = 0;
+  private static readonly MAX_RAGDOLLS = 8;
+  private rd: Ragdoll | null = null;
+  /** 1 lying on the back, -1 face down (the get-up tips the other way). */
+  private tiltSign = 1;
+  /** The last ragdoll pose, blended out into the get-up. */
+  private blendFrom: { q: THREE.Quaternion[]; hips: THREE.Vector3 } | null = null;
+  private blendT = 1;
+  private bones: THREE.Bone[] = [];
 
   constructor(scene: THREE.Scene, outfit: Outfit, ground: Ground, physics: PhysicsWorld, x: number, z: number, facing: number, name = '') {
     this.rig = createCharacter(outfit);
@@ -293,7 +310,14 @@ export class Person {
    * Knocked off their feet, going over along (dx, dz) (unit, level) at `speed` m/s: further the
    * faster, and off the ground past ~4 m/s (a vehicle). They face where it came from as they go.
    */
-  knockDown(dx: number, dz: number, speed: number, cause: DownCause, fromX?: number, fromZ?: number): void {
+  knockDown(dx: number, dz: number, speed: number, cause: DownCause, fromX?: number, fromZ?: number, hitAt?: THREE.Vector3): void {
+    if (this.rd && !this.rd.settled) {
+      // Already limp: the new blow just moves the body.
+      const l = Math.hypot(dx, dz) || 1;
+      if (hitAt) this.rd.push(hitAt, _dv.set(dx / l, 0.2, dz / l).multiplyScalar(Math.min(4, speed * 0.6)));
+      else this.rd.launch(_dv.set(dx / l, 0.25, dz / l).multiplyScalar(Math.min(6, speed * 0.6)));
+      return;
+    }
     if (this.downT >= 0 && this.downT < FALL + BOUNCE) return;
     this.leaveSeat();
     const l = Math.hypot(dx, dz) || 1;
@@ -318,6 +342,71 @@ export class Person {
     const gz = fromZ ?? this.pos.z + this.offset.z - this.fallDir.z * 4;
     this.glare.set(gx, this.pos.y + 1.55, gz);
     if (this.route) this.pause = Math.max(this.pause, 0.5);
+    this.tiltSign = 1;
+    this.blendFrom = null;
+    if (Person.ragdolls && this.rig.root.visible && Person.live < Person.MAX_RAGDOLLS) this.goLimp(cause, speed, hitAt);
+  }
+
+  /** The body goes limp and is thrown as the blow throws it. */
+  private goLimp(cause: DownCause, speed: number, hitAt?: THREE.Vector3): void {
+    const rd = new Ragdoll(this.rig, Person.ragdolls!);
+    this.rd = rd;
+    Person.live += 1;
+    const d = this.fallDir;
+    const v = _dv.set(0, 0, 0);
+    if (cause === 'vehicle') {
+      // The legs are taken at the buggy's speed; the body above them lags and folds over onto the bonnet.
+      const legs = new THREE.Vector3().copy(d).multiplyScalar(speed * 0.45).setY(0.4);
+      v.copy(d).multiplyScalar(speed * 0.6).setY(0.9 + speed * 0.13);
+      rd.launch(v, { hiL: legs, hiR: legs, knL: legs, knR: legs, ftL: legs, ftR: legs }, (Math.random() - 0.5) * 2.5);
+    } else if (cause === 'scale') {
+      // A heavy blow to the upper body: shoulders and head go first, the feet stay.
+      const top = new THREE.Vector3().copy(d).multiplyScalar(speed * 0.8).setY(0.3);
+      v.copy(d).multiplyScalar(speed * 0.25);
+      rd.launch(v, { chest: top, neck: top, head: top, shL: top, shR: top });
+    } else {
+      // A round: a push where it struck; the rest of the body simply gives way.
+      rd.launch(v.copy(d).multiplyScalar(0.4));
+      if (hitAt) rd.push(hitAt, new THREE.Vector3().copy(d).multiplyScalar(Math.min(4, speed * 0.6)).setY(0.3));
+    }
+    rd.onImpact = (at, sp) => Person.onLand?.(this, at, this.cause, Math.max(this.force * 0.6, sp));
+    this.landed = true;
+    this.lieFor = cause === 'shot' ? 2.5 + Math.random() * 2 : 1 + Math.random() * 0.8;
+  }
+
+  /** Lying still: the body is the animation's again, blended out of the pose it fell into. */
+  private endLimp(): void {
+    const rd = this.rd!;
+    this.rd = null;
+    Person.live -= 1;
+    const pel = rd.pelvis;
+    const hx = rd.head.x - pel.x;
+    const hz = rd.head.z - pel.z;
+    const hl = Math.hypot(hx, hz) || 1;
+    // On the back the drawn body lies tipped backwards (head behind it), face down tipped forwards.
+    this.tiltSign = rd.faceUp ? 1 : -1;
+    this.facing = this.tiltSign > 0 ? Math.atan2(-hx, -hz) : Math.atan2(hx, hz);
+    // The character's origin (its feet) a body's length from the pelvis, away from the head.
+    this.offset.set(pel.x - (hx / hl) * 0.94 - this.pos.x, 0, pel.z - (hz / hl) * 0.94 - this.pos.z);
+    // Keep the pose exactly where it lies while the root moves to the lying frame, then remember it for the blend.
+    const hips = this.rig.bones.hips;
+    hips.updateWorldMatrix(true, false);
+    const hp = new THREE.Vector3().setFromMatrixPosition(hips.matrixWorld);
+    const hq = hips.getWorldQuaternion(new THREE.Quaternion());
+    const at = this.drawnPos;
+    at.y = this.ground.heightAt(at.x, at.z);
+    this.euler.set(-TILT * this.tiltSign, this.facing, 0, 'YXZ');
+    this.rig.root.quaternion.setFromEuler(this.euler);
+    this.rig.root.position.copy(at);
+    this.rig.root.updateMatrixWorld(true);
+    const parent = hips.parent!;
+    hips.quaternion.copy(parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(hq));
+    hips.position.copy(parent.worldToLocal(hp));
+    if (!this.bones.length) this.bones = Object.values(this.rig.bones);
+    this.blendFrom = { q: this.bones.map((b) => b.quaternion.clone()), hips: hips.position.clone() };
+    this.blendT = 0;
+    // Into the drawn fall's lying stage, a moment before the get-up.
+    this.downT = FALL + BOUNCE + Math.max(0, this.lieFor - 0.9);
   }
 
   /** A vehicle at (x, z) coming along (vx, vz): they jump clear, to whichever side of its path they stand on. */
@@ -341,6 +430,12 @@ export class Person {
 
   /** Back on their feet at `pos` at once (placed by the story, or out of sight). */
   private settle(): void {
+    if (this.rd) {
+      this.rd = null;
+      Person.live -= 1;
+    }
+    this.blendFrom = null;
+    this.tiltSign = 1;
     this.downT = -1;
     this.fleeT = -1;
     this.dodgeT = -1;
@@ -490,6 +585,14 @@ export class Person {
 
   /** Falling, lying and getting up. */
   private updateDown(dt: number): void {
+    if (this.rd) {
+      // Limp: the body is the ragdoll's; the drawn position follows the pelvis (for whatever looks for them).
+      this.rd.step(dt);
+      this.rd.apply();
+      this.offset.set(this.rd.pelvis.x - this.pos.x, 0, this.rd.pelvis.z - this.pos.z);
+      if (this.rd.settled) this.endLimp();
+      return;
+    }
     this.downT += dt;
     const t = this.downT;
     const fall = Math.min(1, t / FALL);
@@ -539,7 +642,21 @@ export class Person {
       aimPitch: 0, aimAmount: 0, lookAt: null, hands: this.arms(...arms), pose: 'normal', flinch: 0,
       torso: this.torso(0, pitch, 0),
     });
-    this.euler.set(-tilt, this.facing, 0, 'YXZ');
+    // Out of a ragdoll: from the pose it fell into, over half a second.
+    if (this.blendFrom && this.blendT < 1) {
+      this.blendT = Math.min(1, this.blendT + dt / 0.5);
+      const w = smooth(this.blendT);
+      const f = this.blendFrom;
+      for (let i = 0; i < this.bones.length; i += 1) {
+        const b = this.bones[i];
+        _bq.copy(b.quaternion);
+        b.quaternion.slerpQuaternions(f.q[i], _bq, w);
+      }
+      const hips = this.rig.bones.hips;
+      hips.position.lerpVectors(f.hips, _dv.copy(hips.position), w);
+      if (this.blendT >= 1) this.blendFrom = null;
+    }
+    this.euler.set(-tilt * this.tiltSign, this.facing, 0, 'YXZ');
     this.rig.root.quaternion.setFromEuler(this.euler);
     this.rig.root.position.set(at.x, at.y + lift, at.z);
   }

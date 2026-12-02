@@ -165,7 +165,67 @@ if (only.includes('people')) {
   });
 }
 
-const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people'].includes(i));
+// Ragdolls: a student on the open ground, hit by Kalki, a sledgehammer and a rifle round, filmed from the side at 30%.
+for (const mode of only.filter((i) => ['kart', 'smash', 'shoot'].includes(i))) {
+  const setup = await page.evaluate(async (mode) => {
+    const c = window.__campus;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const X = -40, Z = 42;
+    const p = c.people.find((q) => !q.route && !q.down) ?? c.people[0];
+    p.place(X, Z, -Math.PI / 2);
+    if (mode === 'kart') {
+      c.enterKart();
+      await sleep(600);
+      c.kart.place(X - 4.2, Z, Math.PI / 2, c.ground);
+    } else {
+      if (c.mode !== 'foot') c.exitKart?.();
+      c.equip(mode === 'smash' ? 'sledgehammer' : 'rifle');
+      await sleep(1800);
+      const d = mode === 'smash' ? 1.25 : 12;
+      c.player.teleport(X - d, c.ground.heightAt(X - d, Z), Z, -Math.PI / 2);
+      c.player.yaw = -Math.PI / 2;
+    }
+    await sleep(1200);
+    p.place(X, Z, -Math.PI / 2);
+    const V = c.camera.position.constructor;
+    const h = c.ground.heightAt(X, Z);
+    c.cinema.talk(new V(X + 1, h + 1.8, Z + 7.5), new V(X + 1, h + 0.8, Z), c.camera);
+    c.cinema.setBars?.(false);
+    c.timeScale = 0.3;
+    if (mode === 'kart') {
+      c.input.simulatePress('KeyW', true);
+      c.kart.vehicle.phys.body.setLinvel({ x: 14, y: 0, z: 0 }, true);
+    } else if (mode === 'smash') {
+      c.input.simulatePress('KeyF');
+    } else {
+      c.guns.weapons.aimOverride = new V(X, h + 1.25, Z);
+      c.input.simulatePress('MouseRight', true);
+      await sleep(1600);
+      c.input.simulatePress('MouseLeft');
+    }
+    window.__rdPerson = p;
+    return { name: p.name, at: [X, Z] };
+  }, mode);
+  for (let k = 0; k < 14; k += 1) {
+    await wait(mode === 'kart' ? 140 : 220);
+    await page.screenshot({ path: join(outDir, `weapons-${label}-${mode}${String(k).padStart(2, '0')}.png`), clip: { x: 240, y: 110, width: 800, height: 500 } });
+  }
+  await wait(6000);
+  await page.screenshot({ path: join(outDir, `weapons-${label}-${mode}-late.png`), clip: { x: 240, y: 110, width: 800, height: 500 } });
+  console.log(mode, JSON.stringify(setup), JSON.stringify(await page.evaluate(() => ({ down: window.__rdPerson.down, ragdoll: !!window.__rdPerson.rd }))));
+  await page.evaluate(() => {
+    const c = window.__campus;
+    c.input.simulateRelease('KeyW');
+    c.input.simulateRelease('MouseRight');
+    c.guns.weapons.aimOverride = null;
+    c.timeScale = 1;
+    c.cinema.release?.();
+    if (c.mode === 'kart') c.exitKart?.();
+  });
+  await wait(1500);
+}
+
+const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people', 'kart', 'smash', 'shoot'].includes(i));
 for (const id of ids.length || only.length ? ids : ['tscale', 'bat', 'crowbar', 'machete', 'hatchet', 'katana', 'sledgehammer']) {
   await page.evaluate((id) => window.__campus.equip(id), id);
   await wait(1200);
