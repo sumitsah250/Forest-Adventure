@@ -81,6 +81,8 @@ export class Player {
   private wasGrounded = true;
   private airTime = 0;
   private crouchT = 0;
+  /** Held crouched by the game (in cover), whatever the crouch key says. */
+  forceCrouch = false;
   speed = 0;
   sensitivity = 1;
   invertY = false;
@@ -331,7 +333,7 @@ export class Player {
       return;
     }
     const axes = input.moveAxes();
-    const crouching = input.held('crouch');
+    const crouching = input.held('crouch') || this.forceCrouch;
     this.crouchT = THREE.MathUtils.damp(this.crouchT, crouching ? 1 : 0, 10, dt);
     const len = Math.hypot(axes.x, axes.y);
     this.running = input.held('sprint') && !crouching && len > 0.3 && this.aim < 0.3 && !this.noSprint;
@@ -565,7 +567,8 @@ export class Player {
       speed: Math.hypot(this.velocity.x, this.velocity.z),
       grounded: this.grounded,
       vy: this.vVel,
-      active: !this.animator.handsActive && this.crouchT < 0.15 && this.actionCrouch < 0.15 && !this.firstPerson,
+      active: !this.animator.handsActive && (this.crouchT < 0.15 || !!this.clips?.hasCrouch) && this.actionCrouch < 0.15 && !this.firstPerson,
+      crouch: this.crouchT > 0.5,
       fadeOut: this.clipFade,
       paces: { walk: this.walkSpeed, jog: this.jogSpeed ?? (this.walkSpeed + this.runSpeed) / 2, run: this.runSpeed },
       look: lookAt ?? this.actionLook,

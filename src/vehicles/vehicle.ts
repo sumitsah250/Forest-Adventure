@@ -249,6 +249,8 @@ export class Vehicle {
       const w = this.phys.wheelVisual(i);
       const pivot = this.parts.wheels[i];
       pivot.position.y = this.phys.spec.connectionY - w.suspension;
+      // A flat tyre sags: the wheel squashed where it meets the ground.
+      pivot.scale.y = this.phys.flat[i] ? 0.8 : 1;
       pivot.rotation.y = w.steer;
       const spin = pivot.children[0];
       spin.rotation.x = w.rotation;

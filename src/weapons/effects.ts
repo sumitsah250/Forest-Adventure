@@ -377,6 +377,22 @@ export class Effects {
     this.casingMesh.material = material;
   }
 
+  /**
+   * Blood where a round or a blade strikes someone (Campus Quest): a dark red mist that hangs a moment and
+   * droplets thrown on along `dir` that fall. `strength` 1 for a pistol round, about 1.6 for the rifle, 0.6 for a blade.
+   */
+  blood(p: THREE.Vector3, dir: THREE.Vector3, strength = 1): void {
+    const k = strength;
+    for (let i = 0; i < Math.round(6 * k); i += 1) {
+      const v = new THREE.Vector3((Math.random() - 0.5) * 0.6, Math.random() * 0.4, (Math.random() - 0.5) * 0.6).addScaledVector(dir, 0.6 + Math.random() * 0.8);
+      this.dust.emit(p, v, 0.35 + Math.random() * 0.3, 0.06 + Math.random() * 0.07 * k, new THREE.Color(0.32, 0.02, 0.02), 0.55, 3, 0.2);
+    }
+    for (let i = 0; i < Math.round(16 * k); i += 1) {
+      const v = new THREE.Vector3((Math.random() - 0.5) * 2.2, Math.random() * 1.6, (Math.random() - 0.5) * 2.2).addScaledVector(dir, 1.5 + Math.random() * 3 * k);
+      this.dust.emit(p, v, 0.45 + Math.random() * 0.5, 0.012 + Math.random() * 0.016, new THREE.Color(0.38, 0.015, 0.015), 0.95, 0.4, 9.8);
+    }
+  }
+
   /** Spent case thrown to the shooter's right and slightly back. */
   eject(pos: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3, back: THREE.Vector3, scale = 1): void {
     const c = this.casings[this.casingNext];

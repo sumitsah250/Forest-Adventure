@@ -5,7 +5,7 @@ import { GamepadInput } from './gamepad.ts';
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'sprint' | 'jump' | 'interact'
   | 'journal' | 'map' | 'hint' | 'pause' | 'lights' | 'camera' | 'recover' | 'radio' | 'handbrake' | 'crouch' | 'flashlight'
-  | 'aim' | 'fire' | 'reload' | 'holster' | 'inventory' | 'shoulder' | 'nextWeapon' | 'prevWeapon' | 'attack'
+  | 'aim' | 'fire' | 'reload' | 'holster' | 'inventory' | 'shoulder' | 'nextWeapon' | 'prevWeapon' | 'attack' | 'cover'
   | 'weapon1' | 'weapon2' | 'weapon3' | 'weapon4' | 'weapon5' | 'weapon6' | 'weapon7' | 'weapon8';
 
 const BINDINGS: Record<Action, string[]> = {
@@ -34,6 +34,8 @@ const BINDINGS: Record<Action, string[]> = {
   reload: ['KeyR'],
   holster: ['KeyH'],
   inventory: ['Tab'],
+  /** Campus Quest: take cover against whatever is near, and sneak along it. */
+  cover: ['KeyX'],
   shoulder: ['KeyV'],
   nextWeapon: ['WheelDown'],
   prevWeapon: ['WheelUp'],

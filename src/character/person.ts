@@ -12,7 +12,7 @@
 
 import * as THREE from 'three';
 import type { Humanoid, Outfit } from './humanoid.ts';
-import { createCharacter } from './playerModel.ts';
+import { ClipPose, createCharacter } from './playerModel.ts';
 import { Animator, type HandTargets } from './animator.ts';
 import { Ragdoll, type RagdollHost } from './ragdoll.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
@@ -112,6 +112,15 @@ export class Person {
   private blendFrom: { q: THREE.Quaternion[]; hips: THREE.Vector3 } | null = null;
   private blendT = 1;
   private bones: THREE.Bone[] = [];
+  /** Motion-capture clips laid over the body (getting up, flinching); made once the player model has loaded. */
+  private clip: ClipPose | null = null;
+  /** Getting up with the clip (instead of the drawn rise). */
+  private clipRise = false;
+
+  private clips(): ClipPose | null {
+    this.clip ??= ClipPose.create(this.rig);
+    return this.clip;
+  }
 
   constructor(scene: THREE.Scene, outfit: Outfit, ground: Ground, physics: PhysicsWorld, x: number, z: number, facing: number, name = '') {
     this.rig = createCharacter(outfit);
@@ -375,6 +384,8 @@ export class Person {
     }
     if (this.busy) return;
     this.flinch = 1;
+    // The blow itself, captured: a jolt to the chest or a snap of the head.
+    if (!this.seat) this.clips()?.play(Math.random() < 0.5 ? 'HitChest' : 'HitHead', { fadeIn: 0.04, fadeOut: 0.18 });
     // Sat down: a start where they sit, then the glare.
     if (this.seat) this.talkT = 0;
     else if (!this.route) this.stumble.set(dx / l, 0, dz / l).multiplyScalar(1.1 + 0.6 * power);
@@ -526,6 +537,8 @@ export class Person {
 
   /** Back on their feet at `pos` at once (placed by the story, or out of sight). */
   private settle(): void {
+    this.clipRise = false;
+    this.clip?.stop();
     if (this.rd) {
       this.rd = null;
       Person.live -= 1;
@@ -680,6 +693,7 @@ export class Person {
       aimPitch: 0, aimAmount: 0, lookAt, hands, pose: 'normal', flinch: this.flinch,
       torso: this.flinch > 0 ? this.recoil(this.flinch) : null,
     });
+    if (this.clip?.playing) this.clip.update(dt, 0.9);
   }
 
   /** Falling, lying and getting up. */
@@ -715,6 +729,39 @@ export class Person {
       Person.onLand?.(this, this.land, this.cause, this.force);
     }
     const lieEnd = FALL + BOUNCE + this.lieFor;
+    // On their back: up with the captured get-up (it starts lying, pelvis at its origin, head behind; it ends
+    // standing there). Face down, the drawn rise (it pushes up through the knees).
+    if (t > lieEnd && !this.clipRise && this.tiltSign > 0 && this.clips()?.has('GetUp')) {
+      this.clipRise = true;
+      this.clip!.play('GetUp', { fadeIn: 0.001, fadeOut: 0.25 });
+      // The character's origin moves from the feet to the pelvis (a body's length toward the head).
+      this.offset.x -= Math.sin(this.facing) * 0.94;
+      this.offset.z -= Math.cos(this.facing) * 0.94;
+    }
+    if (this.clipRise) {
+      const pos = this.drawnPos;
+      pos.y = this.ground.heightAt(pos.x, pos.z);
+      this.anim.reset(pos, this.facing);
+      this.anim.update(dt, {
+        pos, vel: ZERO, facing: this.facing, grounded: true, crouch: 0, sprint: false,
+        aimPitch: 0, aimAmount: 0, lookAt: null, hands: null, pose: 'normal', flinch: 0, torso: null,
+      });
+      this.rig.root.rotation.set(0, this.facing, 0);
+      this.rig.root.position.copy(pos);
+      this.rig.root.updateMatrixWorld(true);
+      this.clip!.update(dt, 1);
+      if (!this.clip!.playing) {
+        this.clipRise = false;
+        this.downT = -1;
+        this.flinch = 0;
+        this.glareT = 2.0;
+        this.blendFrom = null;
+        this.returning = this.offset.lengthSq() > 0.04;
+        this.anim.reset(pos, this.facing);
+        Person.onUp?.(this, this.cause);
+      }
+      return;
+    }
     if (t > lieEnd) {
       const u = Math.min(1, (t - lieEnd) / RISE);
       const e = u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2;

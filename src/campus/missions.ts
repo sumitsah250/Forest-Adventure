@@ -168,6 +168,8 @@ export interface MissionContext {
   lookCloser?: (p: Person, onFound: () => void) => () => void;
   /** A drone's alarm passed 60%: MITRA's spotted line and the alarm stinger (main rate-limits them). */
   spotted?: () => void;
+  /** The player slips a drone's beam (in cover behind something solid, or sneaking at its edge): cover.ts. */
+  hidden?: (from: THREE.Vector3, d: number, r: number) => boolean;
   /** Mission 9: the evidence board in accuse mode; resolves once the right person is named. */
   accuse?: () => Promise<void>;
   /** Sumit's motorbike (mission 10's chase; it stays where it stopped for C9). */
@@ -1560,7 +1562,8 @@ export class Missions {
         continue;
       }
       // Knocked out by the T-scale: blind until it reboots.
-      const inside = d.stun <= 0 && !this.repoAfter && Math.hypot(focus.x - x, focus.z - z) < d.radius + (inKart ? 0.6 : 0);
+      const dist = Math.hypot(focus.x - x, focus.z - z);
+      const inside = d.stun <= 0 && !this.repoAfter && dist < d.radius + (inKart ? 0.6 : 0) && !(!inKart && this.c.hidden?.(d.obj.position, dist, d.radius));
       // While one drone dives the others hold off (one attacker at a time).
       if (d.stun > 0) d.alarm = 0;
       else if (!diving) d.alarm = THREE.MathUtils.clamp(d.alarm + (inside ? dt * 1.5 : -dt * 0.9), 0, 1);

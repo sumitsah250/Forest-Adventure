@@ -59,6 +59,8 @@ class Flip {
   flat = false;
   rise = 0;
   fadeIn = 0.04;
+  /** Looping (a fire burning): seconds a cycle of the flipbook takes; 0 plays it once over `dur`. */
+  loop = 0;
   private frames = 1;
 
   constructor(geo: THREE.PlaneGeometry) {
@@ -72,7 +74,7 @@ class Flip {
     this.mesh.renderOrder = 7;
   }
 
-  start(book: Book, at: THREE.Vector3, size: number, dur: number, opts: { flat?: boolean; grow?: number; rise?: number; tint?: THREE.ColorRepresentation } = {}): void {
+  start(book: Book, at: THREE.Vector3, size: number, dur: number, opts: { flat?: boolean; grow?: number; rise?: number; tint?: THREE.ColorRepresentation; loop?: number } = {}): void {
     this.mat.uniforms.map.value = book.tex;
     (this.mat.uniforms.grid.value as THREE.Vector2).set(book.cols, book.rows);
     (this.mat.uniforms.tint.value as THREE.Color).set(opts.tint ?? '#ffffff');
@@ -84,6 +86,7 @@ class Flip {
     this.flat = !!opts.flat;
     this.grow = opts.grow ?? 0;
     this.rise = opts.rise ?? 0;
+    this.loop = opts.loop ?? 0;
     this.mesh.rotation.set(this.flat ? -Math.PI / 2 : 0, 0, this.flat ? Math.random() * Math.PI * 2 : 0);
     this.mesh.visible = true;
   }
@@ -96,8 +99,15 @@ class Flip {
       return;
     }
     const u = this.t;
-    this.mat.uniforms.frame.value = u * this.frames;
-    this.mat.uniforms.opacity.value = Math.min(1, u / this.fadeIn) * (u > 0.8 ? (1 - u) / 0.2 : 1);
+    if (this.loop > 0) {
+      // A fire: the flames cycling, kindling over half a second and dying down over the last two.
+      const s = u * this.dur;
+      this.mat.uniforms.frame.value = ((s / this.loop) % 1) * this.frames;
+      this.mat.uniforms.opacity.value = Math.min(1, s / 0.5, (this.dur - s) / 2);
+    } else {
+      this.mat.uniforms.frame.value = u * this.frames;
+      this.mat.uniforms.opacity.value = Math.min(1, u / this.fadeIn) * (u > 0.8 ? (1 - u) / 0.2 : 1);
+    }
     this.mesh.scale.setScalar(this.size * (1 + this.grow * u));
     this.mesh.position.y += this.rise * dt;
     if (!this.flat) this.mesh.quaternion.copy(camera.quaternion);
@@ -121,7 +131,7 @@ export class Explosions {
     this.audio = audio;
     this.group.name = 'explosions';
     const geo = new THREE.PlaneGeometry(1, 1);
-    for (let i = 0; i < 12; i += 1) {
+    for (let i = 0; i < 24; i += 1) {
       const f = new Flip(geo);
       this.flips.push(f);
       this.group.add(f.mesh);
@@ -171,6 +181,9 @@ export class Explosions {
         book('blast2', 'Explosion02_5x5.png', 5, 5),
         book('smoke', 'Explosion01-nofire_5x5.png', 5, 5),
         book('wisp', 'WispySmoke01_8x8.png', 8, 8),
+        book('flame', 'Flame02_16x4.png', 16, 4),
+        book('smallflame', 'SmallFlame01_16x4.png', 16, 4),
+        this.audio.loadSamples('fire', [{ url: W('fire/crackling_fire_crushing_bark_fs415201.mp3') }, { url: W('fire/fire_burning_fs234856.mp3'), dur: 9 }]),
         book('ring', 'DiscSmoke01_16x4.png', 16, 4),
         scorch,
         this.audio.loadSamples('explosion', [
@@ -234,6 +247,26 @@ export class Explosions {
     if (d < 120) this.audio.playSample('explosion', at, { gain: 1.4 * size, ref: 14, rolloff: 0.8, bus: 'guns', room: 0.2, echo: 0.55, delay });
     if (d > 40) this.audio.playSample('explosionFar', at, { gain: 0.9, ref: 40, rolloff: 0.6, bus: 'guns', echo: 0.6, delay });
     if (d < 60) this.audio.playSample('explosionDebris', at, { gain: 0.7, ref: 8, rolloff: 1, room: 0.15, delay: delay + 0.35 });
+    // Whatever caught: two or three patches burning on the ground a while.
+    const n = 2 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < n; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 0.6 + Math.random() * 1.8 * size;
+      this.fire(_o.set(at.x + Math.cos(a) * r, groundY, at.z + Math.sin(a) * r), (0.9 + Math.random() * 0.7) * size, 6 + Math.random() * 4, i > 0, i === 0);
+    }
+  }
+
+  /**
+   * Flames burning at `at` for `life` seconds (left by a blast, a wrecked engine): a looping flame flipbook standing
+   * up off the ground, with its crackle. Returns the flame so a host can carry it along (an engine on fire).
+   */
+  fire(at: THREE.Vector3, size: number, life: number, small = false, sound = true): THREE.Object3D | null {
+    const book = this.books.get(small ? 'smallflame' : 'flame');
+    if (!book) return null;
+    const f = this.flip();
+    f.start(book, _p.copy(at).setY(at.y + size * 0.45), size, life, { loop: 1.4 + Math.random() * 0.4, grow: 0.15 });
+    if (sound) this.audio.playSample('fire', at, { gain: 0.55, ref: 3, rolloff: 1.2, room: 0.1 });
+    return f.mesh;
   }
 
   /** A wisp of smoke rising (a damaged engine): `dark` 0 grey steam to 1 black. */

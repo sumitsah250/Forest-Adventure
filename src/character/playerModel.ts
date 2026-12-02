@@ -410,6 +410,8 @@ export interface ClipState {
   paces?: { walk: number; jog: number; run: number };
   /** Something to look at (world), e.g. whoever the player is talking to; the head turns to it while standing. */
   look?: THREE.Vector3 | null;
+  /** Crouched (sneaking, in cover): the crouched idle and walk in place of the standing gaits. */
+  crouch?: boolean;
 }
 
 // Tuning (see docs/PLAYER_ANIMATION.md).
@@ -454,7 +456,7 @@ const smoothstep = (x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-type ClipName = 'idle' | 'walk' | 'jog' | 'run' | 'jumpStart' | 'jumpAir' | 'fall' | 'land';
+type ClipName = 'idle' | 'walk' | 'jog' | 'run' | 'jumpStart' | 'jumpAir' | 'fall' | 'land' | 'crouchIdle' | 'crouchWalk';
 const CLIP_NAMES: Record<ClipName, RegExp> = {
   idle: /^idle$/i,
   walk: /^walk$/i,
@@ -464,6 +466,8 @@ const CLIP_NAMES: Record<ClipName, RegExp> = {
   jumpAir: /^jump_?air$/i,
   fall: /^fall(ing)?$/i,
   land: /^land(ing)?$/i,
+  crouchIdle: /^crouch_?idle$/i,
+  crouchWalk: /^crouch_?walk$/i,
 };
 const GAITS = ['walk', 'jog', 'run'] as const;
 type Gait = (typeof GAITS)[number];
@@ -503,7 +507,9 @@ export class PlayerClips {
   private airT = 0;
   private airborne = false;
   private jumped = false;
-  private w = { idle: 0, walk: 0, jog: 0, run: 0, jumpStart: 0, jumpAir: 0, fall: 0, land: 0 } as Record<ClipName, number>;
+  private w = { idle: 0, walk: 0, jog: 0, run: 0, jumpStart: 0, jumpAir: 0, fall: 0, land: 0, crouchIdle: 0, crouchWalk: 0 } as Record<ClipName, number>;
+  /** The crouched walk's own clock (it plays at the body's pace; it is in place, about 0.8 m a cycle). */
+  private crouchT = 0;
   private ground: ((x: number, z: number, fromY: number) => number) | null;
   private ikL = 0;
   private ikR = 0;
@@ -545,6 +551,11 @@ export class PlayerClips {
       this.pace[g] = a ? recorded ?? this.measureSpeed(a, fallback[g]) : fallback[g];
       this.stride[g] = this.pace[g] * (a?.getClip().duration ?? 1);
     }
+  }
+
+  /** The model has the crouched clips (sneaking plays them; without them the procedural crouch does). */
+  get hasCrouch(): boolean {
+    return !!this.actions.crouchIdle && !!this.actions.crouchWalk;
   }
 
   /** Clip player for a rig made by createPlayerHumanoid (null when its model has no clips). */
@@ -647,7 +658,7 @@ export class PlayerClips {
     this.idleT += dt;
 
     // ---- targets
-    const tgt = { idle: 0, walk: 0, jog: 0, run: 0, jumpStart: 0, jumpAir: 0, fall: 0, land: 0 } as Record<ClipName, number>;
+    const tgt = { idle: 0, walk: 0, jog: 0, run: 0, jumpStart: 0, jumpAir: 0, fall: 0, land: 0, crouchIdle: 0, crouchWalk: 0 } as Record<ClipName, number>;
     if (this.airborne) {
       const start = this.jumped && A.jumpStart && this.startT < JUMP_FROM + JUMP_HOLD ? 1 : 0;
       const fall = A.fall && this.airT > FALL_AFTER && s.vy < -2 ? 1 : 0;
@@ -672,6 +683,14 @@ export class PlayerClips {
       if (!A.idle) {
         tgt.walk += tgt.idle;
         tgt.idle = 0;
+      }
+      if (s.crouch && A.crouchIdle && A.crouchWalk) {
+        // Crouched: the crouched idle and walk take the standing ones' places.
+        tgt.crouchIdle = ground * (1 - move);
+        tgt.crouchWalk = ground * move;
+        tgt.idle = 0;
+        for (const g of GAITS) tgt[g] = 0;
+        this.crouchT += dt * THREE.MathUtils.clamp(v / 0.8, 0.25, 2) / (A.crouchWalk.getClip().duration || 1);
       }
     }
     // ---- crossfade every layer toward its target, then normalise (the mixer would show the bind pose in any gap)
@@ -717,6 +736,8 @@ export class PlayerClips {
       else if (k === 'walk' || k === 'jog' || k === 'run') a.time = this.phase * d;
       else if (k === 'jumpStart') a.time = Math.min(this.startT, d);
       else if (k === 'jumpAir' || k === 'fall') a.time = this.airClipT % d;
+      else if (k === 'crouchIdle') a.time = this.idleT % d;
+      else if (k === 'crouchWalk') a.time = (this.crouchT % 1) * d;
       else a.time = Math.min(this.landT, d);
       a.setEffectiveWeight(this.w[k] / sum);
     }
@@ -919,5 +940,116 @@ export class PlayerClips {
     const parent = bone.parent!.getWorldQuaternion(new THREE.Quaternion());
     bone.quaternion.copy(parent.invert().multiply(q));
     bone.updateMatrixWorld(true);
+  }
+}
+
+// ------------------------------------------------------------------ one-shot clips on any character
+
+/**
+ * Plays one of the player model's motion-capture clips on any character (the campus people: getting up after a
+ * fall, flinching at a blow). Every rig is built the same way (straightened limbs, the game's 22 bones), so a clip's
+ * world rotations carry from the player's skeleton to theirs; the hips are scaled to the character's own height.
+ * Laid over whatever pose the body already has (call after the procedural animator), with a weight.
+ */
+export class ClipPose {
+  private rig: Humanoid;
+  private armature: THREE.Object3D;
+  private mixer: THREE.AnimationMixer;
+  private src = {} as Record<BoneName, THREE.Object3D>;
+  private unbind: Record<BoneName, THREE.Quaternion>;
+  private clips: THREE.AnimationClip[];
+  private action: THREE.AnimationAction | null = null;
+  private hipScale: number;
+  /** Seconds into the clip playing, and its length. */
+  time = 0;
+  duration = 0;
+  private fadeIn = 0.1;
+  private fadeOut = 0.2;
+  private w = new THREE.Quaternion();
+  private q = new THREE.Quaternion();
+  private p = new THREE.Vector3();
+  private s = new THREE.Vector3();
+  private world = {} as Record<BoneName, THREE.Quaternion>;
+
+  private constructor(rig: Humanoid, t: Template) {
+    this.rig = rig;
+    this.armature = t.armature.clone(true);
+    this.unbind = t.unbind;
+    this.clips = t.clips;
+    this.armature.traverse((o) => {
+      try {
+        this.src[boneName(o.name)] = o;
+      } catch {
+        // The armature node itself is not a bone.
+      }
+    });
+    this.mixer = new THREE.AnimationMixer(this.armature);
+    this.hipScale = rig.joints.hips[1] / Math.max(0.1, t.joints.hips[1]);
+  }
+
+  /** A clip player for `rig` (null until the player model, which carries the clips, has loaded). */
+  static create(rig: Humanoid): ClipPose | null {
+    const t = templates.player;
+    return t && t.clips.length ? new ClipPose(rig, t) : null;
+  }
+
+  has(name: string): boolean {
+    return this.clips.some((c) => c.name === name);
+  }
+
+  /** Starts a clip from its start (or `from` s), easing in over `fadeIn` and out over the last `fadeOut` seconds. */
+  play(name: string, o: { from?: number; fadeIn?: number; fadeOut?: number } = {}): boolean {
+    const c = this.clips.find((k) => k.name === name);
+    if (!c) return false;
+    this.mixer.stopAllAction();
+    this.action = this.mixer.clipAction(c);
+    this.action.play();
+    this.action.setEffectiveWeight(1);
+    this.time = o.from ?? 0;
+    this.duration = c.duration;
+    this.fadeIn = o.fadeIn ?? 0.1;
+    this.fadeOut = o.fadeOut ?? 0.2;
+    return true;
+  }
+
+  get playing(): boolean {
+    return !!this.action && this.time < this.duration;
+  }
+
+  stop(): void {
+    this.action = null;
+  }
+
+  /** Advances by `dt` and lays the clip over the body at `weight` (times its own fades). Returns the weight shown. */
+  update(dt: number, weight = 1): number {
+    if (!this.action) return 0;
+    this.time = Math.min(this.duration, this.time + dt);
+    const fade = Math.min(1, this.time / Math.max(1e-3, this.fadeIn), (this.duration - this.time) / Math.max(1e-3, this.fadeOut));
+    const w = THREE.MathUtils.clamp(weight * fade, 0, 1);
+    this.action.time = Math.min(this.time, this.duration - 1e-3);
+    this.mixer.update(0);
+    this.armature.updateMatrixWorld(true);
+    const bones = this.rig.bones;
+    const procWorld = {} as Record<BoneName, THREE.Quaternion>;
+    for (const name of BONE_NAMES) {
+      const parent = BONE_PARENT[name];
+      const bone = bones[name];
+      const pw = (procWorld[name] = bone.quaternion.clone());
+      if (parent) pw.premultiply(procWorld[parent]);
+      const bw = (this.world[name] ??= new THREE.Quaternion());
+      const src = this.src[name];
+      if (!src || name === 'root') bw.copy(pw);
+      else {
+        src.matrixWorld.decompose(this.p, this.q, this.s);
+        this.q.multiply(this.unbind[name]);
+        bw.copy(this.w.copy(pw).slerp(this.q, w));
+        if (name === 'hips') bone.position.lerp(this.p.multiplyScalar(this.hipScale), w);
+      }
+      bone.quaternion.copy(bw);
+      if (parent) bone.quaternion.premultiply(this.w.copy(this.world[parent]).invert());
+    }
+    this.rig.root.updateMatrixWorld(true);
+    if (this.time >= this.duration) this.action = null;
+    return w;
   }
 }

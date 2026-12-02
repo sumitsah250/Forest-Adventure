@@ -91,6 +91,9 @@ const SAMPLES: Record<string, { url: string; start?: number; dur?: number }[]> =
     { url: W('ricochet/bullet_ricochet_1_3_fs478345.mp3'), dur: 2.5 },
     { url: W('ricochet/bullet_ricochet_fs30932.mp3'), dur: 0.5 },
   ],
+  // Tyres shot: the burst, then the air going.
+  tyrePop: [{ url: W('tire/tire_puncture_pop_hit_punch_fs243375.mp3'), dur: 0.8 }, { url: W('tire/puncture_fs457442.mp3'), dur: 0.9 }],
+  tyreHiss: [{ url: W('tire/air_hiss_fs367125.mp3'), dur: 1.6 }, { url: W('tire/deflating_tyre_fs457443.mp3'), dur: 2.2 }],
   'impact:metal': METAL,
   'impact:steel': METAL,
   'impact:rock': STONE,
@@ -98,7 +101,8 @@ const SAMPLES: Record<string, { url: string; start?: number; dur?: number }[]> =
   'impact:wood': [{ url: W('impact_wood/snd_impactsmallwood01_fs381617.mp3'), start: 0.08, dur: 0.4 }, { url: AXE, start: 0.23, dur: 0.45 }, { url: AXE, start: 3.53, dur: 0.45 }],
   'impact:dirt': DIRT,
   'impact:mud': DIRT,
-  'impact:cloth': [{ url: W('impact_bullet/small_bullet_very_soft_hit_07_fs778028.mp3'), dur: 0.12 }, { url: W('impact_bullet/visceralbulletimpacts_fs423301.mp3'), dur: 0.5 }],
+  // A round into someone: a heavy body thud and the wet hit under it.
+  'impact:cloth': [{ url: W('impact_body/body_hit_fs276600.mp3') }, { url: W('impact_body/blood_splat_fs825524.mp3') }, { url: W('impact_bullet/visceralbulletimpacts_fs423301.mp3'), dur: 0.5 }],
 };
 
 // ---------------------------------------------------------------- the HUD
@@ -287,6 +291,11 @@ export class CampusGuns {
 
   // ---------------------------------------------------------------- what shots hit
 
+  /** Something else to shoot at (a vehicle's tyre, a motorbike): see sphereTarget. */
+  addTarget(h: Hittable): void {
+    this.combat.add(h);
+  }
+
   private people = new Map<Person, Hittable>();
   private drones = new Map<object, Hittable>();
 
@@ -370,6 +379,31 @@ function droneTarget(d: { obj: THREE.Object3D; stun: number }, onHit: (hit: Shot
     raycast(o, dir, max) {
       const t = raySphere(o, dir, d.obj.position, 0.45);
       return t !== null && t <= max ? { dist: t, part: 'body', normal: dir.clone().negate(), surface: 'metal' } : null;
+    },
+    onHit(hit, _damage, def) {
+      if (def) onHit(hit, def);
+    },
+  };
+}
+
+/**
+ * A ball to shoot at, wherever `center` says it is now (a wheel, a motorbike's body), while `active`. `onHit`
+ * hears where it was struck.
+ */
+export function sphereTarget(id: string, center: (out: THREE.Vector3) => THREE.Vector3, r: number, surface: 'metal' | 'cloth', active: () => boolean, onHit: (hit: ShotHit, def: WeaponDef) => void): Hittable {
+  const c = new THREE.Vector3();
+  return {
+    id,
+    get active() {
+      return active();
+    },
+    get center() {
+      return center(c);
+    },
+    radius: r + 0.1,
+    raycast(o, d, max) {
+      const t = raySphere(o, d, center(c), r);
+      return t !== null && t <= max ? { dist: t, part: 'body', normal: d.clone().negate(), surface } : null;
     },
     onHit(hit, _damage, def) {
       if (def) onHit(hit, def);

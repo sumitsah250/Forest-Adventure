@@ -439,7 +439,8 @@ export class DoorCut {
 export class Motorbike {
   readonly obj = new THREE.Group();
   private body = new THREE.Group();
-  private wheels: THREE.Object3D[] = [];
+  /** The wheels (shots at them: guns.ts targets). */
+  readonly wheels: THREE.Object3D[] = [];
   private wheelR = 0.39;
   private lastHeading = 0;
   private lean = 0;

@@ -127,6 +127,8 @@ export class WeaponSystem {
   onShot: ((def: WeaponDef) => void) | null = null;
   onReloaded: ((def: WeaponDef) => void) | null = null;
   onEquip: ((id: WeaponId | null) => void) | null = null;
+  /** A round into the world (Campus Quest marks vehicles itself: a hole in a moving body has to move with it). */
+  onWorldHit: ((hit: ShotHit) => void) | null = null;
   /** Where gun models come from (default: the procedural ones; Campus Quest gives the Poly Haven models). */
   modelFactory: (id: WeaponId) => WeaponModel = buildWeaponModel;
   /** The number keys, mouse wheel and holster key pick guns (off where the host has its own weapon wheel). */
@@ -489,7 +491,10 @@ export class WeaponSystem {
         this.effects.impact(hit.point, hit.normal, hit.surface, def.pellets > 1 ? 0.5 : 1, hit.surface === 'steel');
         if (i === 0 || defeated) this.onHit?.(hit, defeated);
       } else {
-        this.effects.impact(hit.point, hit.normal, hit.surface, def.pellets > 1 ? 0.4 : 1, i % 3 === 0);
+        // No hole left in the air where a moving vehicle was: the host marks vehicles (onWorldHit).
+        const moving = !!hit.collider?.parent()?.isDynamic();
+        this.effects.impact(hit.point, hit.normal, hit.surface, def.pellets > 1 ? 0.4 : 1, i % 3 === 0 && !moving);
+        this.onWorldHit?.(hit);
       }
       if (i < 3) this.audio.bulletImpact(hit.surface, hit.point);
       this.combat.noise(hit.point, 14, 'player', 'impact');

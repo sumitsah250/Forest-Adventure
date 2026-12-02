@@ -31,7 +31,7 @@ export interface TouchContext {
 }
 
 type ButtonId =
-  | 'jump' | 'crouch' | 'draw' | 'fire' | 'aim' | 'reload' | 'swap' | 'holster' | 'swing' | 'weapons'
+  | 'jump' | 'crouch' | 'draw' | 'fire' | 'aim' | 'reload' | 'swap' | 'holster' | 'swing' | 'weapons' | 'cover'
   | 'gas' | 'rev' | 'boost' | 'brake' | 'lights' | 'camera' | 'recover' | 'exit'
   | 'steerL' | 'steerR';
 
@@ -67,6 +67,8 @@ const ICONS: Record<string, string> = {
   aim: '<circle cx="12" cy="12" r="7"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/>',
   reload: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/>',
   swap: '<path d="M4 8h15l-4-4M20 16H5l4 4"/>',
+  // Taking cover: a crouched figure behind a wall.
+  cover: '<path d="M17 3v18M14 8.5a1.8 1.8 0 1 0 0-.01M9 21l2-6 2 2v4M9.5 11.5 13 11l1 4"/>',
   // The weapon wheel: a ring cut into slices.
   weapons: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v5.3M12 15.2v5.3M3.5 12h5.3M15.2 12h5.3"/>',
   brake: '<circle cx="12" cy="12" r="6"/><path d="M5 5.5a9.5 9.5 0 0 0 0 13M19 5.5a9.5 9.5 0 0 1 0 13M12 9v3.5M12 15v.01"/>',
@@ -215,6 +217,7 @@ export class TouchControls {
     make('draw', 'Draw', 'holster');
     make('swing', 'Swing', 'attack');
     make('weapons', 'Weapons', 'inventory');
+    make('cover', 'Cover', 'cover');
     const fire = make('fire', 'Fire', 'fire');
     make('aim', 'Aim', 'aim', 'toggle');
     make('reload', 'Reload', 'reload');
@@ -454,6 +457,13 @@ export class TouchControls {
       wheel.style.setProperty('--x', `${key === 'footDrawn' ? 252 : 262}px`);
       wheel.style.setProperty('--y', `${key === 'footDrawn' ? 176 : 112}px`);
       wheel.style.setProperty('--s', '48px');
+    }
+    const cov = this.buttons.get('cover')!;
+    if (cov.classList.contains('shown') !== showWheel) {
+      cov.classList.toggle('shown', showWheel);
+      cov.style.setProperty('--x', `${key === 'footDrawn' ? 300 : 316}px`);
+      cov.style.setProperty('--y', `${key === 'footDrawn' ? 230 : 168}px`);
+      cov.style.setProperty('--s', '46px');
     }
     const boost = this.buttons.get('boost')!;
     const showBoost = key === 'vehicle' && !!ctx.boost;

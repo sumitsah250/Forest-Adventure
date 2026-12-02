@@ -1180,3 +1180,12 @@ body.cq-race-replay .cq-mini, body.cq-race-replay .cq-stats, body.cq-race-replay
 }
 .cq-scope.on { opacity: 1; }
 body.is-touch .cq-ammo { bottom: auto; top: 120px; }
+
+/* Taking cover (cover.ts): a quiet hint under the crosshair while there is something to get behind. */
+.cq-cover-hint {
+  position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); padding: 4px 10px; border-radius: 6px;
+  background: rgba(10, 14, 22, 0.55); color: rgba(255, 255, 255, 0.85); font-size: 13px; letter-spacing: 0.04em; white-space: nowrap;
+  opacity: 0; transition: opacity 0.18s; pointer-events: none; z-index: 4;
+}
+.cq-cover-hint.on { opacity: 1; }
+.cq-cover-hint b { display: inline-block; min-width: 18px; margin-right: 6px; padding: 0 4px; border-radius: 3px; background: var(--cq-gold); color: #1c2230; text-align: center; }

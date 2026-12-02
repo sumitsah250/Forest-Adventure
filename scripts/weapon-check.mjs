@@ -466,7 +466,115 @@ if (only.includes('npc')) {
   console.log('npc:', JSON.stringify(r));
 }
 
-const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people', 'kart', 'smash', 'shoot', 'grenade', 'crash', 'npc'].includes(i));
+// Taking cover against the library's west wall, then sneaking along it; a shot tyre; blood and the get-up.
+if (only.includes('cover')) {
+  const r = await page.evaluate(async () => {
+    const c = window.__campus;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    c.equip('unarmed');
+    c.player.teleport(-6.2, c.ground.heightAt(-6.2, -21), -21, Math.PI / 2);
+    await sleep(900);
+    c.input.simulatePress('KeyX');
+    await sleep(1200);
+    const inCover = c.cover.active;
+    const crouch = +c.player.crouch.toFixed(2);
+    const V = c.camera.position.constructor;
+    const p = c.player.position;
+    c.cinema.talk(new V(p.x - 3.5, p.y + 1.4, p.z + 3), new V(p.x, p.y + 0.6, p.z), c.camera);
+    c.cinema.setBars?.(false);
+    return { inCover, crouch, hint: document.querySelector('.cq-cover-hint')?.textContent };
+  });
+  await wait(700);
+  await shot('cover');
+  await page.evaluate(() => {
+    const c = window.__campus;
+    c.cinema.release?.();
+    c.input.simulatePress('KeyX');
+  });
+  await wait(500);
+  console.log('cover:', JSON.stringify(r), 'left:', await page.evaluate(() => !window.__campus.cover.active));
+}
+if (only.includes('tyre')) {
+  const r = await page.evaluate(async () => {
+    const c = window.__campus;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    if (c.mode !== 'foot') c.exitKart?.();
+    c.equip('pistol');
+    await sleep(2500);
+    c.kart.place(-40, 30, 0, c.ground);
+    c.player.teleport(-46, c.ground.heightAt(-46, 30), 30, -Math.PI / 2);
+    await sleep(1500);
+    const w = c.kart.vehicle.parts.wheels[0].getWorldPosition(new c.camera.position.constructor());
+    c.guns.weapons.aimOverride = w;
+    c.input.simulatePress('MouseRight', true);
+    await sleep(900);
+    c.input.simulatePress('MouseLeft');
+    await sleep(600);
+    const flat = [...c.kart.vehicle.phys.flat];
+    c.input.simulateRelease('MouseRight');
+    c.guns.weapons.aimOverride = null;
+    const V = c.camera.position.constructor;
+    c.cinema.talk(new V(w.x - 2.2, w.y + 0.6, w.z + 2.2), w, c.camera);
+    c.cinema.setBars?.(false);
+    return { flat };
+  });
+  await wait(800);
+  await shot('tyre');
+  await page.evaluate(() => window.__campus.cinema.release?.());
+  console.log('tyre:', JSON.stringify(r));
+}
+if (only.includes('blood')) {
+  await page.evaluate(async () => {
+    const c = window.__campus;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    if (c.mode !== 'foot') c.exitKart?.();
+    c.equip('rifle');
+    await sleep(2500);
+    const p = c.people.find((q) => !q.route && !q.down);
+    // Facing the shooter (as people do when someone comes near): a round to the chest puts them on their back.
+    p.place(-40, 42, -Math.PI / 2);
+    window.__bp = p;
+    c.player.teleport(-50, c.ground.heightAt(-50, 42), 42, -Math.PI / 2);
+    await sleep(1500);
+    p.place(-40, 42, -Math.PI / 2);
+    c.guns.weapons.aimOverride = new c.camera.position.constructor(-40, c.ground.heightAt(-40, 42) + 1.25, 42);
+    c.input.simulatePress('MouseRight', true);
+    await sleep(1500);
+    c.input.simulatePress('MouseLeft');
+    await sleep(80);
+    c.input.simulateRelease('MouseRight');
+    c.guns.weapons.aimOverride = null;
+    const V = c.camera.position.constructor;
+    const h = c.ground.heightAt(-40, 42);
+    c.cinema.talk(new V(-42.5, h + 1.6, 45.5), new V(-39, h + 0.5, 42), c.camera);
+    c.cinema.setBars?.(false);
+  });
+  for (let k = 0; k < 2; k += 1) {
+    await wait(k === 0 ? 150 : 1200);
+    await shot(`blood${k}`);
+  }
+  // Then up off the ground: the captured get-up, caught as it starts and slowed to a fifth.
+  const rose = await page.evaluate(async () => {
+    for (let t = 0; t < 240; t += 1) {
+      if (window.__bp.clipRise) {
+        window.__campus.timeScale = 0.2;
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return `no: lying ${window.__bp.tiltSign > 0 ? 'face up' : 'face down'}`;
+  });
+  for (let k = 0; k < 8; k += 1) {
+    await wait(900);
+    await shot(`getup${k}`);
+  }
+  await page.evaluate(() => (window.__campus.timeScale = 1));
+  console.log('get-up with the clip:', rose);
+  console.log('blood:', JSON.stringify(await page.evaluate(() => ({ down: window.__bp.down, marks: window.__campus.scene.getObjectByName('blood')?.children.filter((m) => m.visible).length }))));
+  await page.evaluate(() => window.__campus.cinema.release?.());
+}
+
+const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people', 'kart', 'smash', 'shoot', 'grenade', 'crash', 'npc', 'cover', 'tyre', 'blood'].includes(i));
 for (const id of ids.length || only.length ? ids : ['tscale', 'bat', 'crowbar', 'machete', 'hatchet', 'katana', 'sledgehammer']) {
   await page.evaluate((id) => window.__campus.equip(id), id);
   await wait(1200);

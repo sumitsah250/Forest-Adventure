@@ -67,8 +67,10 @@ import { Cinema, type Shot } from './cinema.ts';
 import { Fireflies, Lightning, Rain, Sparks } from './fx.ts';
 import { Barks, TScale, type MeleeTarget } from './tscale.ts';
 import { CATEGORIES, WEAPONS, WeaponWheel, weaponById, weaponModel, type WeaponId } from './arsenal.ts';
-import { CampusGuns, WHEEL_GUN } from './guns.ts';
+import { CampusGuns, WHEEL_GUN, sphereTarget } from './guns.ts';
 import { Grenades } from './grenades.ts';
+import { Cover } from './cover.ts';
+import { Blood } from './blood.ts';
 import { Explosions } from './explosions.ts';
 import type { ShotHit } from '../weapons/combat.ts';
 import { CAMPUS_GUNS, type WeaponDef } from '../weapons/defs.ts';
@@ -468,6 +470,7 @@ async function boot(): Promise<void> {
   const CYAN = new THREE.Color('#38e1ff');
   const WHITE = new THREE.Color('#fff6dc');
   const sv = new THREE.Vector3();
+  const sv2 = new THREE.Vector3();
   const sp = new THREE.Vector3();
   /**
    * Something good happened at `at`: sparks there, coins flying from it into the wallet,
@@ -776,6 +779,8 @@ async function boot(): Promise<void> {
   };
   const summonKart = () => {
     if (mode !== 'foot' || !missions.kartAllowed()) return;
+    // A fresh Kalki: tyres whole.
+    kart.vehicle.phys.repair();
     if (summonCooldown > 0) {
       ui.toast(`Kalki is still on the way… (${Math.ceil(summonCooldown)} s)`);
       return;
@@ -884,6 +889,8 @@ async function boot(): Promise<void> {
     },
     locationCard: (clock, place) => locCard.show(clock, place),
     spotted,
+    // In cover, or sneaking at a beam's edge: the drones miss the player (cover.ts, made further down).
+    hidden: (from, d, r) => cover.hiddenFrom(from, d, r),
     cutscene: (id) => cutscenes.play(id, camera),
     reward,
     chime: (n) => audio.chime(n),
@@ -953,6 +960,8 @@ async function boot(): Promise<void> {
   // People going over: a thump and a ring of dust where they land (felt if it is close), a word once up.
   Person.onLand = (p, at, cause, force) => {
     audio.play('bodyFall', at, cause === 'vehicle' ? 1.1 : 0.9);
+    // Shot (or cut): a pool spreads where they came down.
+    if (bleeding.delete(p)) blood.pool(at);
     for (let i = 0; i < 18; i += 1) {
       const a = Math.random() * Math.PI * 2;
       const s = 1.2 + Math.random() * 1.8;
@@ -1168,6 +1177,11 @@ async function boot(): Promise<void> {
       const ws = meleeSound();
       p.hit(player.position.x, player.position.z, power, dir.x, dir.z);
       audio.meleeHit('body', power, at, ws);
+      // A blade draws blood (a heavy cut leaves them bleeding where they fall).
+      if (ws?.edge) {
+        guns.effects.blood(at, dir, heavy ? 0.9 : 0.6);
+        if (heavy) bleeding.add(p);
+      }
       for (let i = 0; i < (heavy ? 14 : 8); i += 1) sparks.emit(at, sv.set(dir.x * (heavy ? 2.5 : 0) + (Math.random() - 0.5) * 2.5, 0.5 + Math.random() * 2, dir.z * (heavy ? 2.5 : 0) + (Math.random() - 0.5) * 2.5), DUST, 0.25 + Math.random() * 0.2, 6);
       // A knock-down: a beat of slow motion as they go over; they say their piece once they are up.
       if (heavy) {
@@ -1216,8 +1230,18 @@ async function boot(): Promise<void> {
   const SCARED = ['Gun!', 'Run!!', 'Bhaga!', 'Get down!', 'Aama!', 'Call security!'];
   const gunDrones: Drone[] = [];
   const shotDir = new THREE.Vector3();
+  // Blood on the ground (blood.ts): a spatter behind whoever is hit, a pool under them once they are down.
+  const blood = new Blood((x, z) => ground.standAt(x, z));
+  blood.load();
+  scene.add(blood.group);
+  /** People shot and not yet lying still (a pool spreads under each when they land). */
+  const bleeding = new Set<Person>();
   const onPersonShot = (p: Person, hit: ShotHit, def: WeaponDef) => {
     shotDir.set(hit.point.x - player.position.x, 0, hit.point.z - player.position.z).normalize();
+    const heavy = def.damage > 60;
+    guns.effects.blood(hit.point, shotDir, heavy ? 1.6 : 1);
+    blood.spatter(hit.point, shotDir, heavy ? 1.2 : 0.85);
+    bleeding.add(p);
     p.knockDown(shotDir.x, shotDir.z, 2.5 + def.damage / 25, 'shot', player.position.x, player.position.z, hit.point);
     barks.say(p.drawnPos, pickLine(SHOT_OOF));
     // The rifle's hit lands in a beat of slow motion.
@@ -1277,6 +1301,74 @@ async function boot(): Promise<void> {
   };
   const grenades = new Grenades({ player, physics, heightAt: (x, z) => ground.standAt(x, z), camera, audio, explode }, uiRoot);
   scene.add(grenades.root);
+  // ------------------------------------------------------------------ shooting vehicles
+  // Kalki's four tyres and Sumit's bike's two are targets: a tyre bursts (the pop, the air going, a spray of
+  // rubber) and Kalki's goes flat (vehiclePhysics: lower, less grip, dragging) until the garage or a fresh summon.
+  // Rounds into Kalki's body leave holes that ride with it; the bike's frame sparks.
+  const RUBBER = new THREE.Color('#1c1b1a');
+  const tyreBurst = (at: THREE.Vector3, first: boolean) => {
+    if (first) {
+      audio.playSample('tyrePop', at, { gain: 1, ref: 4, rolloff: 1, room: 0.15 });
+      audio.playSample('tyreHiss', at, { gain: 0.6, ref: 2, rolloff: 1.3, delay: 0.12 });
+    }
+    for (let i = 0; i < (first ? 26 : 8); i += 1) sparks.emit(at, sv.set((Math.random() - 0.5) * 4, 0.5 + Math.random() * 2.5, (Math.random() - 0.5) * 4), i % 4 ? RUBBER : DUST, 0.4 + Math.random() * 0.4, 9);
+  };
+  for (let i = 0; i < 4; i += 1) {
+    guns.addTarget(sphereTarget(`kalki-tyre-${i}`, (out) => kart.vehicle.parts.wheels[i].getWorldPosition(out), 0.4, 'cloth', () => !kalkiStowed && kart.vehicle.root.visible, (hit) => {
+      tyreBurst(hit.point, kart.vehicle.phys.deflate(i));
+    }));
+  }
+  const bikeTyres = new Set<number>();
+  for (let i = 0; i < 2; i += 1) {
+    guns.addTarget(sphereTarget(`bike-tyre-${i}`, (out) => (bike.wheels[i] ? bike.wheels[i].getWorldPosition(out) : out.copy(bike.obj.position)), 0.36, 'cloth', () => bike.obj.visible && !!bike.wheels[i], (hit) => {
+      const first = !bikeTyres.has(i);
+      bikeTyres.add(i);
+      tyreBurst(hit.point, first);
+    }));
+  }
+  guns.addTarget(sphereTarget('bike-body', (out) => out.copy(bike.obj.position).setY(bike.obj.position.y + 0.65), 0.42, 'metal', () => bike.obj.visible, () => undefined));
+  // Holes in Kalki's bodywork: dark, slightly torn discs parented to it.
+  const holeTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    r.addColorStop(0, 'rgba(6,6,6,1)');
+    r.addColorStop(0.35, 'rgba(18,16,14,0.95)');
+    r.addColorStop(0.5, 'rgba(120,118,112,0.7)');
+    r.addColorStop(1, 'rgba(60,58,54,0)');
+    g.fillStyle = r;
+    g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const holeMat = new THREE.MeshBasicMaterial({ map: holeTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const holes: THREE.Mesh[] = [];
+  let nextHole = 0;
+  const holeN = new THREE.Vector3();
+  const holeQ = new THREE.Quaternion();
+  guns.weapons.onWorldHit = (hit) => {
+    if (hit.collider?.parent() !== kart.vehicle.phys.body) return;
+    let h = holes[nextHole];
+    if (!h) {
+      h = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.06), holeMat);
+      h.renderOrder = 3;
+      holes.push(h);
+    }
+    nextHole = (nextHole + 1) % 24;
+    const root = kart.vehicle.root;
+    root.add(h);
+    root.updateMatrixWorld(true);
+    h.position.copy(root.worldToLocal(hit.point.clone().addScaledVector(hit.normal, 0.006)));
+    holeN.copy(hit.normal).applyQuaternion(holeQ.copy(root.quaternion).invert());
+    h.quaternion.setFromUnitVectors(sv.set(0, 0, 1), holeN);
+    h.rotateZ(Math.random() * Math.PI);
+    h.scale.setScalar(0.8 + Math.random() * 0.5);
+  };
+
+  // Taking cover and sneaking (cover.ts): X near anything solid.
+  const cover = new Cover(player, physics, uiRoot);
 
   guns.weapons.onShot = () => {
     for (const p of people) {
@@ -1867,9 +1959,20 @@ async function boot(): Promise<void> {
     }
     kartDamage = Math.min(4, kartDamage + c);
   };
-  /** Once a frame: the crash cooldown, and smoke from a battered engine. */
+  /** The engine on fire (a wreck: damage past 3), carried along with Kalki until the damage wears down. */
+  let engineFire: THREE.Object3D | null = null;
+  let engineFireT = 0;
+  /** Once a frame: the crash cooldown, and smoke (and fire) from a battered engine. */
   const kartAfterCrash = (dt: number) => {
     crashCool = Math.max(0, crashCool - dt);
+    const eb = kart.vehicle.phys.basis();
+    if (kartDamage > 3 && engineFireT <= 0) {
+      engineFire = explosions.fire(sv.copy(kart.position).addScaledVector(sv2.set(eb.fx, 0, eb.fz), -0.9), 0.9, 4);
+      engineFireT = 3.6;
+    }
+    engineFireT -= dt;
+    if (engineFire?.visible && engineFireT > 0) engineFire.position.copy(kart.position).addScaledVector(sv2.set(eb.fx, 0, eb.fz), -0.9).setY(kart.position.y + 0.9);
+    else if (engineFireT <= 0) engineFire = null;
     // The damage wears off in half a minute or so: the smoke thins (smaller, paler, further apart) and stops.
     kartDamage = Math.max(0, kartDamage - dt * 0.1);
     if (kartDamage < 1.2) return;
@@ -2038,6 +2141,7 @@ async function boot(): Promise<void> {
   let garageBusy = false;
   const openGarage = (onClose: () => void) => {
     if (garageBusy) return;
+    kart.vehicle.phys.repair();
     garageBusy = true;
     const prev = state;
     state = 'menu';
@@ -2468,7 +2572,7 @@ async function boot(): Promise<void> {
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, guns, grenades, explosions, explode, get kartDamage() { return kartDamage; }, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, guns, grenades, cover, explosions, explode, get kartDamage() { return kartDamage; }, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
 
   let last = performance.now();
   let acc = 0;
@@ -2724,6 +2828,7 @@ async function boot(): Promise<void> {
     if (playing && mode === 'foot' && !wheel.open && input.pressed('holster')) guns.toggleHolster();
     guns.syncTargets(people, missions.meleeDrones(gunDrones), onPersonShot, onDroneShot);
     grenades.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');
+    cover.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot', tscale.busy);
     tscale.hidden = mode !== 'foot';
     let exitPressed = false;
     let look = { x: 0, y: 0 };
@@ -2804,6 +2909,7 @@ async function boot(): Promise<void> {
     kartAfterCrash(adt);
     grenades.updateHud(playing && mode === 'foot');
     explosions.update(adt, camera);
+    blood.update(adt);
 
     if (state !== 'title' && titleDip.style.opacity !== '0') titleDip.style.opacity = '0';
     if (state === 'title') {
