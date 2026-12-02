@@ -67,6 +67,9 @@ import { Cinema, type Shot } from './cinema.ts';
 import { Fireflies, Lightning, Rain, Sparks } from './fx.ts';
 import { Barks, TScale, type MeleeTarget } from './tscale.ts';
 import { WEAPONS, WeaponWheel, weaponById, weaponModel, type WeaponId } from './arsenal.ts';
+import { CampusGuns, WHEEL_GUN } from './guns.ts';
+import type { ShotHit } from '../weapons/combat.ts';
+import type { WeaponDef } from '../weapons/defs.ts';
 import { CampusSound } from './soundscape.ts';
 import { buildHumps } from './ramps.ts';
 import { WheelSpray } from '../vehicles/spray.ts';
@@ -959,7 +962,8 @@ async function boot(): Promise<void> {
     }
     void p;
   };
-  Person.onUp = (p, cause) => barks.say(p.drawnPos, pickLine(cause === 'vehicle' ? UP_KART : UP_SCALE));
+  const UP_SHOT = ['Are you out of your mind?!', 'Somebody call the police!', "Aama... I can't feel my arm!", 'Stay away from me!', 'Help! Help!'];
+  Person.onUp = (p, cause) => barks.say(p.drawnPos, pickLine(cause === 'vehicle' ? UP_KART : cause === 'shot' ? UP_SHOT : UP_SCALE));
   Person.onDodge = (p) => barks.say(p.drawnPos, pickLine(DODGE));
 
   // ------------------------------------------------------------------ the go-kart race (race.ts)
@@ -1167,8 +1171,41 @@ async function boot(): Promise<void> {
   // ------------------------------------------------------------------ the weapon wheel (arsenal.ts)
   // Hold Tab (LB on a pad) on foot: the world slows, the mouse picks a slice, letting go takes it in hand.
   const wheel = new WeaponWheel(uiRoot);
-  /** Not in play yet (the guns and the grenade arrive with their own systems). */
-  const lockedWeapons: WeaponId[] = ['pistol', 'rifle', 'grenade'];
+  /** Not in play yet (the grenade arrives with its own system). */
+  const lockedWeapons: WeaponId[] = ['grenade'];
+
+  // ------------------------------------------------------------------ the guns (guns.ts)
+  // The Poly Haven pistol and rifle on the forest game's weapon system, with recorded shots. A round floors whoever it
+  // hits (no blood: they go down, lie still a while and get up shaken); a drone hit drops out of the air; every shot
+  // scatters the people nearby, who run, crouch with their heads covered, and come back once it has gone quiet.
+  const guns = new CampusGuns(player, physics, ground, audio, camera, uiRoot);
+  scene.add(guns.effects.group);
+  const SHOT_OOF = ['Aaah!', 'Ahh—!', 'Aama!', 'Ugh!'];
+  const SCARED = ['Gun!', 'Run!!', 'Bhaga!', 'Get down!', 'Aama!', 'Call security!'];
+  const gunDrones: Drone[] = [];
+  const shotDir = new THREE.Vector3();
+  const onPersonShot = (p: Person, hit: ShotHit, def: WeaponDef) => {
+    shotDir.set(hit.point.x - player.position.x, 0, hit.point.z - player.position.z).normalize();
+    p.knockDown(shotDir.x, shotDir.z, 2.5 + def.damage / 25, 'shot', player.position.x, player.position.z);
+    barks.say(p.drawnPos, pickLine(SHOT_OOF));
+    // The rifle's hit lands in a beat of slow motion.
+    if (def.id === 'mosin') slowmo(0.35);
+  };
+  const onDroneShot = (d: { obj: THREE.Object3D }, hit: ShotHit) => {
+    shotDir.copy(hit.point).sub(player.eyePosition).normalize();
+    missions.strikeDrone(d as Drone, shotDir, 2);
+    audio.meleeHit('drone', 2, hit.point);
+    for (let i = 0; i < 26; i += 1) sparks.emit(hit.point, sv.set(shotDir.x * 3 + (Math.random() - 0.5) * 6, 1 + Math.random() * 4, shotDir.z * 3 + (Math.random() - 0.5) * 6), i % 3 ? CYAN : WHITE, 0.3 + Math.random() * 0.4, 8);
+  };
+  guns.weapons.onShot = () => {
+    for (const p of people) {
+      if (!p.rig.root.visible || p.busy) continue;
+      const d2 = p.pos.distanceToSquared(player.position);
+      if (d2 > 45 * 45 || Math.random() > 0.9) continue;
+      p.scare(player.position.x, player.position.z);
+      if (d2 < 20 * 20 && Math.random() < 0.25) barks.say(p.drawnPos, pickLine(SCARED));
+    }
+  };
   wheel.setLocked(lockedWeapons);
   wheel.onTick = () => sfx('hover');
   let weaponId: WeaponId = 'tscale';
@@ -1188,6 +1225,20 @@ async function boot(): Promise<void> {
     } catch {
       /* not remembered: fine */
     }
+    if (w.kind === 'gun') {
+      tscale.setWeapon(null, null);
+      const gun = WHEEL_GUN[id as keyof typeof WHEEL_GUN];
+      try {
+        await guns.prepare(gun);
+      } catch (e) {
+        console.warn('gun model', e);
+        return;
+      }
+      if (weaponId !== id) return;
+      guns.equip(gun);
+      return;
+    }
+    guns.equip(null);
     if (w.kind === 'melee') {
       const model = id === 'tscale' ? null : await weaponModel(id).catch(() => null);
       if (weaponId !== id) return;
@@ -2246,7 +2297,7 @@ async function boot(): Promise<void> {
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, guns, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
 
   let last = performance.now();
   let acc = 0;
@@ -2472,6 +2523,10 @@ async function boot(): Promise<void> {
 
     // The T-scale reads the attack button and sets the body's heading, pace and arms for this frame.
     tscale.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');
+    // A gun in hand reads aim, fire and reload (H puts it away and brings it back).
+    guns.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');
+    if (playing && mode === 'foot' && !wheel.open && input.pressed('holster')) guns.toggleHolster();
+    guns.syncTargets(people, missions.meleeDrones(gunDrones), onPersonShot, onDroneShot);
     tscale.hidden = mode !== 'foot';
     let exitPressed = false;
     let look = { x: 0, y: 0 };
@@ -2543,6 +2598,7 @@ async function boot(): Promise<void> {
     else player.animate(adt, alpha, playerLook(adt));
     ui.setStamina(state === 'play' && mode === 'foot' ? player.stamina : null, player.winded);
     tscale.afterAnimate(adt, time);
+    guns.afterFrame(adt, playing && mode === 'foot');
 
     if (state !== 'title' && titleDip.style.opacity !== '0') titleDip.style.opacity = '0';
     if (state === 'title') {
@@ -2780,7 +2836,7 @@ async function boot(): Promise<void> {
       touch?.update({
         mode: mode === 'foot' ? 'foot' : 'vehicle',
         prompt: missions.promptText ? { text: missions.promptText, progress: 0 } : rovePrompt ? { text: rovePrompt, progress: 0 } : null,
-        radio: null, armed: false, drawn: false, melee: !!tscale.weapon, wheel: true, needsRecovery: (mode === 'kart' && kart.vehicle.needsRecovery) || (!!rk && rk.upsetT > 0.5), flashlight: false, lights: kart.vehicle.lightsOn,
+        radio: null, armed: !!guns.selected, drawn: guns.drawn, melee: !!tscale.weapon, wheel: true, needsRecovery: (mode === 'kart' && kart.vehicle.needsRecovery) || (!!rk && rk.upsetT > 0.5), flashlight: false, lights: kart.vehicle.lightsOn,
         boost: (mode === 'kart' && kart.boostUnlocked) || mode === 'race',
       });
     }

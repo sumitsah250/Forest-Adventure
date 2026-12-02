@@ -26,7 +26,7 @@ export interface Ground {
 export type RoutePt = [number, number];
 
 /** What knocked someone down (the host picks the sound and what they say). */
-export type DownCause = 'scale' | 'vehicle';
+export type DownCause = 'scale' | 'vehicle' | 'shot';
 
 /** Going over (s), the bounce on landing (s), and getting up (s). */
 const FALL = 0.42;
@@ -219,9 +219,45 @@ export class Person {
     return this.downT >= 0;
   }
 
-  /** Doing something that a new reaction shouldn't cut into (falling, lying, getting up, jumping aside). */
+  /** Doing something that a new reaction shouldn't cut into (falling, lying, getting up, jumping aside, fleeing). */
   get busy(): boolean {
-    return this.downT >= 0 || this.dodgeT >= 0;
+    return this.downT >= 0 || this.dodgeT >= 0 || this.fleeT >= 0;
+  }
+
+  /** Fleeing gunfire: seconds in (-1: not), how long the run takes, then how long they crouch with their head covered. */
+  private fleeT = -1;
+  private fleeDur = 1;
+  private cowerFor = 3;
+  private fleeTo = new THREE.Vector3();
+  private fleeVel = new THREE.Vector3();
+
+  /**
+   * Gunfire from (x, z): they run from it (a sprint of 7 to 12 m, straight away from the shooter), drop into a crouch
+   * with their hands over their head, wait a few seconds, then walk back to where they were.
+   */
+  scare(fromX: number, fromZ: number): void {
+    if (this.busy) return;
+    this.leaveSeat();
+    const at = this.drawnPos;
+    let dx = at.x - fromX;
+    let dz = at.z - fromZ;
+    const l = Math.hypot(dx, dz) || 1;
+    // Away, a little to one side (people scatter, not file off in a line).
+    const a = Math.atan2(dx / l, dz / l) + (Math.random() - 0.5) * 0.9;
+    dx = Math.sin(a);
+    dz = Math.cos(a);
+    const dist = 7 + Math.random() * 5;
+    this.offset0.copy(this.offset);
+    this.fleeTo.set(dx * dist, 0, dz * dist).add(this.offset);
+    this.fleeVel.set(dx, 0, dz).multiplyScalar(4.6 + Math.random() * 0.8);
+    this.fleeDur = dist / this.fleeVel.length();
+    this.cowerFor = 2.5 + Math.random() * 2.5;
+    this.fleeT = 0;
+    this.returning = false;
+    this.stumble.set(0, 0, 0);
+    this.facing = a;
+    this.glare.set(fromX, this.pos.y + 1.4, fromZ);
+    if (this.route) this.pause = Math.max(this.pause, this.fleeDur + this.cowerFor + 1);
   }
 
   /** Where the body is drawn (`pos` plus the slide or jump aside; on the seat when sat). */
@@ -264,11 +300,13 @@ export class Person {
     this.fallDir.set(dx / l, 0, dz / l);
     this.facing = Math.atan2(-this.fallDir.x, -this.fallDir.z);
     this.downT = 0;
+    this.fleeT = -1;
     this.cause = cause;
     this.force = speed;
-    this.slideV = cause === 'vehicle' ? Math.min(7, speed * 0.55) : speed;
+    // A shot drops them where they stand (no slide to speak of) and they stay down longer.
+    this.slideV = cause === 'vehicle' ? Math.min(7, speed * 0.55) : cause === 'shot' ? Math.min(1.6, speed * 0.3) : speed;
     this.airH = cause === 'vehicle' ? Math.min(0.85, Math.max(0, speed - 4) * 0.11) : 0;
-    this.lieFor = cause === 'vehicle' ? 1.6 + Math.random() * 0.6 : 0.9 + Math.random() * 0.5;
+    this.lieFor = cause === 'vehicle' ? 1.6 + Math.random() * 0.6 : cause === 'shot' ? 3.5 + Math.random() * 2.5 : 0.9 + Math.random() * 0.5;
     this.landed = false;
     this.offset0.copy(this.offset);
     this.dodgeT = -1;
@@ -304,6 +342,7 @@ export class Person {
   /** Back on their feet at `pos` at once (placed by the story, or out of sight). */
   private settle(): void {
     this.downT = -1;
+    this.fleeT = -1;
     this.dodgeT = -1;
     this.returning = false;
     this.offset.set(0, 0, 0);
@@ -366,6 +405,10 @@ export class Person {
     }
     if (this.dodgeT >= 0) {
       this.updateDodge(dt);
+      return;
+    }
+    if (this.fleeT >= 0) {
+      this.updateFlee(dt);
       return;
     }
     if (this.seat && !this.returning) {
@@ -499,6 +542,34 @@ export class Person {
     this.euler.set(-tilt, this.facing, 0, 'YXZ');
     this.rig.root.quaternion.setFromEuler(this.euler);
     this.rig.root.position.set(at.x, at.y + lift, at.z);
+  }
+
+  /** Running from gunfire, then crouched with the head covered, glancing back at the danger. */
+  private updateFlee(dt: number): void {
+    this.fleeT += dt;
+    const running = this.fleeT < this.fleeDur;
+    if (running) this.offset.lerpVectors(this.offset0, this.fleeTo, this.fleeT / this.fleeDur);
+    else this.offset.copy(this.fleeTo);
+    const at = this.drawnPos;
+    at.y = this.ground.heightAt(at.x, at.z);
+    const k = running ? 0 : Math.min(1, (this.fleeT - this.fleeDur) / 0.25);
+    const end = this.fleeDur + this.cowerFor;
+    const up = this.fleeT > end - 0.4 ? Math.min(1, (this.fleeT - end + 0.4) / 0.4) : 0;
+    if (!running) {
+      // Crouched, turned half back toward the danger.
+      const want = Math.atan2(this.glare.x - at.x, this.glare.z - at.z) + 2.2;
+      this.facing += angleDiff(this.facing, want) * (1 - Math.exp(-3 * dt));
+    }
+    this.anim.update(dt, {
+      pos: at, vel: running ? this.fleeVel : ZERO, facing: this.facing, grounded: true, crouch: 0.55 * k * (1 - up), sprint: running,
+      aimPitch: 0, aimAmount: 0, lookAt: running ? null : this.glare, hands: k > 0 ? this.arms('hang', 'guard', k * (1 - up)) : null, pose: 'normal', flinch: 0.3 * k,
+      torso: k > 0 ? this.torso(0, 0.45 * k * (1 - up), 0) : null,
+    });
+    if (this.fleeT >= end) {
+      this.fleeT = -1;
+      this.returning = true;
+      this.glareT = 0;
+    }
   }
 
   /** Jumping clear of a vehicle: a quick crouch, a hop to the side, hands up, landing bent. */

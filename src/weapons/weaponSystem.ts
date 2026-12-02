@@ -127,6 +127,12 @@ export class WeaponSystem {
   onShot: ((def: WeaponDef) => void) | null = null;
   onReloaded: ((def: WeaponDef) => void) | null = null;
   onEquip: ((id: WeaponId | null) => void) | null = null;
+  /** Where gun models come from (default: the procedural ones; Campus Quest gives the Poly Haven models). */
+  modelFactory: (id: WeaponId) => WeaponModel = buildWeaponModel;
+  /** The number keys, mouse wheel and holster key pick guns (off where the host has its own weapon wheel). */
+  ownSelection = true;
+  /** The animator's hands callback that holds the gun (the host gives it to the player while a gun is out). */
+  readonly holdHands = (a: Animator): HandTargets | null => this.pose(a);
 
   constructor(player: Player, combat: Combat, effects: Effects, audio: AudioEngine, camera: THREE.PerspectiveCamera) {
     this.player = player;
@@ -148,7 +154,7 @@ export class WeaponSystem {
     const def = WEAPONS[id];
     const add = opts.reserve ?? def.startReserve;
     if (!this.owned.has(id)) {
-      const model = buildWeaponModel(id);
+      const model = this.modelFactory(id);
       const rest = new Map<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion }>();
       for (const part of Object.values(model.parts)) if (part) rest.set(part, { p: part.position.clone(), q: part.quaternion.clone() });
       const o: Owned = { def, model, mag: opts.loaded === false ? 0 : def.magSize, chambered: opts.loaded !== false, rest };
@@ -268,7 +274,7 @@ export class WeaponSystem {
     const o = this.cur;
     const busyMenu = this.locked || !active;
     // Weapon selection.
-    if (!busyMenu) {
+    if (!busyMenu && this.ownSelection) {
       for (let i = 0; i < 8; i += 1) {
         if (input.pressed(`weapon${i + 1}` as Action)) {
           const id = WEAPON_ORDER[i];
@@ -495,11 +501,11 @@ export class WeaponSystem {
     // Feedback: flash, sound, brass, recoil.
     const flashSize = def.hold === 'pistol' ? (def.id === 'bridger' ? 0.32 : 0.2) : def.pellets > 1 ? 0.42 : def.ammo === '5.56' || def.ammo === '9mm' ? 0.28 : 0.38;
     this.effects.muzzleFlash(muzzle, baseDir, flashSize, this.camera);
-    this.audio.gunshot(def.sound, muzzle, true);
+    this.audio.gunshot(def.sound, muzzle, true, def.id);
     this.combat.noise(muzzle, 150, 'player', 'gunshot');
     if (def.reload === 'magazine') this.ejectCase(o);
     if (def.id === 'bridger') this.hammer = 1;
-    if (def.id === 'p9') this.slideBack = 1;
+    if (def.id === 'p9' || (o.model.parts.slide && def.fire === 'semi')) this.slideBack = 1;
     const aimDamp = 1 - this.aimBlend * 0.35;
     const kickP = def.recoilPitch * DEG * aimDamp * (0.85 + Math.random() * 0.3);
     this.player.pitch += kickP;
@@ -694,7 +700,7 @@ export class WeaponSystem {
       this.slideBack = Math.max(locked ? 1 : 0, this.slideBack - dt * 18);
       parts.slide.position.z = rest(parts.slide).p.z - 0.028 * this.slideBack;
     }
-    if (parts.hammer) parts.hammer.rotation.x = -0.5 * (1 - this.hammer);
+    if (parts.hammer && parts.cylinder) parts.hammer.rotation.x = -0.5 * (1 - this.hammer);
     if (parts.cylinder && parts.crane) {
       parts.cylinder.rotation.z = THREE.MathUtils.damp(parts.cylinder.rotation.z, this.cylinderAngle, 20, dt);
       const r = this.reload;

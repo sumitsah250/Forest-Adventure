@@ -4,8 +4,7 @@
 // bounces on the ground. Everything is pooled; nothing allocates per shot.
 
 import * as THREE from 'three';
-import type { TerrainData } from '../world/terrain.ts';
-import type { Surface } from './combat.ts';
+import type { CombatGround, Surface } from './combat.ts';
 
 function spriteTexture(draw: (ctx: CanvasRenderingContext2D, s: number) => void, size = 64): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -201,7 +200,7 @@ interface Tracer {
 
 export class Effects {
   readonly group = new THREE.Group();
-  private terrain: TerrainData;
+  private terrain: CombatGround;
   private dust: ParticlePool;
   private sparks: ParticlePool;
   private flash: THREE.Mesh;
@@ -219,7 +218,7 @@ export class Effects {
   private q = new THREE.Quaternion();
   onCasingLand: ((p: THREE.Vector3) => void) | null = null;
 
-  constructor(terrain: TerrainData) {
+  constructor(terrain: CombatGround) {
     this.terrain = terrain;
     this.group.name = 'weapon-effects';
     const soft = SOFT_TEX();
@@ -365,6 +364,17 @@ export class Effects {
     d.rotateZ(Math.random() * Math.PI * 2);
     d.scale.setScalar(size * (0.8 + Math.random() * 0.4));
     d.visible = true;
+  }
+
+  /**
+   * Draws spent cases with this model (a cartridge along +Z, centred; Campus Quest's are the Poly Haven rounds).
+   * `per` is the eject scale it is shown at true size for (9 mm 0.75, rifle rounds 1.25).
+   */
+  setCasingModel(geometry: THREE.BufferGeometry, material: THREE.Material, per = 1): void {
+    const g = geometry.clone();
+    g.scale(1 / per, 1 / per, 1 / per);
+    this.casingMesh.geometry = g;
+    this.casingMesh.material = material;
   }
 
   /** Spent case thrown to the shooter's right and slightly back. */

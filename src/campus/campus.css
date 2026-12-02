@@ -1086,3 +1086,36 @@ body.cq-race-replay .cq-mini, body.cq-race-replay .cq-stats, body.cq-race-replay
 .cq-wheel-mid { position: absolute; left: 50%; top: 50%; width: 34%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
 .cq-wheel-name { font-size: clamp(15px, 3vmin, 21px); font-weight: 700; color: #fff; text-transform: uppercase; letter-spacing: 0.06em; line-height: 1.1; }
 .cq-wheel-line { margin-top: 6px; font-size: clamp(11px, 2vmin, 13px); color: var(--cq-gold); line-height: 1.25; }
+
+/* Guns (guns.ts): crosshair, hit marker, rounds left, the rifle's scope. */
+.cq-gunhud { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.15s; z-index: 5; }
+.cq-gunhud.on { opacity: 1; }
+.cq-cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+.cq-cross-dot { position: absolute; left: -2px; top: -2px; width: 4px; height: 4px; border-radius: 50%; background: #fff; box-shadow: 0 0 2px rgba(0, 0, 0, 0.9); }
+.cq-cross-tick { position: absolute; left: -1px; top: -5px; width: 2px; height: 10px; background: #fff; box-shadow: 0 0 2px rgba(0, 0, 0, 0.9); transform-origin: 1px 5px; transition: transform 0.06s linear; }
+.cq-cross[data-state='target'] .cq-cross-dot, .cq-cross[data-state='target'] .cq-cross-tick { background: #ff5a4a; }
+.cq-cross[data-state='blocked'] .cq-cross-tick { opacity: 0.25; }
+.cq-cross[data-state='dot'] .cq-cross-tick { opacity: 0; }
+.cq-hitmark { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; opacity: 0; }
+.cq-hitmark::before, .cq-hitmark::after { content: ''; position: absolute; left: 12px; top: -2px; width: 2px; height: 30px; background: #fff; transform: rotate(45deg); box-shadow: 0 0 3px rgba(0, 0, 0, 0.8); }
+.cq-hitmark::after { transform: rotate(-45deg); }
+.cq-hitmark.kill::before, .cq-hitmark.kill::after { background: #ff4a3a; }
+.cq-ammo {
+  position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: 196px; min-width: 150px; padding: 8px 14px 10px; border-radius: 10px;
+  background: var(--cq-glass); border-right: 4px solid var(--cq-gold); text-align: right; color: #fff;
+}
+.cq-ammo-name { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--cq-gold); font-weight: 700; }
+.cq-ammo-row { font-variant-numeric: tabular-nums; line-height: 1.05; margin-top: 2px; }
+.cq-ammo-mag { font-size: 30px; font-weight: 700; }
+.cq-ammo-mag.low { color: #ff6a5a; }
+.cq-ammo-res { font-size: 15px; opacity: 0.75; }
+.cq-ammo-bar { height: 3px; margin-top: 6px; background: var(--cq-gold); transform-origin: left; transform: scaleX(0); opacity: 0; }
+.cq-scope {
+  position: absolute; inset: 0; opacity: 0; transition: opacity 0.12s;
+  background:
+    linear-gradient(#000, #000) center / 100% 1px no-repeat,
+    linear-gradient(#000, #000) center / 1px 100% no-repeat,
+    radial-gradient(circle at center, transparent 0, transparent min(36vh, 36vw), rgba(0, 0, 0, 0.55) calc(min(36vh, 36vw) + 2px), #000 calc(min(36vh, 36vw) + 10px));
+}
+.cq-scope.on { opacity: 1; }
+body.is-touch .cq-ammo { bottom: auto; top: 120px; }

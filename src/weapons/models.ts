@@ -672,6 +672,9 @@ const BUILDERS: Record<WeaponId, () => WeaponModel> = {
   ironwood: rifleIronwood,
   ridgeline: rifleRidgeline,
   longwatch: rifleLongwatch,
+  // Campus Quest's guns are the Poly Haven models (campus/guns.ts); these only stand in.
+  service: () => ({ ...pistolP9(), id: 'service' }),
+  mosin: () => ({ ...rifleRidgeline(), id: 'mosin' }),
 };
 
 /** A fresh instance of a weapon model (geometry is rebuilt; cheap at this size). */

@@ -82,8 +82,91 @@ if (!only.length || only.includes('wheel')) {
   console.log('wheel: picked', await page.evaluate(() => window.__campus.weaponId));
 }
 
-const ids = only.filter((i) => i !== 'wheel');
-for (const id of ids.length ? ids : ['tscale', 'bat', 'crowbar', 'machete', 'hatchet', 'katana', 'sledgehammer']) {
+// Guns: aimed, fired (frames right after each shot catch the flash), reloaded; then a shot at someone nearby.
+for (const id of only.filter((i) => i === 'pistol' || i === 'rifle')) {
+  await page.evaluate((id) => window.__campus.equip(id), id);
+  await wait(2500);
+  await page.evaluate(() => window.__campus.input.simulatePress('MouseRight', true));
+  // The rifle is looked at partway up (fully up, the scope takes the screen and hides the body).
+  await wait(id === 'rifle' ? 200 : 900);
+  // Frozen mid-aim, seen from the right side and from the front-left, close.
+  for (const [name, side, fwd] of [['side', -1.6, 0.3], ['front', 1.1, 1.5]]) {
+    await page.evaluate(([side, fwd]) => {
+      const c = window.__campus;
+      c.timeScale = 0.0001;
+      // Keep aiming where the player's own camera aimed (the gun follows the camera's ray otherwise).
+      c.guns.weapons.aimOverride ??= c.guns.weapons.aimPoint.clone();
+      const p = c.player.position;
+      const yaw = c.player.yaw;
+      const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+      const V = c.camera.position.constructor;
+      const cam = new V(p.x + fx * fwd - fz * side, p.y + 1.45, p.z + fz * fwd + fx * side);
+      c.cinema.talk(cam, new V(p.x + fx * 0.35, p.y + 1.35, p.z + fz * 0.35), c.camera);
+      c.cinema.setBars?.(false);
+    }, [side, fwd]);
+    await wait(700);
+    await shot(`${id}-${name}`);
+  }
+  await page.evaluate(() => {
+    const c = window.__campus;
+    c.cinema.release?.();
+    c.guns.weapons.aimOverride = null;
+    c.timeScale = 1;
+  });
+  await wait(900);
+  await shot(`${id}-aim`);
+  for (let k = 0; k < 3; k += 1) {
+    await page.evaluate(() => window.__campus.input.simulatePress('MouseLeft'));
+    await wait(30);
+    await shot(`${id}-fire${k}`);
+    await wait(id === 'rifle' ? 1400 : 350);
+  }
+  console.log(`${id}:`, JSON.stringify(await page.evaluate(() => {
+    const h = window.__campus.guns.weapons.hudState();
+    return { mag: h?.mag, reserve: h?.reserve, phase: h?.phase, scoped: h?.scoped, casings: window.__campus.guns.effects.casingMesh?.count };
+  })));
+  await page.evaluate(() => window.__campus.input.simulateRelease('MouseRight'));
+  await page.evaluate(() => window.__campus.input.simulatePress('KeyR'));
+  await wait(500);
+  await shot(`${id}-reload`);
+  await wait(4000);
+  console.log(`${id} after reload:`, JSON.stringify(await page.evaluate(() => window.__campus.guns.weapons.hudState()?.mag)));
+}
+if (only.includes('people')) {
+  if (!only.includes('pistol') && !only.includes('rifle')) {
+    await page.evaluate(() => window.__campus.equip('pistol'));
+    await wait(2500);
+  }
+  // The nearest person: shot through the aim override, and the others about watched as they scatter.
+  const r = await page.evaluate(async () => {
+    const c = window.__campus;
+    const near = c.people.filter((p) => p.rig.root.visible).sort((a, b) => a.pos.distanceTo(c.player.position) - b.pos.distanceTo(c.player.position));
+    const p = near[0];
+    if (!p) return 'nobody about';
+    const back = p.pos.clone().sub(c.player.position).setY(0).normalize();
+    c.player.teleport(p.pos.x - back.x * 8, c.ground.heightAt(p.pos.x - back.x * 8, p.pos.z - back.z * 8), p.pos.z - back.z * 8, Math.atan2(-back.x, -back.z));
+    await new Promise((r) => setTimeout(r, 1500));
+    c.guns.weapons.aimOverride = p.head.clone().setY(p.pos.y + 1.2);
+    c.input.simulatePress('MouseRight', true);
+    await new Promise((r) => setTimeout(r, 800));
+    c.input.simulatePress('MouseLeft');
+    await new Promise((r) => setTimeout(r, 400));
+    const scared = c.people.filter((q) => q.busy).length;
+    return { down: p.down, scared, near: near.length };
+  });
+  console.log('people:', JSON.stringify(r));
+  await shot('people-hit');
+  await wait(1500);
+  await shot('people-after');
+  await page.evaluate(() => {
+    const c = window.__campus;
+    c.guns.weapons.aimOverride = null;
+    c.input.simulateRelease('MouseRight');
+  });
+}
+
+const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people'].includes(i));
+for (const id of ids.length || only.length ? ids : ['tscale', 'bat', 'crowbar', 'machete', 'hatchet', 'katana', 'sledgehammer']) {
   await page.evaluate((id) => window.__campus.equip(id), id);
   await wait(1200);
   await shot(`${id}-drawn`);

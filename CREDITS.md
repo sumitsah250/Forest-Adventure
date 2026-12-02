@@ -28,10 +28,10 @@ Fontsource, SIL Open Font License 1.1:
 ## Sound
 
 Every sound in both games, the Campus Quest menu music, the interface clicks and the garage's workshop ambience
-included (`src/campus/menu/menuAudio.ts`), is synthesised at runtime with the Web Audio API. There are no audio
-files in play yet.
+included (`src/campus/menu/menuAudio.ts`), is synthesised at runtime with the Web Audio API, except Campus Quest's
+guns (below): their shots, bolt, magazine, slide, casings, impacts and ricochets are recordings (`src/campus/guns.ts`).
 
-## Downloaded weapon sounds and effects (CC0, not yet used in play)
+## Weapon sounds and effects (CC0)
 
 Recorded gunshots (The Free Firearm Sound Library: Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanna), reloads,
 casings, ricochets, flybys, impacts, explosions and rocket sounds from Freesound, and muzzle, tracer, spark, smoke and

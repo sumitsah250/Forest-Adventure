@@ -3,7 +3,7 @@
 Downloaded 2026-12-02. Every file here is **CC0 1.0 (public domain)**: free for commercial use,
 no attribution required. Credit is listed anyway, as good practice.
 
-Not wired into the game yet (the game's sounds are still synthesised by `src/audio/`).
+In play: Campus Quest's pistol and rifle (`src/campus/guns.ts` lists the files and regions it uses: the PPQ and Mosin-Nagant shots, bolt, magazine, slide, casings, impacts and ricochets). The rest is on hand for later.
 
 ## gunshot/ — The Free Firearm Sound Library (real recordings)
 

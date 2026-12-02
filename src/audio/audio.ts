@@ -221,6 +221,83 @@ export class AudioEngine implements SfxApi {
     return s;
   }
 
+  // ---------------------------------------------------------------- recorded samples
+  // Sets of recorded takes (files, or regions of files), loaded by a game that has them (Campus Quest's weapons:
+  // public/assets/audio/weapons). The synthesised sounds stand in wherever a set isn't loaded.
+
+  private bank = new Map<string, { buf: AudioBuffer; start: number; dur: number }[]>();
+  private bankLast = new Map<string, number>();
+  private decoded = new Map<string, Promise<AudioBuffer>>();
+
+  /** Loads a set of takes: each a file, optionally a region of it (start and length, s). */
+  async loadSamples(name: string, takes: { url: string; start?: number; dur?: number }[]): Promise<void> {
+    const list = await Promise.all(takes.map(async (t) => {
+      let p = this.decoded.get(t.url);
+      if (!p) {
+        p = fetch(t.url).then((r) => {
+          if (!r.ok) throw new Error(`${r.status} ${t.url}`);
+          return r.arrayBuffer();
+        }).then((b) => this.ctx.decodeAudioData(b));
+        this.decoded.set(t.url, p);
+      }
+      const buf = await p;
+      const start = Math.min(t.start ?? 0, buf.duration);
+      return { buf, start, dur: Math.min(t.dur ?? buf.duration - start, buf.duration - start) };
+    }));
+    this.bank.set(name, list);
+  }
+
+  hasSamples(name: string): boolean {
+    return this.bank.has(name);
+  }
+
+  /**
+   * One take from a set, at `pos` (never the same take twice running, pitch varied a little). False when the set
+   * isn't loaded. `room` and `echo` are the reverb and long-echo sends; `delay` holds it back (sound travelling).
+   */
+  playSample(name: string, pos: THREE.Vector3 | null, o: { gain?: number; ref?: number; rolloff?: number; bus?: 'guns' | 'sfx'; room?: number; echo?: number; delay?: number; rate?: number } = {}): boolean {
+    const list = this.bank.get(name);
+    if (!list?.length || !this.started) return !!list?.length;
+    const c = this.ctx;
+    let k = Math.floor(Math.random() * list.length);
+    if (list.length > 1 && k === this.bankLast.get(name)) k = (k + 1) % list.length;
+    this.bankLast.set(name, k);
+    const take = list[k];
+    const t = c.currentTime + 0.005 + (o.delay ?? 0);
+    const out = c.createGain();
+    out.gain.value = o.gain ?? 1;
+    let tail: AudioNode = out;
+    if (pos) {
+      // Far sounds lose their highs.
+      const air = c.createBiquadFilter();
+      air.type = 'lowpass';
+      air.frequency.value = Math.max(900, 18000 * Math.exp(-pos.distanceTo(this.listenerPos) / 170));
+      tail = out.connect(air).connect(this.panner(pos, o.ref ?? 4, o.rolloff ?? 1.2));
+    }
+    tail.connect(o.bus === 'guns' ? this.guns : this.sfx);
+    if (o.room) {
+      const r = c.createGain();
+      r.gain.value = o.room;
+      out.connect(r).connect(this.reverbSend);
+    }
+    if (o.echo) {
+      const e = c.createGain();
+      e.gain.value = o.echo;
+      out.connect(e).connect(this.echo);
+    }
+    const src = c.createBufferSource();
+    src.buffer = take.buf;
+    src.playbackRate.value = (o.rate ?? 1) * (0.97 + Math.random() * 0.06);
+    // A short fade at the end of a region, so a cut never clicks.
+    const end = take.dur / src.playbackRate.value;
+    out.gain.setValueAtTime(o.gain ?? 1, t + Math.max(0, end - 0.03));
+    out.gain.linearRampToValueAtTime(0, t + end);
+    src.connect(out);
+    src.start(t, take.start, take.dur);
+    src.onended = () => out.disconnect();
+    return true;
+  }
+
   private panner(pos?: THREE.Vector3, ref = 4, rolloff = 1.2): PannerNode {
     const p = this.ctx.createPanner();
     p.panningModel = 'HRTF';
@@ -1089,8 +1166,10 @@ export class AudioEngine implements SfxApi {
    * shots arrive later (speed of sound), lose their highs, and roll down the
    * valley as an echo.
    */
-  gunshot(snd: GunSound, pos: THREE.Vector3, shooterIsPlayer: boolean): void {
+  gunshot(snd: GunSound, pos: THREE.Vector3, shooterIsPlayer: boolean, id?: string): void {
     if (!this.started) return;
+    // A recorded gun (Campus Quest loads them): the take placed in the world the same way.
+    if (id && this.playSample(`shot:${id}`, pos, { gain: snd.level * 1.1, ref: shooterIsPlayer ? 3 : 8, rolloff: 0.9, bus: 'guns', room: 0.06, echo: 0.22 + snd.tail * 0.06, delay: shooterIsPlayer ? 0 : Math.min(0.6, pos.distanceTo(this.listenerPos) / 343) })) return;
     const c = this.ctx;
     const dist = pos.distanceTo(this.listenerPos);
     const delay = shooterIsPlayer ? 0 : Math.min(0.6, dist / 343);
@@ -1124,6 +1203,7 @@ export class AudioEngine implements SfxApi {
   /** Handling noises: magazines, slides, pumps, bolts, cylinders, shells. */
   gunMech(kind: GunMech, pos: THREE.Vector3): void {
     if (!this.started) return;
+    if (this.playSample(`mech:${kind}`, pos, { gain: 0.85, ref: 2, rolloff: 1.4, room: 0.05 })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.005;
     const out = c.createGain();
@@ -1157,6 +1237,11 @@ export class AudioEngine implements SfxApi {
 
   /** Bullet striking a surface near the listener. */
   bulletImpact(surface: string, pos: THREE.Vector3): void {
+    if (this.started && this.playSample(`impact:${surface}`, pos, { gain: 0.9, ref: 3, rolloff: 1.1, room: 0.12 })) {
+      // Now and then a round whines off a hard surface.
+      if ((surface === 'metal' || surface === 'steel' || surface === 'rock') && Math.random() < 0.3) this.playSample('ricochet', pos, { gain: 0.5, ref: 4, rolloff: 1, room: 0.15, delay: 0.02 });
+      return;
+    }
     if (!this.started) return;
     if (pos.distanceTo(this.listenerPos) > 70) return;
     const c = this.ctx;

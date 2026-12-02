@@ -2,7 +2,7 @@
 // missions all read from it. Values are fictional game balance, not real-world
 // ballistics. Hostile NPCs have 100 health.
 
-export type WeaponId = 'p9' | 'bridger' | 'ranger12' | 'vireo' | 'marten' | 'ironwood' | 'ridgeline' | 'longwatch';
+export type WeaponId = 'p9' | 'bridger' | 'ranger12' | 'vireo' | 'marten' | 'ironwood' | 'ridgeline' | 'longwatch' | 'service' | 'mosin';
 export type AmmoType = '9mm' | '.44' | '12ga' | '5.56' | '7.62' | '.30-06';
 export type FireMode = 'semi' | 'auto' | 'pump' | 'bolt' | 'double-action';
 export type ReloadStyle = 'magazine' | 'speedloader' | 'tube' | 'internal';
@@ -94,7 +94,35 @@ export const AMMO_MAX: Record<AmmoType, number> = {
   '.30-06': 40,
 };
 
+/**
+ * Campus Quest's two guns (its weapon wheel, not the forest's slots): the Poly Haven service pistol and the scoped
+ * bolt-action rifle, with recorded shots (a Walther PPQ and a Mosin-Nagant, The Free Firearm Sound Library).
+ */
+export const CAMPUS_GUNS: Record<'service' | 'mosin', WeaponDef> = {
+  service: {
+    id: 'service', slot: 0, name: 'Service Pistol', category: 'Pistol',
+    role: 'An old steel service pistol: eight rounds of 9 mm, quick to raise.',
+    hold: 'pistol', ammo: '9mm', magSize: 8, startReserve: 32, fire: 'semi', cycle: 0.16, pellets: 1,
+    damage: 30, headMultiplier: 2.0, range: 25, maxRange: 60,
+    spreadHip: 1.9, spreadAim: 0.45, bloom: 0.45, bloomMax: 2.2, recoilPitch: 1.6, recoilYaw: 0.45,
+    kick: 0.035, kickRot: 0.3, reload: 'magazine', reloadTime: 1.5, emptyExtra: 0.35,
+    aimDistance: 1.8, aimFov: 0.88, adsTime: 0.16, stagger: 0.4,
+    sound: { body: 900, crack: 0.65, boom: 0.3, tail: 0.9, level: 0.85, action: 'slide' }, moveScale: 1,
+  },
+  mosin: {
+    id: 'mosin', slot: 0, name: 'Bolt-Action Rifle', category: 'Scoped rifle',
+    role: 'A scoped 7.62 bolt-action: five rounds, one deliberate shot at a time. Hold Shift to steady the scope.',
+    hold: 'rifle', ammo: '7.62', magSize: 5, startReserve: 20, fire: 'bolt', cycle: 1.1, pellets: 1,
+    damage: 95, headMultiplier: 2.5, range: 150, maxRange: 300,
+    spreadHip: 3.4, spreadAim: 0.06, bloom: 0, bloomMax: 0, recoilPitch: 5.5, recoilYaw: 0.8,
+    kick: 0.055, kickRot: 0.16, reload: 'internal', reloadTime: 0.55, emptyExtra: 0.4,
+    aimDistance: 1.45, aimFov: 0.62, adsTime: 0.36, scopeFov: 12, stagger: 1,
+    sound: { body: 420, crack: 1.0, boom: 0.9, tail: 2.4, level: 1.0, action: 'bolt' }, moveScale: 0.95,
+  },
+};
+
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
+  ...CAMPUS_GUNS,
   p9: {
     id: 'p9', slot: 1, name: 'Warden P9', category: 'Compact pistol',
     role: 'Light, quick and accurate up close. The ranger\'s service sidearm.',

@@ -6,10 +6,16 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type PhysicsWorld } from '../physics/physics.ts';
-import type { TerrainData } from '../world/terrain.ts';
 import type { WeaponDef } from './defs.ts';
 
 export type Surface = 'dirt' | 'gravel' | 'mud' | 'rock' | 'wood' | 'metal' | 'steel' | 'paper' | 'water' | 'cloth' | 'foliage';
+
+/** The ground shots land on: the forest's terrain, or Campus Quest's (no water, one surface). */
+export interface CombatGround {
+  heightAt(x: number, z: number): number;
+  waterAt?(x: number, z: number): { level: number } | null;
+  surfaceAt?(x: number, z: number): string;
+}
 
 export interface PartHit {
   dist: number;
@@ -57,7 +63,9 @@ const _ray = { origin: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 1 } };
 
 export class Combat {
   private physics: PhysicsWorld;
-  private terrain: TerrainData;
+  private terrain: CombatGround;
+  /** What untagged scenery is made of: timber in the forest, brick and concrete on campus. */
+  defaultSurface: Surface = 'wood';
   readonly hittables = new Set<Hittable>();
   readonly noises: NoiseEvent[] = [];
   /** The player's own body (hit by NPC shots, ignored by the player's traces). */
@@ -65,7 +73,7 @@ export class Combat {
   time = 0;
   private ray: RAPIER.Ray;
 
-  constructor(physics: PhysicsWorld, terrain: TerrainData) {
+  constructor(physics: PhysicsWorld, terrain: CombatGround) {
     this.physics = physics;
     this.terrain = terrain;
     this.ray = new physics.R.Ray(_ray.origin, _ray.dir);
@@ -91,8 +99,9 @@ export class Combat {
 
   private surfaceOf(c: RAPIER.Collider, p: THREE.Vector3): Surface {
     if (c.handle === this.physics.terrainCollider.handle) {
-      if (this.terrain.waterAt(p.x, p.z) && p.y < (this.terrain.waterAt(p.x, p.z)?.level ?? -1e9) + 0.05) return 'water';
-      const s = this.terrain.surfaceAt(p.x, p.z);
+      const w = this.terrain.waterAt?.(p.x, p.z);
+      if (w && p.y < w.level + 0.05) return 'water';
+      const s = this.terrain.surfaceAt?.(p.x, p.z) ?? 'dirt';
       if (s === 'gravel') return 'gravel';
       if (s === 'mud') return 'mud';
       if (s === 'rock') return 'rock';
@@ -100,7 +109,7 @@ export class Combat {
     }
     // Vehicles are metal; tagged scenery uses its tag; other buildings are timber.
     if (c.parent()?.isDynamic()) return 'metal';
-    return (this.physics.surfaces.get(c.handle) as Surface | undefined) ?? 'wood';
+    return (this.physics.surfaces.get(c.handle) as Surface | undefined) ?? this.defaultSurface;
   }
 
   /** World geometry only (static scenery, terrain, vehicles). */
