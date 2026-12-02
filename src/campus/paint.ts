@@ -15,7 +15,7 @@ const GROUND: Record<string, string> = {
   // The WRC ground is hard-packed earth, not turf.
   soccer: '#9a8662', table_tennis: '#9b9a93', badminton: '#4d6b5c', pitch: '#7a8a55',
   // Roads: overridden by the asphalt texture's own average colour on the ground (paintPlan's roadTone, world.ts).
-  road: '#706f6a', roadEdge: '#76746c', residentialRoad: '#76746e', service: '#73726c', footway: '#b9b2a3', footEdge: '#58544c', path: '#8b7150', steps: '#9d978c',
+  road: '#706f6a', roadEdge: '#76746c', residentialRoad: '#76746e', service: '#73726c', footway: '#b9b2a3', footEdge: '#58544c', path: '#8b7150', steps: '#9d978c', trail: '#8a7255',
   track: '#86735a', drain: '#4c524c', apron: '#a39e92', footprint: '#77746d',
 };
 
@@ -110,6 +110,52 @@ export function approaches(): LineData[] {
   return out;
 }
 
+/** Roads with a pavement beside them: the campus roads and paved service roads. */
+const ROADS = /^(primary|secondary|tertiary|trunk|residential|unclassified|living_street|service)$/;
+const pavementCache = new WeakMap<LineData, boolean>();
+
+/**
+ * A footpath that runs along a road (a pavement), not one between buildings or across the lawns: most of its
+ * length (60%) within a few metres of a paved road's edge and running the same way. Pavements stay concrete and
+ * are built up off the ground with a kerb (world.ts pavements); the other paths are trodden earth.
+ */
+export function isPavement(l: LineData): boolean {
+  let v = pavementCache.get(l);
+  if (v !== undefined) return v;
+  v = false;
+  if (/^(footway|pedestrian|path|cycleway)$/.test(l.kind) && !l.area && l.pts.length >= 2) {
+    const roads = DATA.lines.filter((r) => ROADS.test(r.kind) && !r.area && r.pts.length >= 2 && r.surface !== 'unpaved' && r.surface !== 'gravel' && r.surface !== 'dirt');
+    let near = 0;
+    let total = 0;
+    for (let i = 0; i + 1 < l.pts.length; i += 1) {
+      const [ax, az] = l.pts[i];
+      const [bx, bz] = l.pts[i + 1];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 0.2) continue;
+      const dx = (bx - ax) / len, dz = (bz - az) / len;
+      const n = Math.max(1, Math.round(len / 2));
+      for (let s = 0; s < n; s += 1) {
+        const x = ax + dx * len * ((s + 0.5) / n), z = az + dz * len * ((s + 0.5) / n);
+        total += 1;
+        const hit = roads.some((r) => {
+          for (let j = 0; j + 1 < r.pts.length; j += 1) {
+            const q = segDist(x, z, r.pts[j], r.pts[j + 1]);
+            if (q.d > r.w / 2 + walkWidth(l) / 2 + 3) continue;
+            const rx = r.pts[j + 1][0] - r.pts[j][0], rz = r.pts[j + 1][1] - r.pts[j][1];
+            const rl = Math.hypot(rx, rz) || 1;
+            if (Math.abs((rx * dx + rz * dz) / rl) > 0.85) return true;
+          }
+          return false;
+        });
+        if (hit) near += 1;
+      }
+    }
+    v = total > 0 && near / total >= 0.6;
+  }
+  pavementCache.set(l, v);
+  return v;
+}
+
 function lineStyle(l: LineData): { key: string; edge?: string; w: number } | null {
   switch (l.kind) {
     case 'primary': case 'secondary': case 'tertiary': case 'trunk':
@@ -117,9 +163,10 @@ function lineStyle(l: LineData): { key: string; edge?: string; w: number } | nul
     case 'residential': case 'unclassified': case 'living_street':
       return { key: 'residentialRoad', edge: 'roadEdge', w: l.w };
     case 'service': return { key: l.surface === 'unpaved' || l.surface === 'gravel' ? 'track' : 'service', w: l.w };
-    // Every walking path is paved (roads keep their own surfaces).
+    // Pavements along the roads are paved; every other walking path is trodden earth (the approaches the game
+    // adds to the temple are paving stones).
     case 'footway': case 'pedestrian': case 'cycleway': case 'path':
-      return { key: 'footway', edge: 'footEdge', w: walkWidth(l) };
+      return isPavement(l) || (l.surface === 'paving_stones' && !DATA.lines.includes(l)) ? { key: 'footway', edge: 'footEdge', w: walkWidth(l) } : { key: 'path', w: walkWidth(l) };
     case 'steps': return { key: 'steps', w: l.w };
     case 'track': return { key: 'track', w: l.w };
     case 'drain': return { key: 'drain', w: l.w };
@@ -210,9 +257,24 @@ export function paintPlan(size: number, style: Style, scan?: ScanGround, roadTon
     // Footpaths (fitted to the trails in the photo by the survey script), every one paved: a
     // concrete kerb edge, then slab paving with its joints, so each path reads clearly where it runs.
     // Roads keep their own surface (drawn below).
-    const walks = [...DATA.lines.filter((l) => /^(footway|path|pedestrian|steps)$/.test(l.kind) && !l.area && l.pts.length > 1), ...approaches()];
+    const all = [...DATA.lines.filter((l) => /^(footway|path|pedestrian|steps)$/.test(l.kind) && !l.area && l.pts.length > 1), ...approaches()];
+    const walks = all.filter((l) => lineStyle(l)?.key !== 'path');
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    // The earth paths between the buildings: packed soil, darker and soft at the edges where the grass is worn.
+    const trails = all.filter((l) => lineStyle(l)?.key === 'path');
+    for (const l of trails) {
+      trace(l.pts, false);
+      ctx.strokeStyle = 'rgba(92,74,52,0.5)';
+      ctx.lineWidth = (walkWidth(l) + 0.9) * k;
+      ctx.stroke();
+    }
+    for (const l of trails) {
+      trace(l.pts, false);
+      ctx.strokeStyle = GROUND.trail;
+      ctx.lineWidth = walkWidth(l) * k;
+      ctx.stroke();
+    }
     for (const l of walks) {
       trace(l.pts, false);
       ctx.strokeStyle = 'rgba(88,84,76,0.92)';
@@ -541,7 +603,7 @@ export function paintEarth(size: number, scan?: ScanGround): { rgb: HTMLCanvasEl
   }
   ctx.globalCompositeOperation = 'source-over';
   for (const { l, s } of lines) {
-    if (s.key !== 'track') continue;
+    if (s.key !== 'track' && s.key !== 'path') continue;
     trace(ctx, l.pts, !!l.area);
     ctx.strokeStyle = '#00ff00';
     ctx.lineWidth = s.w * k;
@@ -556,7 +618,7 @@ export function paintEarth(size: number, scan?: ScanGround): { rgb: HTMLCanvasEl
   wctx.filter = `blur(${Math.max(1, 0.5 * k)}px)`;
   wctx.strokeStyle = '#fff';
   for (const { l, s } of lines) {
-    if (s.key !== 'footway' && s.key !== 'steps') continue;
+    if (s.key !== 'footway' && s.key !== 'steps' && s.key !== 'path') continue;
     trace(wctx, l.pts, false);
     wctx.lineWidth = (s.w + 2.4) * k;
     wctx.stroke();
@@ -573,7 +635,7 @@ export function paintEarth(size: number, scan?: ScanGround): { rgb: HTMLCanvasEl
       g.fill();
     }
     for (const { l, s } of lines) {
-      if (s.key === 'drain' || (g === ctx && s.key === 'track')) continue;
+      if (s.key === 'drain' || (g === ctx && (s.key === 'track' || s.key === 'path'))) continue;
       trace(g, l.pts, !!l.area);
       g.lineWidth = s.w * k;
       g.stroke();

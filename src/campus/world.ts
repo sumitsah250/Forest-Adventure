@@ -21,7 +21,7 @@ import {
   type BuildingData, type LineData, type Pt,
 } from './geo.ts';
 import { CLS, type CampusGround } from './ground.ts';
-import { approaches, classGrid, paintEarth, paintGrass, paintLeaves, paintPlan, paintSurfaces } from './paint.ts';
+import { approaches, classGrid, isPavement, paintEarth, paintGrass, paintLeaves, paintPlan, paintSurfaces } from './paint.ts';
 import { loadScanGround, scanGround } from './scanGround.ts';
 import { roadDecals } from './roadSurface.ts';
 import { RING, SEAT_DEPTH, arcSolid, atlasPlane, gardenFonts, inGarden, paintStoneAtlas, tccGarden, type AtlasRegion } from './garden.ts';
@@ -461,6 +461,8 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     concrete: plain(surf.painted_concrete, T.painted_concrete, 'detail', { albedo: 0.55, relief: 0.6 }),
     // The road kerbs: worn cast concrete of their own (pitted, stained), not the painted concrete of walls and steps.
     kerb: plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.9 }),
+    // The pavements along the roads: concrete pavers at their real size, as the paving on the ground was.
+    pavement: plain(surf.concrete_pavers, T.concrete_pavers, 'detail', { relief: 1.2 }),
   };
   // Indoors: terrazzo floors, granite on stairs and washroom walls, brick, plastered walls, painted plaster ceilings.
   texturePalette({ floor: surf.terrazzo_tiles, tile: surf.granite_tile, brick: surf.brick_wall_02, plaster: surf.white_plaster_rough_01, dado: surf.painted_concrete, detail: wallDetail, ceilingSize: preset.textureSize });
@@ -725,6 +727,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   }
   standTiers(kit, ground, physics);
   kerbs(kit, ground);
+  pavements(kit, ground, physics);
 
   const gate = mainGate(group, kit, ground, physics);
   // The guards' posts. Gate Mama: just inside the main gate, by the guard room's face, watching the road
@@ -2448,7 +2451,7 @@ function doorSteps(group: THREE.Group, e: Entrance, floor: number, physics: Phys
 
 // ==================================================================== kit: merged primitives
 
-type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar' | 'slate' | 'kerb';
+type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar' | 'slate' | 'kerb' | 'pavement';
 
 /** World-mapped surfaces for kit materials (set by buildCampus once the textures are in). */
 let KIT_SURFACES: Partial<Record<KitMat, WorldTexOptions>> = {};
@@ -2478,6 +2481,8 @@ const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?
   slate: { color: '#34332f', roughness: 0.42 },
   // Road kerbs: weathered grey concrete, darker than fresh (worn concrete texture over it, KIT_SURFACES).
   kerb: { color: '#96928a', roughness: 0.92 },
+  // The raised pavements' tops: light concrete pavers (their joints and relief from the texture, KIT_SURFACES).
+  pavement: { color: '#bfb8a9', roughness: 0.9 },
 };
 
 class Kit {
@@ -4197,8 +4202,9 @@ function kerbs(kit: Kit, ground: CampusGround): void {
     if (l.area || l.tunnel || l.pts.length < 2) return null;
     const paved = l.surface !== 'unpaved' && l.surface !== 'gravel' && l.surface !== 'dirt' && l.surface !== 'ground';
     if (/^(primary|secondary|tertiary|residential|unclassified|living_street)$/.test(l.kind) || (l.kind === 'service' && paved)) return { mat: 'kerb', half: l.w / 2, w: 0.16, h: 0.15 };
-    // Every walking path is paved at least 1.8 m wide (paint.ts).
-    if (/^(footway|pedestrian|path|cycleway)$/.test(l.kind)) return { mat: 'stone', half: Math.max(1.8, l.w) / 2, w: 0.1, h: 0.045 };
+    // The pavements along roads are built up with kerbs of their own (pavements, below); the earth paths between
+    // the buildings have no edging. The paved approaches the game adds (the temple's) keep a low stone edge.
+    if (/^(footway|pedestrian|path|cycleway)$/.test(l.kind)) return isPavement(l) || DATA.lines.includes(l) ? null : { mat: 'stone', half: Math.max(1.8, l.w) / 2, w: 0.1, h: 0.045 };
     return null;
   };
   const soft = (c: number) => c === CLS.grass || c === CLS.soil;
@@ -4281,6 +4287,128 @@ function kerbs(kit: Kit, ground: CampusGround): void {
     }
   }
   for (const [mat, tri] of out) {
+    if (!tri.length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
+    g.computeVertexNormals();
+    kit.add(mat, g, 0, 0, 0);
+  }
+}
+
+// ==================================================================== raised pavements
+
+/** How high the pavements stand over the ground beside them (m). */
+const PAVEMENT_H = 0.14;
+
+/**
+ * The pavements along the roads (paint.ts isPavement), built up off the ground: a slab PAVEMENT_H high the width
+ * of the path, concrete pavers on top and worn concrete kerb faces down each side and across each end, following
+ * the ground. It drops to the road at every crossing (where the path meets a road) and stops at doorways, steps and
+ * buildings. Solid: static colliders along it (a piece every few metres), so people step up onto it and Kalki and
+ * the karts feel the kerb.
+ */
+function pavements(kit: Kit, ground: CampusGround, physics: PhysicsWorld): void {
+  const steps = DATA.lines.filter((l) => l.kind === 'steps' && l.pts.length >= 2);
+  const nearSteps = (x: number, z: number) => steps.some((s) => s.pts.some((p, i) => i > 0 && segDist(x, z, s.pts[i - 1], p).d < s.w / 2 + 1.2));
+  const top: number[] = [];
+  const side: number[] = [];
+  const H = PAVEMENT_H;
+  const DOWN = 0.12;
+  const quad = (out: number[], a: number[], b: number[], c: number[], d: number[]) => out.push(...a, ...b, ...c, ...a, ...c, ...d);
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  /** One run of centres with their (mitred) left normals: the slab, its faces and colliders. */
+  const build = (run: { x: number; z: number; nx: number; nz: number; half: number }[]) => {
+    if (run.length < 2) return;
+    const edge = (p: (typeof run)[number], s: number, up: boolean) => {
+      const x = p.x + p.nx * p.half * s;
+      const z = p.z + p.nz * p.half * s;
+      return [x, ground.heightAt(x, z) + (up ? H : -DOWN), z];
+    };
+    for (let i = 0; i + 1 < run.length; i += 1) {
+      const a = run[i];
+      const b = run[i + 1];
+      const aL = edge(a, 1, true), aR = edge(a, -1, true), bL = edge(b, 1, true), bR = edge(b, -1, true);
+      // Top (facing up: right, left in the direction of travel).
+      quad(top, aR, bR, bL, aL);
+      // The left and right kerb faces (facing out).
+      quad(side, edge(a, 1, false), aL, bL, edge(b, 1, false));
+      quad(side, edge(a, -1, false), edge(b, -1, false), bR, aR);
+    }
+    // End faces.
+    const f = run[0];
+    const l = run[run.length - 1];
+    quad(side, edge(f, -1, false), edge(f, -1, true), edge(f, 1, true), edge(f, 1, false));
+    quad(side, edge(l, 1, false), edge(l, 1, true), edge(l, -1, true), edge(l, -1, false));
+    // Colliders: straight pieces of up to 6 m along the run.
+    let s0 = 0;
+    while (s0 < run.length - 1) {
+      let s1 = s0 + 1;
+      let len = Math.hypot(run[s1].x - run[s0].x, run[s1].z - run[s0].z);
+      while (s1 + 1 < run.length && len < 6) {
+        const nl = Math.hypot(run[s1 + 1].x - run[s0].x, run[s1 + 1].z - run[s0].z);
+        if (nl < len + Math.hypot(run[s1 + 1].x - run[s1].x, run[s1 + 1].z - run[s1].z) - 0.05) break;
+        s1 += 1;
+        len = nl;
+      }
+      const a = run[s0];
+      const b = run[s1];
+      const ya = ground.heightAt(a.x, a.z);
+      const yb = ground.heightAt(b.x, b.z);
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const hl = Math.hypot(dx, dz) / 2;
+      if (hl > 0.05) {
+        e.set(-Math.atan2(yb - ya, hl * 2), Math.atan2(dx, dz), 0, 'YXZ');
+        q.setFromEuler(e);
+        physics.addBox({ x: (a.x + b.x) / 2, y: (ya + yb) / 2 + (H - DOWN) / 2, z: (a.z + b.z) / 2, hx: a.half, hy: (H + DOWN) / 2, hz: hl + 0.02, quat: { x: q.x, y: q.y, z: q.z, w: q.w } });
+      }
+      s0 = s1;
+    }
+  };
+  for (const l of DATA.lines) {
+    if (!isPavement(l)) continue;
+    const half = Math.max(1.8, l.w) / 2;
+    // Centres every metre or so, with mitred normals at the corners.
+    const pts = l.pts;
+    let run: { x: number; z: number; nx: number; nz: number; half: number }[] = [];
+    const flush = () => {
+      build(run);
+      run = [];
+    };
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[i + 1];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 0.2) continue;
+      const dx = (bx - ax) / len, dz = (bz - az) / len;
+      const n = Math.max(1, Math.ceil(len / 1.2));
+      for (let s = i === 0 ? 0 : 1; s <= n; s += 1) {
+        const t = s / n;
+        const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+        let nx = -dz, nz = dx;
+        let hw = half;
+        // At an inner corner the two segments' normals meet: mitre (capped, so a sharp turn can't spike out).
+        if (s === n && i + 2 < pts.length) {
+          const [cx, cz] = pts[i + 2];
+          const l2 = Math.hypot(cx - bx, cz - bz) || 1;
+          const mx = nx + -(cz - bz) / l2, mz = nz + (cx - bx) / l2;
+          const ml = Math.hypot(mx, mz);
+          if (ml > 1e-3) {
+            nx = mx / ml;
+            nz = mz / ml;
+            hw = Math.min(half * 1.6, half / Math.max(0.5, (nx * -dz + nz * dx)));
+          }
+        }
+        // It drops at a road crossing, and stops at buildings, doorways and steps.
+        const blocked = ground.classAt(x, z) === CLS.road || !!buildingContaining(x, z) || inDoorLane(x, z, half * 0.5) || nearSteps(x, z);
+        if (blocked) flush();
+        else run.push({ x, z, nx, nz, half: hw });
+      }
+    }
+    flush();
+  }
+  for (const [mat, tri] of [['pavement', top], ['kerb', side]] as const) {
     if (!tri.length) continue;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
