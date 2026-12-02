@@ -1063,3 +1063,26 @@ body.cq-race-replay .cq-mini, body.cq-race-replay .cq-stats, body.cq-race-replay
   .race-hud__rcap.show { animation: none; opacity: 1; }
 }
 @keyframes race-count-still { 0%, 80% { opacity: 1; transform: translate(-50%, -50%); } 100% { opacity: 0; transform: translate(-50%, -50%); } }
+
+/* The weapon wheel (arsenal.ts): hold Tab / LB, steer with the mouse or right stick, let go to take it. */
+.cq-wheel {
+  position: absolute; left: 50%; top: 50%; width: min(560px, 92vw, 92vh); aspect-ratio: 1; transform: translate(-50%, -50%) scale(0.92);
+  opacity: 0; pointer-events: none; transition: opacity 0.12s, transform 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.2); z-index: 30;
+  filter: drop-shadow(0 10px 30px rgba(0, 0, 0, 0.55));
+}
+.cq-wheel.open { opacity: 1; transform: translate(-50%, -50%) scale(1); pointer-events: auto; }
+.cq-wheel-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.cq-wheel-slice { fill: rgba(10, 14, 22, 0.72); stroke: rgba(255, 255, 255, 0.1); stroke-width: 1.5; cursor: pointer; transition: fill 0.08s; }
+.cq-wheel-slice.on { fill: rgba(242, 210, 122, 0.3); stroke: var(--cq-gold); stroke-width: 2.5; }
+.cq-wheel-slice.locked { fill: rgba(10, 14, 22, 0.45); cursor: default; }
+.cq-wheel-icon {
+  position: absolute; width: 21%; height: 11%; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center;
+  pointer-events: none; font-size: clamp(22px, 4.4vmin, 34px); color: #fff; opacity: 0.85;
+}
+.cq-wheel-icon img { max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.8)); }
+/* The T-scale has no model file: drawn here, a maple blade under a black head. */
+.cq-wheel-tbar { position: relative; display: block; width: 82%; height: 18%; min-height: 6px; background: #d9bb8c; border-radius: 1px; }
+.cq-wheel-tbar::after { content: ''; position: absolute; right: -4%; top: -170%; width: 8%; height: 440%; background: #17181b; border-radius: 1px; }
+.cq-wheel-mid { position: absolute; left: 50%; top: 50%; width: 34%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
+.cq-wheel-name { font-size: clamp(15px, 3vmin, 21px); font-weight: 700; color: #fff; text-transform: uppercase; letter-spacing: 0.06em; line-height: 1.1; }
+.cq-wheel-line { margin-top: 6px; font-size: clamp(11px, 2vmin, 13px); color: var(--cq-gold); line-height: 1.25; }

@@ -14,6 +14,14 @@ export type GunMech =
 
 type Surface = 'gravel' | 'mud' | 'forest' | 'moss' | 'rock' | 'water' | 'grass' | 'wood' | 'metal';
 
+/** A melee weapon's impact character (Campus Quest's wheel weapons; none for the T-scale). */
+export interface MeleeSound {
+  edge: boolean;
+  metal: boolean;
+  /** 1 for the T-scale; a sledgehammer is about 2. */
+  mass: number;
+}
+
 export class AudioEngine implements SfxApi {
   readonly ctx: AudioContext;
   private master: GainNode;
@@ -1254,17 +1262,36 @@ export class AudioEngine implements SfxApi {
    * (ringing metal, a drone's shell and a crackle of shorted electrics, a dull body thud, stone,
    * or the ground thumped by the head).
    */
-  meleeHit(kind: 'metal' | 'stone' | 'wood' | 'drone' | 'body' | 'ground', strength: number, pos: THREE.Vector3): void {
+  meleeHit(kind: 'metal' | 'stone' | 'wood' | 'drone' | 'body' | 'ground', strength: number, pos: THREE.Vector3, weapon?: MeleeSound): void {
     if (!this.started) return;
     const c = this.ctx;
     const t = c.currentTime + 0.005;
     const out = c.createGain();
-    out.gain.value = Math.min(1.2, 0.55 + strength * 0.35);
+    const mass = weapon?.mass ?? 1;
+    // Heavier weapons land lower and louder.
+    const pf = 1 / Math.sqrt(mass);
+    out.gain.value = Math.min(1.4, (0.55 + strength * 0.35) * Math.sqrt(mass));
     out.connect(this.panner(pos, 4, 1)).connect(this.sfx);
     out.connect(this.reverbSend);
-    // The blade itself: a sharp clack with a short hollow body.
-    this.burst(out, t, { type: 'bandpass', freq: 2900, q: 2.2, dur: 0.045, vol: 0.55 });
-    this.tone(out, t, 420, 260, 0.07, 0.22, 'triangle');
+    if (!weapon) {
+      // The T-scale itself: a sharp clack with a short hollow body.
+      this.burst(out, t, { type: 'bandpass', freq: 2900, q: 2.2, dur: 0.045, vol: 0.55 });
+      this.tone(out, t, 420, 260, 0.07, 0.22, 'triangle');
+    } else if (weapon.edge) {
+      // A blade: a bright slice of noise and a thin steel ring.
+      this.burst(out, t, { type: 'highpass', freq: 4200, dur: 0.09, vol: 0.42 });
+      this.tone(out, t, 3150, 2950, 0.28, 0.05, 'sine');
+      this.tone(out, t, 1180, 1120, 0.18, 0.05, 'sine');
+    } else if (weapon.metal) {
+      // A steel bar or a hammer head: a hard clang.
+      this.burst(out, t, { type: 'bandpass', freq: 2100 * pf, q: 1.6, dur: 0.05, vol: 0.5 });
+      this.tone(out, t, 690 * pf, 650 * pf, 0.3, 0.12, 'sine');
+      this.tone(out, t, 1840 * pf, 1790 * pf, 0.2, 0.05, 'sine');
+    } else {
+      // Wood (the bat): a hollow tok.
+      this.burst(out, t, { type: 'bandpass', freq: 1700, q: 2.5, dur: 0.05, vol: 0.5 });
+      this.tone(out, t, 520, 330, 0.09, 0.3, 'triangle');
+    }
     switch (kind) {
       case 'metal':
         for (const [f, v, d] of [[540, 0.14, 0.7], [1385, 0.09, 0.55], [2470, 0.05, 0.4], [3710, 0.03, 0.3]] as const) this.tone(out, t, f, f * 0.985, d, v, 'sine');
@@ -1276,8 +1303,8 @@ export class AudioEngine implements SfxApi {
         this.tone(out, t + 0.02, 760, 140, 0.9, 0.06, 'sawtooth');
         break;
       case 'body':
-        this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 320, dur: 0.22, vol: 0.9 });
-        this.tone(out, t, 105, 62, 0.16, 0.45);
+        this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 320 * pf, dur: 0.22 * Math.sqrt(mass), vol: 0.9 });
+        this.tone(out, t, 105 * pf, 62 * pf, 0.16 * Math.sqrt(mass), 0.45);
         this.burst(out, t + 0.02, { buf: this.pink, type: 'bandpass', freq: 1300, q: 0.8, dur: 0.12, vol: 0.18 });
         break;
       case 'ground':

@@ -646,6 +646,30 @@ export class Barks {
 
 // ---------------------------------------------------------------------------- the weapon
 
+/**
+ * What is swung: the T-scale, or a melee weapon from the wheel (arsenal.ts). Every one uses the same moves;
+ * its own model (built along +Z from the grip at the origin, like the T-scale), reach, pace and weight.
+ */
+export interface MeleeSpec {
+  id: string;
+  /** Grip to where most hits land (m). */
+  reach: number;
+  /** Move durations are multiplied by this (a sledgehammer is slow, a katana quick). */
+  pace: number;
+  /** Added to every move's power: 1 knocks people down even with a light swing. */
+  bonus: number;
+  /** Weight of the blow (hit-stop, shake, how far people and drones go): 1 for the T-scale. */
+  mass: number;
+  /** An edge (a slice) or blunt (a thud). */
+  edge: boolean;
+  /** Both hands on the handle for every move, this far apart (m along the handle). */
+  twoHanded?: number;
+  trail: string;
+}
+
+/** The T-scale itself. */
+export const TSCALE_SPEC: MeleeSpec = { id: 'tscale', reach: REACH, pace: 1, bonus: 0, mass: 1, edge: false, trail: '#e8f6ff' };
+
 export interface MeleeTarget {
   /** The thing itself (a Drone or a Person): one hit per swing each. */
   key: object;
@@ -685,8 +709,12 @@ export interface MeleeHost {
  */
 export class TScale {
   readonly root = new THREE.Group();
-  private model: THREE.Group;
+  /** Holds whichever weapon is carried (the T-scale's own model, or one from the wheel). */
+  private model = new THREE.Group();
+  private tscaleModel: THREE.Group;
   private glowMat: THREE.MeshStandardMaterial;
+  /** The weapon carried; null: empty-handed (nothing on the back, the attack button does nothing). */
+  private spec: MeleeSpec | null = TSCALE_SPEC;
   private trail = new Trail();
   private fx = new Impacts();
   private arc = new ZapArc();
@@ -734,8 +762,10 @@ export class TScale {
   constructor(host: MeleeHost) {
     this.host = host;
     const m = buildModel();
-    this.model = m.obj;
+    this.tscaleModel = m.obj;
     this.glowMat = m.glow;
+    this.model.name = 'melee-weapon';
+    this.model.add(this.tscaleModel);
     this.root.name = 'tscale-root';
     this.root.add(this.model, this.trail.mesh, this.fx.group, this.arc.mesh);
     const rig = host.player.character;
@@ -751,6 +781,26 @@ export class TScale {
 
   /** Not drawn at all (seated in Kalki: it would stick through the seat). */
   hidden = false;
+
+  /** The weapon carried (null: empty-handed). */
+  get weapon(): MeleeSpec | null {
+    return this.spec;
+  }
+
+  /**
+   * Carries another weapon: `model` is built along +Z from its grip (null with the T-scale's spec: its own).
+   * Whatever was in hand goes away at once; `draw` brings the new one straight into the hand.
+   */
+  setWeapon(spec: MeleeSpec | null, model: THREE.Object3D | null, draw = false): void {
+    this.stow();
+    this.model.clear();
+    this.spec = spec;
+    if (spec) this.model.add(spec === TSCALE_SPEC || !model ? this.tscaleModel : model);
+    if (spec && draw) {
+      this.begin('draw');
+      this.out = true;
+    }
+  }
 
   /** Mid-swing, charging, or drawing / putting away: the arms are busy. */
   get busy(): boolean {
@@ -822,6 +872,12 @@ export class TScale {
       return;
     }
     this.time += dt;
+    if (!this.spec) {
+      // Empty-handed: nothing to swing.
+      if (this.out || this.move) this.stow();
+      else this.release();
+      return;
+    }
     const mouse = input.pointerLocked || input.isTouch;
     const pressed = input.pressed('KeyF') || (mouse && input.pressed('attack'));
     const held = input.held('KeyF') || (mouse && input.held('attack'));
@@ -872,7 +928,9 @@ export class TScale {
     if (m) {
       const was = this.u;
       const holding = m.holdAir !== undefined && this.u >= m.holdAir && !p.grounded;
-      if (!holding) this.u = Math.min(1, this.u + dt / m.dur);
+      // Drawing and putting away take the same time with any weapon; swings go at its pace.
+      const dur = m.hit ? m.dur * (this.spec?.pace ?? 1) : m.dur;
+      if (!holding) this.u = Math.min(1, this.u + dt / dur);
       const u = this.u;
       const crossed = (at: number | undefined) => at !== undefined && was < at && u >= at;
       if (crossed(m.swishAt)) this.host.swing(m.swish!, this.head);
@@ -924,6 +982,8 @@ export class TScale {
     P.roll = THREE.MathUtils.lerp(this.from.roll, this.eval.roll, bw);
     P.crouch = THREE.MathUtils.lerp(this.from.crouch, this.eval.crouch, bw);
     P.grip = THREE.MathUtils.lerp(this.from.grip, this.eval.grip, bw);
+    // A two-handed weapon: the left hand joins the right on the handle for every swing (carried, it rests on the shoulder in one).
+    if (this.spec?.twoHanded && this.inHand && (this.move?.hit || this.charging)) P.grip = Math.max(P.grip, smooth(this.blendT / 0.12));
     // Bounced off a wall: the arm thrown back along the blade, easing out.
     if (this.recoil > 0) {
       P.w.addScaledVector(P.b, -0.2 * this.recoil);
@@ -1006,6 +1066,11 @@ export class TScale {
     return COMBO[this.combo];
   }
 
+  /** A move's power with this weapon (a sledgehammer floors people with any swing). */
+  private power(m: Move): number {
+    return Math.min(3, m.power + (this.spec?.bonus ?? 0));
+  }
+
   // ---------------------------------------------------------------- arms (called by the animator)
 
   private shR = new THREE.Vector3();
@@ -1044,7 +1109,7 @@ export class TScale {
     const free = this.tA.copy(P.l).multiplyScalar(k).add(this.shL);
     let gripPos: THREE.Vector3 | null = null;
     if (P.grip > 0.01) {
-      gripPos = this.tB.copy(r.pos).addScaledVector(r.dir, 0.08).addScaledVector(P.b, 0.11);
+      gripPos = this.tB.copy(r.pos).addScaledVector(r.dir, 0.08).addScaledVector(P.b, this.spec?.twoHanded ?? 0.11);
       // The wrist a hand's length back from the handle, from the left shoulder's side.
       this.across(l.dir, this.chP.copy(gripPos).sub(this.shL), P.b);
       gripPos.addScaledVector(l.dir, -0.08);
@@ -1105,14 +1170,14 @@ export class TScale {
     this.model.updateMatrixWorld(true);
     this.bdir.set(0, 0, 1).applyQuaternion(this.model.quaternion);
     this.grip.copy(this.model.position);
-    this.head.copy(this.grip).addScaledVector(this.bdir, REACH);
+    this.head.copy(this.grip).addScaledVector(this.bdir, this.spec?.reach ?? REACH);
     // The charged glow along the acrylic edge.
     this.glowMat.emissiveIntensity = this.charging ? this.charge * 1.6 + (this.charge >= 1 ? Math.sin(now * 18) * 0.5 + 0.5 : 0) : Math.max(0, this.glowMat.emissiveIntensity - dt * 6);
 
     const m = this.move;
     const live = !!m && !!m.hit && this.inHand && dt > 0;
     if (live && m!.hit && this.u >= m!.hit[0] - 0.05 && this.u <= m!.hit[1] + 0.08) {
-      const colour = m!.power > 1 ? (m!.id === 'spin' ? '#7fe8ff' : '#ffe2a8') : '#e8f6ff';
+      const colour = m!.power > 1 && this.spec === TSCALE_SPEC ? (m!.id === 'spin' ? '#7fe8ff' : '#ffe2a8') : this.spec?.trail ?? '#e8f6ff';
       this.trail.push(this.sa.copy(this.grip).addScaledVector(this.bdir, 0.32), this.sb.copy(this.head).addScaledVector(this.bdir, 0.03), now, colour);
     }
     this.trail.update(now);
@@ -1139,9 +1204,10 @@ export class TScale {
           this.dir.set((t.a.x + t.b.x) / 2 - p.position.x, 0, (t.a.z + t.b.z) / 2 - p.position.z);
           if (this.dir.lengthSq() < 1e-6) this.dir.set(-Math.sin(p.facing), 0, -Math.cos(p.facing));
           this.dir.normalize();
-          this.fx.star(this.at, m.power > 1 ? 1.5 : 1.1, t.kind === 'drone' ? '#bfefff' : '#fff2d6');
-          this.host.hit(t, this.at.clone(), this.dir.clone(), m.power);
-          this.host.impact(t.kind === 'drone' ? 0.075 : m.power > 1 ? 0.06 : 0.045, t.kind === 'drone' ? 0.55 : m.power > 1 ? 0.4 : 0.22);
+          this.fx.star(this.at, this.power(m) > 1 ? 1.5 : 1.1, t.kind === 'drone' ? '#bfefff' : '#fff2d6');
+          this.host.hit(t, this.at.clone(), this.dir.clone(), this.power(m));
+          const w = this.spec?.mass ?? 1;
+          this.host.impact((t.kind === 'drone' ? 0.075 : this.power(m) > 1 ? 0.06 : 0.045) * Math.sqrt(w), Math.min(1, (t.kind === 'drone' ? 0.55 : this.power(m) > 1 ? 0.4 : 0.22) * w));
         }
       }
     }
@@ -1157,7 +1223,7 @@ export class TScale {
       ray.dir = { x: d.x, y: d.y, z: d.z };
       return physics.world.castRayAndGetNormal(ray, len, true, undefined, filter);
     };
-    let hit = cast(this.grip, this.bdir, REACH + 0.02);
+    let hit = cast(this.grip, this.bdir, (this.spec?.reach ?? REACH) + 0.02);
     let o = this.grip;
     let dvec = this.bdir;
     if ((!hit || hit.timeOfImpact < 0.08) && this.hasPrev) {
@@ -1182,7 +1248,7 @@ export class TScale {
     if (body && body.isDynamic()) {
       // Kalki: shove it.
       material = 'metal';
-      const push = body.mass() * (0.5 + 0.4 * m.power);
+      const push = body.mass() * (0.5 + 0.4 * this.power(m));
       body.applyImpulseAtPoint({ x: -n.x * push, y: 0.15 * push, z: -n.z * push }, { x: at.x, y: at.y, z: at.z }, true);
     } else {
       const tag = physics.surfaces.get(c.handle);
@@ -1190,7 +1256,7 @@ export class TScale {
       else if (tag === 'wood') material = 'wood';
     }
     this.fx.star(at, 0.9, material === 'metal' ? '#ffd9a0' : '#f4efe6');
-    this.host.wall(material, at, n, m.power);
+    this.host.wall(material, at, n, this.power(m));
     this.host.impact(0.05, 0.3);
     // A slash bounces off; the spin and the smashes carry through.
     if (!m.spin && m.slamAt === undefined) {
@@ -1208,7 +1274,7 @@ export class TScale {
     const at = new THREE.Vector3(this.head.x, gy + 0.03, this.head.z);
     this.fx.ring(at, 2.2);
     this.fx.star(this.at.copy(at).setY(gy + 0.15), 1.4, '#ffe8c0');
-    this.host.ground(at, m.power);
+    this.host.ground(at, this.power(m));
     this.host.impact(0.07, 0.65);
     // The shockwave: anything low enough within two metres is caught too.
     for (const t of this.host.targets(this.targets)) {

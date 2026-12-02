@@ -14,7 +14,7 @@ import { Atmosphere, type AtmosphereState } from '../render/atmosphere.ts';
 import { setMaxAnisotropy, setTextureCap } from '../render/textures.ts';
 import { windUniforms } from '../render/foliageMaterial.ts';
 import { Player } from '../player/player.ts';
-import { AudioEngine } from '../audio/audio.ts';
+import { AudioEngine, type MeleeSound } from '../audio/audio.ts';
 import { TouchControls } from '../ui/touch.ts';
 import type { TerrainData } from '../world/terrain.ts';
 import { DATA, GATE, GATE_SITE, WORLD_HALF, centroid, pointInPoly } from './geo.ts';
@@ -66,6 +66,7 @@ import { CheckRing, Drone, coinModel, itemModel, shardModel } from './actors.ts'
 import { Cinema, type Shot } from './cinema.ts';
 import { Fireflies, Lightning, Rain, Sparks } from './fx.ts';
 import { Barks, TScale, type MeleeTarget } from './tscale.ts';
+import { WEAPONS, WeaponWheel, weaponById, weaponModel, type WeaponId } from './arsenal.ts';
 import { CampusSound } from './soundscape.ts';
 import { buildHumps } from './ramps.ts';
 import { WheelSpray } from '../vehicles/spray.ts';
@@ -455,6 +456,8 @@ async function boot(): Promise<void> {
   // ------------------------------------------------------------------ reward moments
   /** Real seconds of frozen time left (a hit-stop on big moments) and the camera punch (0..1). */
   let freeze = 0;
+  /** Tests only (window.__campus.timeScale): slows the whole game to look at a moment frame by frame. */
+  let testTimeScale = 1;
   let punch = 0;
   const GOLD = new THREE.Color('#ffd24a');
   const CYAN = new THREE.Color('#38e1ff');
@@ -915,6 +918,8 @@ async function boot(): Promise<void> {
   // at you (the counter) and anyone standing about, who will have something to say about it.
   const barks = new Barks(uiRoot);
   const BARKS = ['Aiya!', 'Oi! Watch it!', 'Ke gareko?!', 'That T-scale is for drawing!', 'Ow! My viva is tomorrow!', 'Bistarai, dai!', "I'll tell the HoD!", 'Go practise orthographic!', 'Hey! Not cool!', 'Aama!', 'My drawing sheet!'];
+  /** Struck with anything but the T-scale. */
+  const HURT = ['Aiya!', 'Oi! Watch it!', 'Ke gareko?!', 'Ow! My viva is tomorrow!', 'Bistarai, dai!', "I'll tell the HoD!", 'Hey! Not cool!', 'Aama!', 'Put that down!', 'Are you crazy?!'];
   const DUST = new THREE.Color('#9a8e7c');
   const EMBER = new THREE.Color('#ffb25a');
   const meleePool = new Map<object, MeleeTarget>();
@@ -1079,6 +1084,12 @@ async function boot(): Promise<void> {
       return null;
     }
   };
+  /** The impact character of what is in hand (none for the T-scale: its own clack). */
+  const meleeSound = (): MeleeSound | undefined => {
+    const w = tscale.weapon;
+    if (!w || w.id === 'tscale') return undefined;
+    return { edge: w.edge, metal: w.id !== 'bat', mass: w.mass };
+  };
   const tscale = new TScale({
     player, physics,
     targets: (out) => {
@@ -1112,28 +1123,29 @@ async function boot(): Promise<void> {
     hit: (t, at, dir, power) => {
       if (t.kind === 'drone') {
         missions.strikeDrone(t.key as Drone, dir, power);
-        audio.meleeHit('drone', power, at);
+        audio.meleeHit('drone', power, at, meleeSound());
         for (let i = 0; i < 28; i += 1) sparks.emit(at, sv.set(dir.x * 3 + (Math.random() - 0.5) * 6, 1 + Math.random() * 4, dir.z * 3 + (Math.random() - 0.5) * 6), i % 3 ? CYAN : WHITE, 0.3 + Math.random() * 0.4, 8);
         return;
       }
       const p = t.key as Person;
       const heavy = power >= 2;
+      const ws = meleeSound();
       p.hit(player.position.x, player.position.z, power, dir.x, dir.z);
-      audio.meleeHit('body', power, at);
+      audio.meleeHit('body', power, at, ws);
       for (let i = 0; i < (heavy ? 14 : 8); i += 1) sparks.emit(at, sv.set(dir.x * (heavy ? 2.5 : 0) + (Math.random() - 0.5) * 2.5, 0.5 + Math.random() * 2, dir.z * (heavy ? 2.5 : 0) + (Math.random() - 0.5) * 2.5), DUST, 0.25 + Math.random() * 0.2, 6);
       // A knock-down: a beat of slow motion as they go over; they say their piece once they are up.
       if (heavy) {
         slowmo(0.32);
         barks.say(p.drawnPos, pickLine(OOF));
-      } else barks.say(p.drawnPos, pickLine(BARKS));
+      } else barks.say(p.drawnPos, pickLine(ws ? HURT : BARKS));
     },
     wall: (material, at, normal, power) => {
-      audio.meleeHit(material, power, at);
+      audio.meleeHit(material, power, at, meleeSound());
       const metal = material === 'metal';
       for (let i = 0; i < (metal ? 22 : 12); i += 1) sparks.emit(at, sv.set(normal.x * 3 + (Math.random() - 0.5) * 4, 0.8 + Math.random() * 3, normal.z * 3 + (Math.random() - 0.5) * 4), metal ? EMBER : DUST, 0.25 + Math.random() * 0.3, metal ? 9 : 5);
     },
     ground: (at, power) => {
-      audio.meleeHit('ground', power, at);
+      audio.meleeHit('ground', power, at, meleeSound());
       for (let i = 0; i < 30; i += 1) {
         const a = Math.random() * Math.PI * 2;
         const s = 2 + Math.random() * 3;
@@ -1151,6 +1163,48 @@ async function boot(): Promise<void> {
     sheathed: () => audio.play('tscaleSheath', player.renderPos),
   });
   scene.add(tscale.root);
+
+  // ------------------------------------------------------------------ the weapon wheel (arsenal.ts)
+  // Hold Tab (LB on a pad) on foot: the world slows, the mouse picks a slice, letting go takes it in hand.
+  const wheel = new WeaponWheel(uiRoot);
+  /** Not in play yet (the guns and the grenade arrive with their own systems). */
+  const lockedWeapons: WeaponId[] = ['pistol', 'rifle', 'grenade'];
+  wheel.setLocked(lockedWeapons);
+  wheel.onTick = () => sfx('hover');
+  let weaponId: WeaponId = 'tscale';
+  try {
+    const saved = localStorage.getItem('cq-weapon') as WeaponId | null;
+    if (saved && WEAPONS.some((w) => w.id === saved) && !lockedWeapons.includes(saved)) weaponId = saved;
+  } catch {
+    /* private mode: start with the T-scale */
+  }
+  /** Takes a weapon in hand (`draw`: straight out, as when picked on the wheel). */
+  const equip = async (id: WeaponId, draw: boolean): Promise<void> => {
+    if (lockedWeapons.includes(id)) return;
+    const w = weaponById(id);
+    weaponId = id;
+    try {
+      localStorage.setItem('cq-weapon', id);
+    } catch {
+      /* not remembered: fine */
+    }
+    if (w.kind === 'melee') {
+      const model = id === 'tscale' ? null : await weaponModel(id).catch(() => null);
+      if (weaponId !== id) return;
+      tscale.setWeapon(w.melee!, model, draw && mode === 'foot');
+    } else tscale.setWeapon(null, null);
+  };
+  wheel.onTap = (id) => {
+    wheel.hide();
+    void equip(id, true);
+  };
+  /** The mouse wheel's step through the weapons that can be taken. */
+  const stepWeapon = (d: number) => {
+    const list = WEAPONS.filter((w) => !lockedWeapons.includes(w.id));
+    const i = list.findIndex((w) => w.id === weaponId);
+    void equip(list[(i + d + list.length) % list.length].id, true);
+  };
+  if (weaponId !== 'tscale') void equip(weaponId, false);
 
   // Kalki stunts.
   let lastDrift = 0;
@@ -2192,7 +2246,7 @@ async function boot(): Promise<void> {
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
 
   let last = performance.now();
   let acc = 0;
@@ -2360,7 +2414,7 @@ async function boot(): Promise<void> {
     // Slow motion for big moments (eases back in over its last part); a hit-stop freezes time briefly.
     slow = Math.max(0, slow - rdt);
     freeze = Math.max(0, freeze - rdt);
-    const dt = freeze > 0 ? 0 : rdt * (slow > 0 ? THREE.MathUtils.lerp(1, 0.3, Math.min(1, slow / 0.25)) : 1) * cutscenes.timeScale * race.timeScale;
+    const dt = freeze > 0 ? 0 : rdt * (slow > 0 ? THREE.MathUtils.lerp(1, 0.3, Math.min(1, slow / 0.25)) : 1) * cutscenes.timeScale * race.timeScale * (wheel.open ? 0.25 : 1) * testTimeScale;
     // Racing while a race is on (it seats the player in a kart); back on foot when it ends (it puts them beside the finish).
     if (race.active && race.playerKart) mode = 'race';
     else if (mode === 'race') mode = 'foot';
@@ -2395,14 +2449,40 @@ async function boot(): Promise<void> {
       }
     }
 
+    // The weapon wheel: held open on foot (a tap of the touch button toggles it); let go to take the pick.
+    const wheelOk = playing && mode === 'foot' && !lookAt;
+    if (!wheelOk) {
+      if (wheel.open) wheel.hide();
+    } else if (input.isTouch) {
+      if (input.pressed('inventory')) {
+        if (wheel.open) wheel.hide();
+        else wheel.show(weaponId);
+      }
+    } else {
+      const held = input.held('inventory') || input.held('camera');
+      if (held && !wheel.open) {
+        wheel.show(weaponId);
+        sfx('open');
+      } else if (!held && wheel.open) {
+        const pick = wheel.hide();
+        if (pick !== weaponId || !tscale.drawn) void equip(pick, true);
+      }
+    }
+    if (wheelOk && !wheel.open && (input.pressed('nextWeapon') || input.pressed('prevWeapon'))) stepWeapon(input.pressed('nextWeapon') ? 1 : -1);
+
     // The T-scale reads the attack button and sets the body's heading, pace and arms for this frame.
-    tscale.update(dt, input, playing && !lookAt, mode === 'foot');
+    tscale.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');
     tscale.hidden = mode !== 'foot';
     let exitPressed = false;
     let look = { x: 0, y: 0 };
     if (playing) {
       time += dt;
       look = input.consumeLook();
+      if (wheel.open) {
+        // The mouse picks on the wheel; the view holds still.
+        wheel.steer(look.x, look.y);
+        look = { x: 0, y: 0 };
+      }
       if (mode === 'foot') {
         player.look(look.x, look.y);
         if (input.pressed('jump')) player.requestJump();
@@ -2700,7 +2780,7 @@ async function boot(): Promise<void> {
       touch?.update({
         mode: mode === 'foot' ? 'foot' : 'vehicle',
         prompt: missions.promptText ? { text: missions.promptText, progress: 0 } : rovePrompt ? { text: rovePrompt, progress: 0 } : null,
-        radio: null, armed: false, drawn: false, melee: true, needsRecovery: (mode === 'kart' && kart.vehicle.needsRecovery) || (!!rk && rk.upsetT > 0.5), flashlight: false, lights: kart.vehicle.lightsOn,
+        radio: null, armed: false, drawn: false, melee: !!tscale.weapon, wheel: true, needsRecovery: (mode === 'kart' && kart.vehicle.needsRecovery) || (!!rk && rk.upsetT > 0.5), flashlight: false, lights: kart.vehicle.lightsOn,
         boost: (mode === 'kart' && kart.boostUnlocked) || mode === 'race',
       });
     }
