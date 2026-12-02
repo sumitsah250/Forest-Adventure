@@ -386,7 +386,87 @@ if (only.includes('crash')) {
   });
 }
 
-const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people', 'kart', 'smash', 'shoot', 'grenade', 'crash'].includes(i));
+// People and walls, Kalki and the player: nobody runs into a wall, through a parked Kalki or through the player.
+if (only.includes('npc')) {
+  const r = await page.evaluate(async () => {
+    const c = window.__campus;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const out = {};
+    // 1. Scared beside the library's west wall (x = -4.4 there), the shot from the open side.
+    const p = c.people.find((q) => !q.route && !q.down);
+    p.place(-6, -21, Math.PI / 2);
+    c.player.teleport(-20, c.ground.heightAt(-20, -21), -21, -Math.PI / 2);
+    await sleep(600);
+    // Every step of the run checked with a ray at waist height against everything solid but the ground.
+    const ray = new c.physics.R.Ray({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 });
+    let prev = p.drawnPos.clone();
+    let crossed = 0;
+    let moved = 0;
+    p.scare(-20, -21);
+    for (let t = 0; t < 40; t += 1) {
+      await sleep(100);
+      const now = p.drawnPos.clone();
+      const d = now.clone().sub(prev).setY(0);
+      const len = d.length();
+      if (len > 1e-3) {
+        moved += len;
+        d.normalize();
+        ray.origin = { x: prev.x, y: prev.y + 0.9, z: prev.z };
+        ray.dir = { x: d.x, y: 0, z: d.z };
+        const hit = c.physics.world.castRay(ray, len, true, undefined, undefined, c.physics.terrainCollider);
+        if (hit) crossed += 1;
+      }
+      prev = now;
+    }
+    out.wall = { ran: +moved.toFixed(1), stepsThroughWalls: crossed, clear: crossed === 0 };
+    // 2. Kalki parked across a walker's path: the walkers never come inside it.
+    // A walker on the move (the player brought near so walkers are posed), Kalki parked across its way 5 m ahead.
+    const w = c.people.filter((q) => q.route && !q.down).sort((a, b) => a.pos.distanceTo(c.player.position) - b.pos.distanceTo(c.player.position))[0];
+    c.player.teleport(w.pos.x + 8, c.ground.heightAt(w.pos.x + 8, w.pos.z), w.pos.z + 8, 0);
+    let vel = null;
+    for (let t = 0; t < 60 && !vel; t += 1) {
+      await sleep(100);
+      if (w.vel.lengthSq() > 0.3) vel = w.vel.clone().setY(0).normalize();
+    }
+    const mx = w.pos.x + vel.x * 5, mz = w.pos.z + vel.z * 5;
+    c.kart.place(mx, mz, Math.atan2(-vel.z, vel.x), c.ground);
+    out.walker = { start: [+w.pos.x.toFixed(1), +w.pos.z.toFixed(1)], kart: [+mx.toFixed(1), +mz.toFixed(1)] };
+    let minK = 99;
+    for (let t = 0; t < 150; t += 1) {
+      await sleep(100);
+      for (const q of c.people) {
+        if (!q.rig.root.visible || q.down) continue;
+        if (q !== w) continue;
+        const d = q.drawnPos;
+        const b = c.kart.vehicle.phys.basis();
+        for (const s of [-1, 0, 1]) minK = Math.min(minK, Math.hypot(d.x - (c.kart.position.x + b.fx * s), d.z - (c.kart.position.z + b.fz * s)));
+      }
+    }
+    out.kart = { minDistance: +minK.toFixed(2), clear: minK > 0.95, walkerMoved: +w.pos.distanceTo(new w.pos.constructor(out.walker.start[0], w.pos.y, out.walker.start[1])).toFixed(1) };
+    // 3. The player standing in a walker's path.
+    c.kart.place(mx + 40, mz + 40, 0, c.ground);
+    let v2 = null;
+    for (let t = 0; t < 80 && !v2; t += 1) {
+      await sleep(100);
+      if (w.vel.lengthSq() > 0.3) v2 = w.vel.clone().setY(0).normalize();
+    }
+    const px = w.pos.x + v2.x * 4, pz = w.pos.z + v2.z * 4;
+    c.player.teleport(px, c.ground.heightAt(px, pz), pz, 0);
+    let minP = 99;
+    for (let t = 0; t < 150; t += 1) {
+      await sleep(100);
+      for (const q of [w]) {
+        if (!q.rig.root.visible || q.down) continue;
+        minP = Math.min(minP, Math.hypot(q.drawnPos.x - c.player.position.x, q.drawnPos.z - c.player.position.z));
+      }
+    }
+    out.player = { minDistance: +minP.toFixed(2), clear: minP > 0.4 };
+    return out;
+  });
+  console.log('npc:', JSON.stringify(r));
+}
+
+const ids = only.filter((i) => !['wheel', 'pistol', 'rifle', 'people', 'kart', 'smash', 'shoot', 'grenade', 'crash', 'npc'].includes(i));
 for (const id of ids.length || only.length ? ids : ['tscale', 'bat', 'crowbar', 'machete', 'hatchet', 'katana', 'sledgehammer']) {
   await page.evaluate((id) => window.__campus.equip(id), id);
   await wait(1200);

@@ -972,6 +972,16 @@ async function boot(): Promise<void> {
   // point projection (the terrain left out: the ground height covers it, exactly and for less).
   const limpFilter = groups(PROBE, GROUP.STATIC | GROUP.VEHICLE);
   const limpN = new THREE.Vector3();
+  // People's straight moves (running from gunfire, jumping clear, a fall's slide) stop short of walls, fences and
+  // trees: a ray at waist height (the terrain left out; posts too, by the probe group).
+  const personRay = new physics.R.Ray({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 });
+  const personFilter = groups(PROBE, GROUP.STATIC);
+  Person.probe = (x, y, z, dx, dz, max) => {
+    personRay.origin = { x, y: y + 0.9, z };
+    personRay.dir = { x: dx, y: 0, z: dz };
+    const hit = physics.world.castRay(personRay, max, true, undefined, personFilter, physics.terrainCollider);
+    return hit ? hit.timeOfImpact : max;
+  };
   Person.ragdolls = {
     heightAt: (x, z) => ground.standAt(x, z),
     collide: (p, r) => {
@@ -2940,6 +2950,14 @@ async function boot(): Promise<void> {
     }
 
     if (state === 'play') kartMeetsPeople();
+    // What people keep clear of: the player on foot, and Kalki (three circles along it), parked or crawling.
+    const obs = Person.obstacles;
+    obs.length = 0;
+    if (mode === 'foot') obs.push({ x: player.position.x, z: player.position.z, r: 0.4 });
+    if (!kalkiStowed) {
+      const kb = kart.vehicle.phys.basis();
+      for (const s of [-1, 0, 1]) obs.push({ x: kart.position.x + kb.fx * s, z: kart.position.z + kb.fz * s, r: 0.95 });
+    }
     for (const p of people) p.update(state === 'title' ? dt : adt, camera.position, state === 'play' ? focus() : null);
 
     // Missions take E first; otherwise E gets in / out of Kalki.

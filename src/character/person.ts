@@ -93,6 +93,16 @@ export class Person {
    * (ragdoll.ts) before getting up; without it (or with too many down at once) the drawn fall stands in.
    */
   static ragdolls: RagdollHost | null = null;
+  /**
+   * Free distance from (x, y, z) along the level direction (dx, dz), up to `max` (Campus Quest: a ray at waist height
+   * against walls, fences and trees). Running from gunfire, jumping clear and sliding in a fall go no further than
+   * this, so nobody passes through a wall. Without it, the way is taken to be clear.
+   */
+  static probe: ((x: number, y: number, z: number, dx: number, dz: number, max: number) => number) | null = null;
+  /** What people keep clear of (the player on foot, Kalki): circles on the ground, set by the host every frame. */
+  static obstacles: { x: number; z: number; r: number }[] = [];
+  /** Stepping aside round an obstacle (drawn only, like `offset`); eases back to nothing once the way is clear. */
+  private avoid = new THREE.Vector3();
   private static live = 0;
   private static readonly MAX_RAGDOLLS = 8;
   private rd: Ragdoll | null = null;
@@ -255,19 +265,34 @@ export class Person {
   scare(fromX: number, fromZ: number): void {
     if (this.busy) return;
     this.leaveSeat();
+    this.foldAvoid();
     const at = this.drawnPos;
     let dx = at.x - fromX;
     let dz = at.z - fromZ;
     const l = Math.hypot(dx, dz) || 1;
-    // Away, a little to one side (people scatter, not file off in a line).
-    const a = Math.atan2(dx / l, dz / l) + (Math.random() - 0.5) * 0.9;
+    // Away, a little to one side (people scatter, not file off in a line); if a wall is that way, the clearest way
+    // more or less away, and no further than a step short of whatever is there (nowhere to run: they just duck).
+    const away = Math.atan2(dx / l, dz / l) + (Math.random() - 0.5) * 0.9;
+    let want = 7 + Math.random() * 5;
+    let a = away;
+    let free = -1;
+    for (const turn of [0, 0.5, -0.5, 1, -1, 1.6, -1.6]) {
+      const c = this.clearance(Math.sin(away + turn), Math.cos(away + turn), want + 0.8);
+      if (c > free) {
+        free = c;
+        a = away + turn;
+      }
+      if (c >= want + 0.8) break;
+    }
+    want = Math.min(want, free - 0.8);
+    if (want < 1.5) want = 0;
     dx = Math.sin(a);
     dz = Math.cos(a);
-    const dist = 7 + Math.random() * 5;
+    const dist = Math.max(0.01, want);
     this.offset0.copy(this.offset);
     this.fleeTo.set(dx * dist, 0, dz * dist).add(this.offset);
     this.fleeVel.set(dx, 0, dz).multiplyScalar(4.6 + Math.random() * 0.8);
-    this.fleeDur = dist / this.fleeVel.length();
+    this.fleeDur = want > 0 ? dist / this.fleeVel.length() : 0.01;
     this.cowerFor = 2.5 + Math.random() * 2.5;
     this.fleeT = 0;
     this.returning = false;
@@ -280,7 +305,59 @@ export class Person {
   /** Where the body is drawn (`pos` plus the slide or jump aside; on the seat when sat). */
   get drawnPos(): THREE.Vector3 {
     if (this.seat && this.sitK > 0 && !this.busy) return this.vis.lerpVectors(this.pos, this.seat.at, smooth(this.sitK));
-    return this.vis.copy(this.pos).add(this.offset);
+    return this.vis.copy(this.pos).add(this.offset).add(this.avoid);
+  }
+
+  /** Free distance from where the body is drawn along (dx, dz) (unit), up to `max`. */
+  private clearance(dx: number, dz: number, max: number): number {
+    if (!Person.probe) return max;
+    const at = this.drawnPos;
+    return Person.probe(at.x, at.y, at.z, dx, dz, max);
+  }
+
+  /** Whatever the body was stepping round becomes part of where it is drawn (a new reaction starts from there). */
+  private foldAvoid(): void {
+    this.offset.add(this.avoid);
+    this.avoid.set(0, 0, 0);
+  }
+
+  /**
+   * Keeping clear of the player and Kalki: pushed out to arm's length of them, a walker heading into one steps round
+   * it to the side it is already on, and waits a moment when it is right in the way.
+   */
+  private steer(dt: number): void {
+    let wx = 0;
+    let wz = 0;
+    const px = this.pos.x + this.offset.x;
+    const pz = this.pos.z + this.offset.z;
+    const vl = Math.hypot(this.vel.x, this.vel.z);
+    for (const o of Person.obstacles) {
+      const rx = px - o.x;
+      const rz = pz - o.z;
+      const d = Math.hypot(rx, rz);
+      const keep = o.r + 0.35;
+      if (d > keep + 1.2 || d < 1e-4) continue;
+      const need = keep + 0.15 - d;
+      if (need > 0) {
+        wx += (rx / d) * need;
+        wz += (rz / d) * need;
+      }
+      if (this.route && vl > 0.1) {
+        const ahead = -(rx * this.vel.x + rz * this.vel.z) / (d * vl);
+        if (ahead > 0.3) {
+          const sx = -this.vel.z / vl;
+          const sz = this.vel.x / vl;
+          const side = Math.sign(rx * sx + rz * sz) || 1;
+          const lat = (keep + 0.3) * ahead * 0.7;
+          wx += sx * side * lat;
+          wz += sz * side * lat;
+          if (ahead > 0.85 && d < keep + 0.5) this.pause = Math.max(this.pause, 0.5);
+        }
+      }
+    }
+    const k = 1 - Math.exp(-6 * dt);
+    this.avoid.x += (wx - this.avoid.x) * k;
+    this.avoid.z += (wz - this.avoid.z) * k;
   }
 
   /**
@@ -320,6 +397,7 @@ export class Person {
     }
     if (this.downT >= 0 && this.downT < FALL + BOUNCE) return;
     this.leaveSeat();
+    this.foldAvoid();
     const l = Math.hypot(dx, dz) || 1;
     this.fallDir.set(dx / l, 0, dz / l);
     this.facing = Math.atan2(-this.fallDir.x, -this.fallDir.z);
@@ -330,6 +408,9 @@ export class Person {
     // A shot drops them where they stand (no slide to speak of) and they stay down longer.
     this.slideV = cause === 'vehicle' ? Math.min(7, speed * 0.55) : cause === 'shot' ? Math.min(1.6, speed * 0.3) : speed;
     this.airH = cause === 'vehicle' ? Math.min(0.85, Math.max(0, speed - 4) * 0.11) : 0;
+    // The drawn fall slides no further than the room behind them (a wall stops it; the body lies a step short).
+    const room = this.clearance(this.fallDir.x, this.fallDir.z, this.slideV / 3.4 + 1.4) - 1.4;
+    this.slideV = Math.max(0, Math.min(this.slideV, room * 3.4));
     this.lieFor = cause === 'vehicle' ? 1.6 + Math.random() * 0.6 : cause === 'shot' || cause === 'blast' ? 3.5 + Math.random() * 2.5 : 0.9 + Math.random() * 0.5;
     this.landed = false;
     this.offset0.copy(this.offset);
@@ -421,10 +502,20 @@ export class Person {
     // Left of its path, or right.
     const nx = -vz / l;
     const nz = vx / l;
-    const side = Math.sign((this.pos.x + this.offset.x - fromX) * nx + (this.pos.z + this.offset.z - fromZ) * nz) || (Math.random() < 0.5 ? -1 : 1);
+    let side = Math.sign((this.pos.x + this.offset.x - fromX) * nx + (this.pos.z + this.offset.z - fromZ) * nz) || (Math.random() < 0.5 ? -1 : 1);
     this.leaveSeat();
+    this.foldAvoid();
+    // The side they stand on, unless a wall is there: then the other, or as far as there is room.
+    let room = this.clearance(nx * side, nz * side, DODGE_DIST + 0.5);
+    if (room < DODGE_DIST + 0.5) {
+      const other = this.clearance(-nx * side, -nz * side, DODGE_DIST + 0.5);
+      if (other > room) {
+        side = -side;
+        room = other;
+      }
+    }
     this.offset0.copy(this.offset);
-    this.dodgeTo.set(nx * side, 0, nz * side).multiplyScalar(DODGE_DIST).add(this.offset);
+    this.dodgeTo.set(nx * side, 0, nz * side).multiplyScalar(Math.max(0, Math.min(DODGE_DIST, room - 0.5))).add(this.offset);
     this.dodgeT = 0;
     this.returning = false;
     this.stumble.set(0, 0, 0);
@@ -441,6 +532,7 @@ export class Person {
     }
     this.blendFrom = null;
     this.tiltSign = 1;
+    this.avoid.set(0, 0, 0);
     this.downT = -1;
     this.fleeT = -1;
     this.dodgeT = -1;
@@ -515,6 +607,8 @@ export class Person {
       this.updateSeated(dt, player);
       return;
     }
+    // Clear of the player and Kalki (not while sat: a bench stays put).
+    if (!this.seat || this.returning) this.steer(dt);
     let lookAt: THREE.Vector3 | null = null;
     let vel = this.vel;
     // A stumble after a hit: a step back that slows to a stop (the feet catch up through the gait).
@@ -567,7 +661,7 @@ export class Person {
       if (this.hasGlance) lookAt = this.glance;
     }
     const at = this.drawnPos;
-    at.y = this.offset.lengthSq() > 0 ? this.ground.heightAt(at.x, at.z) : this.pos.y;
+    at.y = this.offset.lengthSq() + this.avoid.lengthSq() > 0 ? this.ground.heightAt(at.x, at.z) : this.pos.y;
     // Cheering (standing still): fists pumping over the head, a bounce at the knees, eyes on the racer.
     let hands: HandTargets | null = null;
     let crouch = this.flinch * 0.25;
