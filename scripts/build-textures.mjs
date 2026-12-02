@@ -20,6 +20,9 @@
 //   node scripts/build-textures.mjs granite_tile --size=1024   these at another size (overrides SIZE)
 
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+
+/** Sets the forest game loads too, under the old names (kept as they are). */
+const FOREST_SHARED = new Set(['concrete_floor_worn_001', 'rusty_corrugated_iron']);
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -84,7 +87,9 @@ for (const slug of sets) {
   const out = join(OUT, slug);
   mkdirSync(out, { recursive: true });
   // The previous layout (diff.jpg, nor_gl.jpg, rough.jpg, ao.jpg): nothing reads it any more.
-  for (const old of ['diff.jpg', 'nor_gl.jpg', 'rough.jpg', 'ao.jpg', 'disp.jpg']) rmSync(join(out, old), { force: true });
+  // The old one-file-per-map names go, except in the sets the forest game also uses (src/render/textures.ts loadPbr
+  // reads diff, nor_gl and rough by those names; deleting them broke its start once).
+  if (!FOREST_SHARED.has(slug)) for (const old of ['diff.jpg', 'nor_gl.jpg', 'rough.jpg', 'ao.jpg', 'disp.jpg']) rmSync(join(out, old), { force: true });
 
   await jpeg(sharp(diff).resize(size, size, { kernel: 'lanczos3' }), 86).toFile(join(out, `${slug}_diff.jpg`));
   await jpeg(sharp(nor).resize(size, size, { kernel: 'lanczos3' }).removeAlpha(), 92).toFile(join(out, `${slug}_nor_gl.jpg`));
