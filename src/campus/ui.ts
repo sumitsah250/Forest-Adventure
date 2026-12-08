@@ -77,6 +77,8 @@ export interface CompleteInfo {
   teaser: string | null;
   /** Seconds before "next" is chosen on its own (0: wait for the player). */
   autoNext: number;
+  /** The line over the title instead of "Mission N complete" (story 3's optional challenges). */
+  kicker?: string;
 }
 
 export interface ProgressView {
@@ -386,8 +388,8 @@ export class CampusUI implements ModalHost {
     if (n > 1) this.comboEl.classList.add('pop');
   }
 
-  setShards(text: string | null): void {
-    this.shardsEl.textContent = text ? `◆ ${text}` : '';
+  setShards(text: string | null, icon = '◆'): void {
+    this.shardsEl.textContent = text ? `${icon} ${text}` : '';
   }
 
   /** Countdown (or count-up for the time trial); null hides it. */
@@ -699,6 +701,36 @@ export class CampusUI implements ModalHost {
   }
 
   /**
+   * Someone's introduction on first meeting, when the camera can't frame them (on the radio, from Kalki): their
+   * portrait, name, role and who they are. Closes on E, Enter, Space or a tap, or by itself after a few seconds.
+   */
+  introCard(o: { name: string; role: string; line: string; portrait: string | null }): Promise<void> {
+    return new Promise((resolve) => {
+      const ov = this.open('cq-overlay--intro');
+      const card = el('div', 'cq-intro');
+      card.innerHTML = `${o.portrait ? `<img class="cq-intro__face" src="${o.portrait}" alt="">` : `<div class="cq-intro__face cq-intro__face--none">${esc(o.name.slice(0, 1))}</div>`}`
+        + `<div class="cq-intro__body"><div class="cq-intro__role">${esc(o.role)}</div><div class="cq-intro__name">${esc(o.name)}</div>`
+        + `${o.line ? `<div class="cq-intro__line">${esc(o.line)}</div>` : ''}<div class="cq-intro__hint"><kbd>E</kbd></div></div>`;
+      ov.append(card);
+      let done = false;
+      const close = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        if (this.overlay === ov) this.close();
+        resolve();
+      };
+      const timer = window.setTimeout(close, 3600);
+      ov.onclick = close;
+      this.keyHandler = (e) => {
+        if (e.repeat || !['KeyE', 'Enter', 'Space', 'NumpadEnter'].includes(e.code)) return;
+        e.preventDefault();
+        close();
+      };
+    });
+  }
+
+  /**
    * A conversation, a radio call or a document, one subtitle card at a time (dialogue.ts).
    * `who` is the speaker's cast id: it picks the portrait and MITRA's style.
    */
@@ -729,6 +761,21 @@ export class CampusUI implements ModalHost {
     this.sunEl.style.display = '';
     if (this.sunEl.textContent !== text) this.sunEl.textContent = text;
     this.sunEl.classList.toggle('low', low);
+  }
+
+  /**
+   * Story 3, in the same place: the countdown to Tech Fest ("DAY 2 · 6 DAYS TO TECH FEST") and, apart from it,
+   * the mission's own story clock (null in free roam). Null countdown hides it.
+   */
+  setCountdown(countdown: string | null, clock: string | null): void {
+    if (countdown === null) {
+      this.sunEl.style.display = 'none';
+      return;
+    }
+    this.sunEl.style.display = '';
+    this.sunEl.classList.remove('low');
+    const html = `<b class="cq-sunrise__day">${esc(countdown)}</b>${clock ? `<span class="cq-sunrise__clock">${esc(clock)}</span>` : ''}`;
+    if (this.sunEl.innerHTML !== html) this.sunEl.innerHTML = html;
   }
 
   /**
@@ -854,7 +901,7 @@ export class CampusUI implements ModalHost {
       const box = el('div', 'cq-title cq-complete');
       const starHtml = [0, 1, 2].map((i) => `<i class="${i < r.stars ? 'on' : ''} ${i >= r.prevStars && i < r.stars ? 'new' : ''}" style="animation-delay:${0.35 + i * 0.28}s">★</i>`).join('');
       box.innerHTML = `
-        <div class="cq-title__studio">Mission ${r.number} complete</div>
+        <div class="cq-title__studio">${r.kicker ? esc(r.kicker) : `Mission ${r.number} complete`}</div>
         <div class="cq-title__name cq-complete__name">${esc(r.title)}</div>
         <div class="cq-stars">${starHtml}</div>
         <div class="cq-complete__why">
@@ -1216,19 +1263,24 @@ export class CampusUI implements ModalHost {
     onRoam: () => void, onMissions: () => void, onTitle: () => void,
     /** Story 2: minutes left on the sunrise clock, and the share card. */
     v2?: { minutes: string; minutesLabel: string; shareLabel: string; onShare: () => void },
+    /** A story's own words (story 3); the third figure is `third` with its value. Stories 1 and 2 keep these defaults. */
+    words?: { studio: string; name: string; place: string; third: string; thirdValue: string; blurb: string },
   ): void {
     const ov = this.open('cq-overlay--ending');
     const box = el('div', 'cq-title cq-ending');
+    const third = v2
+      ? `<div><span>${esc(v2.minutes)}</span>${esc(v2.minutesLabel)}</div>`
+      : words ? `<div><span>${esc(words.thirdValue)}</span>${esc(words.third)}</div>` : `<div><span>${s.accuracy}</span>riddles cracked</div>`;
     box.innerHTML = `
-      <div class="cq-title__studio">Blackout at WRC · the end</div>
-      <div class="cq-title__name">HERO OF WRC</div>
-      <div class="cq-title__place">The exam is safe, MITRA is free and the tech fest is on. Level ${s.level} · ${esc(s.title)}</div>
+      <div class="cq-title__studio">${esc(words?.studio ?? 'Blackout at WRC · the end')}</div>
+      <div class="cq-title__name">${esc(words?.name ?? 'HERO OF WRC')}</div>
+      <div class="cq-title__place">${esc(words?.place ?? 'The exam is safe, MITRA is free and the tech fest is on.')} Level ${s.level} · ${esc(s.title)}</div>
       <div class="cq-ending__grid">
         <div><span>★ ${esc(s.stars)}</span>stars</div>
         <div><span>${s.coins.toLocaleString()}</span>◈ coins</div>
-        ${v2 ? `<div><span>${esc(v2.minutes)}</span>${esc(v2.minutesLabel)}</div>` : `<div><span>${s.accuracy}</span>riddles cracked</div>`}
+        ${third}
       </div>
-      <p class="cq-title__blurb">Every mission can be replayed for three stars. 24 memory shards are hidden around campus, and Kalki's time trial is waiting for a record.</p>`;
+      <p class="cq-title__blurb">${esc(words?.blurb ?? 'Every mission can be replayed for three stars. 24 memory shards are hidden around campus, and Kalki\'s time trial is waiting for a record.')}</p>`;
     const menu = el('div', 'cq-menu');
     const roam = el('button', 'cq-btn cq-btn--primary', 'Keep exploring');
     roam.onclick = onRoam;

@@ -19,6 +19,11 @@ export interface PauseOptions {
   boardLabel: string;
   onMinis: (() => void) | null;
   minisLabel: string;
+  minisSub?: string;
+  /** Story 3: leave the optional challenge under way (back to the mission it interrupted). */
+  onLeaveSide?: (() => void) | null;
+  leaveSideLabel?: string;
+  leaveSideSub?: string;
   onProgress: () => void;
   onRadioLog: () => void;
   onRestart: (() => void) | null;
@@ -59,10 +64,11 @@ export function pauseMenu(host: MenuHost, sfx: Sfx, o: PauseOptions): void {
   add('race', 'Go-Kart Grand Prix', o.onRace, 'Sign up at the start line');
   add('missions', 'Missions', o.onMissions, 'Replay for ★★★');
   add('board', o.boardLabel, o.onBoard);
-  add('minis', o.minisLabel, o.onMinis);
+  add('minis', o.minisLabel, o.onMinis, o.minisSub);
   add('progress', 'Goals & badges', o.onProgress);
   add('radio', 'Radio log', o.onRadioLog, 'Every line heard so far');
   list.section('Leave');
+  add('leaveSide', o.leaveSideLabel ?? 'Leave this challenge', o.onLeaveSide ?? null, o.leaveSideSub);
   add('restart', 'Restart mission', o.onRestart, 'From its first step');
   add('title', 'Main menu', o.onTitle, 'Progress is saved at each objective');
   panel.append(list.el, list.desc);

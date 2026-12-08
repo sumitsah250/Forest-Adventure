@@ -38,49 +38,12 @@ export const PAINTS: Record<string, Paint> = {
   gold: { name: 'Sunrise Gold', body: '#d9a520', trim: '#7a1020', price: 0 },
 };
 
-export interface KartUpgrades {
-  engine: number;
-  grip: number;
-  boost: number;
-}
+// The spec and the driving help live in kalkiHandling.ts (no model there, so tests/kalki-sim.ts can run them).
+import { ASSIST, kalkiAssist, kartSpec, type KartUpgrades } from './kalkiHandling.ts';
+export { kartSpec, type KartUpgrades };
 
 export const MAX_UPGRADE = 3;
 export const UPGRADE_COST = [250, 500, 900];
-
-/** Physics for the current garage upgrades. */
-export function kartSpec(u: KartUpgrades): VehicleSpec {
-  return {
-    // Geometry from kalki.glb (wheel centres, radius); mass, torque and brakes scaled from
-    // the old go-kart so the buggy accelerates, brakes and drifts the way Kalki always did.
-    mass: 300,
-    com: [0, 0.02, -0.12],
-    boxes: [[0.72, 0.26, 1.3, 0, 0.18, -0.12]],
-    wheelRadius: 0.34,
-    frontZ: 1.0,
-    rearZ: -0.975,
-    halfTrack: 0.87,
-    connectionY: 0.2,
-    suspensionRest: 0.2,
-    suspensionTravel: 0.14,
-    stiffness: 55,
-    compression: 3.2,
-    relaxation: 4.2,
-    frictionSlip: 2.3 + u.grip * 0.35,
-    sideStiffness: 1.1 + u.grip * 0.12,
-    maxSteer: 0.6,
-    torque: 75 + u.engine * 15.5,
-    gears: [8, 5.5, 4.2, 3.3],
-    reverseGear: 7,
-    finalDrive: 1,
-    idleRpm: 900,
-    redline: 4200,
-    brakeForce: 8.5,
-    topSpeed: 15 + u.engine * 1.6,
-    antiRoll: 2900,
-    dragCoef: 0.55,
-    rearBias: 1,
-  };
-}
 
 /** In the air, full steering turns the buggy at up to this rate (rad/s): a little control, not a spin. */
 const AIR_YAW = 1.2;
@@ -115,7 +78,11 @@ export class Kalki {
   locked = true;
   paintId = 'crimson';
 
+  /** The physics world (for the walls Kalki touches: kalkiAssist slides it along them). */
+  private readonly world: PhysicsWorld['world'];
+
   constructor(physics: PhysicsWorld, terrain: TerrainData, x: number, z: number, heading: number, headlightShadows: boolean) {
+    this.world = physics.world;
     this.spec = kartSpec(this.upgrades);
     const built = buildKartModel();
     this.parts = built.parts;
@@ -264,6 +231,8 @@ export class Kalki {
       if (ph.speed > 5) this.driftT += dt;
     }
     this.vehicle.fixedUpdate(dt);
+    // Easy to drive (kalkiHandling.ts): it turns as asked, holds the road and stays on its wheels.
+    if (this.vehicle.occupied) kalkiAssist(ph, dt, { drifting: this.driftDir !== 0, handbrake: ph.input.handbrake }, ASSIST, this.world);
     // Air time: every wheel off the ground.
     let contact = false;
     for (let i = 0; i < 4; i += 1) if (ph.controller.wheelIsInContact(i)) contact = true;

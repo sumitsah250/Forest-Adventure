@@ -1,12 +1,14 @@
 // Side activities that pay out between (and during) missions:
 //  - Memory shards: 24 glowing pieces of MITRA's memory at landmarks around campus.
 //  - Kalki Time Trial: a sprint along the ring road through a start gate, with medals,
-//    against a see-through ghost of your best run.
+//    against a see-through ghost of your best run. Story 3 adds a second course, the Tech Fest
+//    Sprint, with its own medals, record and ghost (the ring-road trial is unchanged).
+//  - Fest passes (story 3): gold passes at named places, picked up like shards; kept apart from them.
 
 import * as THREE from 'three';
 import { DATA, pointInPoly, centroid, type Pt } from './geo.ts';
 import type { CampusGround } from './ground.ts';
-import { CheckRing, animateItem, shardModel } from './actors.ts';
+import { CheckRing, animateItem, passModel, shardModel } from './actors.ts';
 import { TRIAL_MEDALS, TRIAL_ROUTE } from './story.ts';
 import { resample } from './missions.ts';
 import { has, saveProfile, type Profile } from './profile.ts';
@@ -23,9 +25,9 @@ interface GhostRun {
   f: number[];
 }
 
-function loadGhost(): GhostRun | null {
+function loadGhost(key: string): GhostRun | null {
   try {
-    const raw = localStorage.getItem(GHOST_KEY);
+    const raw = localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as GhostRun) : null;
   } catch {
     return null;
@@ -54,6 +56,44 @@ export function shardSpots(): Pt[] {
   return out.slice(0, SHARD_COUNT);
 }
 
+/** A time-trial course: the route, its medals, where its record and ghost are kept, and what unlocks it. */
+export interface TrialCourseDef {
+  id: string;
+  name: string;
+  route: Pt[];
+  medals: { name: string; time: number; coins: number }[];
+  ghostKey: string;
+  unlock: string;
+  best(p: Profile): number | null;
+  setBest(p: Profile, t: number): void;
+}
+
+/** The original Kalki Time Trial on the ring road (stories 1 and 2 unlock it with 'trial'). */
+const RING_TRIAL: TrialCourseDef = {
+  id: 'ring', name: 'Kalki Time Trial', route: TRIAL_ROUTE, medals: TRIAL_MEDALS, ghostKey: GHOST_KEY, unlock: 'trial',
+  best: (p) => p.trialBest,
+  setBest: (p, t) => {
+    p.trialBest = t;
+  },
+};
+
+interface Course {
+  def: TrialCourseDef;
+  gate: CheckRing;
+  rings: CheckRing[];
+  pts: Pt[];
+  ghostRun: GhostRun | null;
+}
+
+/** Story 3's fest passes: where they are, what each pays, and the words. */
+export interface PassesDef {
+  spots: { x: number; z: number }[];
+  coins: number;
+  bonus: number;
+  found: string;
+  all: string;
+}
+
 export interface ExtrasContext {
   scene: THREE.Scene;
   ground: CampusGround;
@@ -67,20 +107,23 @@ export interface ExtrasContext {
   reward?: (at: THREE.Vector3, kind: 'small' | 'medium' | 'big', coins: number) => void;
   /** A memory shard was picked up (story 2 opens a bonus riddle). */
   onShard?: () => void;
+  /** More time-trial courses besides the ring road (story 3's Tech Fest Sprint). */
+  courses?: TrialCourseDef[];
+  /** Story 3's fest passes. */
+  passes?: PassesDef;
 }
 
 export class Extras {
   private c: ExtrasContext;
   private shards: { i: number; x: number; z: number; obj: THREE.Group }[] = [];
+  private passObjs: { i: number; x: number; z: number; obj: THREE.Group }[] = [];
   private group = new THREE.Group();
-  private gate: CheckRing | null = null;
-  private trialRings: CheckRing[] = [];
-  private trialPts: Pt[] = [];
-  /** Running time trial: next ring and elapsed time. */
-  trial: { at: number; t: number } | null = null;
+  private courses: Course[] = [];
+  /** Running time trial: its course, next ring and elapsed time. */
+  trial: { course: Course; at: number; t: number } | null = null;
   readonly total: number;
+  readonly passTotal: number;
   private ghost: THREE.Object3D | null = null;
-  private ghostRun: GhostRun | null = loadGhost();
   private rec: number[] = [];
   private recT = 0;
   private q0 = new THREE.Quaternion();
@@ -98,21 +141,32 @@ export class Extras {
       this.group.add(obj);
       this.shards.push({ i, x, z, obj });
     });
-    // Time trial: the start gate, then the rings along the route.
-    const pts = resample(TRIAL_ROUTE, 32);
-    const [sx, sz] = TRIAL_ROUTE[0];
-    const [nx, nz] = TRIAL_ROUTE[1];
-    this.gate = new CheckRing(sx, c.ground.heightAt(sx, sz), sz, Math.atan2(nx - sx, nz - sz), '#38e1ff');
-    this.group.add(this.gate.obj);
-    this.trialPts = pts;
-    pts.forEach((p, i) => {
-      const q = pts[Math.min(pts.length - 1, i + 1)];
-      const o = pts[Math.max(0, i - 1)];
-      const r = new CheckRing(p[0], c.ground.heightAt(p[0], p[1]), p[1], Math.atan2(q[0] - o[0], q[1] - o[1]), '#38e1ff');
-      r.obj.visible = false;
-      this.group.add(r.obj);
-      this.trialRings.push(r);
+    const passes = c.passes?.spots ?? [];
+    this.passTotal = passes.length;
+    passes.forEach(({ x, z }, i) => {
+      const obj = passModel();
+      obj.position.set(x, c.ground.standAt(x, z), z);
+      obj.visible = false;
+      this.group.add(obj);
+      this.passObjs.push({ i, x, z, obj });
     });
+    // Time trials: each course's start gate, then the rings along its route.
+    for (const def of [RING_TRIAL, ...(c.courses ?? [])]) {
+      const pts = resample(def.route, 32);
+      const [sx, sz] = def.route[0];
+      const [nx, nz] = def.route[1];
+      const gate = new CheckRing(sx, c.ground.heightAt(sx, sz), sz, Math.atan2(nx - sx, nz - sz), '#38e1ff');
+      this.group.add(gate.obj);
+      const rings = pts.map((p, i) => {
+        const q = pts[Math.min(pts.length - 1, i + 1)];
+        const o = pts[Math.max(0, i - 1)];
+        const r = new CheckRing(p[0], c.ground.heightAt(p[0], p[1]), p[1], Math.atan2(q[0] - o[0], q[1] - o[1]), '#38e1ff');
+        r.obj.visible = false;
+        this.group.add(r.obj);
+        return r;
+      });
+      this.courses.push({ def, gate, rings, pts, ghostRun: loadGhost(def.ghostKey) });
+    }
     this.refresh();
   }
 
@@ -125,14 +179,27 @@ export class Extras {
     const p = this.c.profile;
     const on = has(p, 'shards');
     for (const s of this.shards) s.obj.visible = on && !p.shards.includes(s.i);
-    if (this.gate) this.gate.obj.visible = has(p, 'trial') && !this.trial;
-    this.c.ui.setShards(on ? `${p.shards.length} / ${this.total}` : null);
+    for (const s of this.passObjs) s.obj.visible = !p.passes.includes(s.i);
+    for (const k of this.courses) k.gate.obj.visible = has(p, k.def.unlock) && !this.trial;
+    if (this.passTotal) this.c.ui.setShards(`${p.passes.length} / ${this.passTotal}`, '✦');
+    else this.c.ui.setShards(on ? `${p.shards.length} / ${this.total}` : null);
   }
 
-  /** Nearest uncollected shards within 70 m, for the minimap. */
+  /** Nearest uncollected shards (and fest passes) within 70 m, for the minimap. */
   nearShards(x: number, z: number): { x: number; z: number }[] {
-    if (!has(this.c.profile, 'shards')) return [];
-    return this.shards.filter((s) => s.obj.visible && Math.hypot(s.x - x, s.z - z) < 70).map((s) => ({ x: s.x, z: s.z }));
+    const near = (list: { x: number; z: number; obj: THREE.Object3D }[]) => list.filter((s) => s.obj.visible && Math.hypot(s.x - x, s.z - z) < 70).map((s) => ({ x: s.x, z: s.z }));
+    return [...(has(this.c.profile, 'shards') ? near(this.shards) : []), ...near(this.passObjs)];
+  }
+
+  /** Start gates of the courses the player has (for the big map). */
+  gates(): { x: number; z: number; label: string }[] {
+    return this.trial ? [] : this.courses.filter((k) => has(this.c.profile, k.def.unlock)).map((k) => ({ x: k.gate.x, z: k.gate.z, label: k.def.name }));
+  }
+
+  /** A course's record (seconds, or null) and length, by id ('ring', or story 3's sprint id). */
+  courseInfo(id: string): { best: number | null; rings: number; gate: { x: number; z: number } } | null {
+    const k = this.courses.find((c) => c.def.id === id);
+    return k ? { best: k.def.best(this.c.profile), rings: k.rings.length, gate: { x: k.gate.x, z: k.gate.z } } : null;
   }
 
   /**
@@ -163,22 +230,18 @@ export class Extras {
         this.c.onShard?.();
       }
     }
+    this.updatePasses(t, playing, focus, inKart);
 
-    // Time trial.
-    if (!has(p, 'trial')) return;
-    if (this.gate) {
-      this.gate.obj.visible = !this.trial && !blocked;
-      if (this.gate.obj.visible) this.gate.setState('next', t);
+    // Time trials.
+    for (const k of this.courses) {
+      const on = has(p, k.def.unlock) && !this.trial && !blocked;
+      k.gate.obj.visible = on;
+      if (on) k.gate.setState('next', t);
     }
     if (!this.trial) {
-      if (playing && inKart && !blocked && this.gate && Math.hypot(focus.x - this.gate.x, focus.z - this.gate.z) < 4.4) {
-        this.trial = { at: 0, t: 0 };
-        this.rec = [];
-        this.recT = 0;
-        this.showGhost(!!this.ghostRun);
-        this.c.sound('objective');
-        this.c.ui.banner('Kalki Time Trial', `Gold ${TRIAL_MEDALS[0].time} s · Silver ${TRIAL_MEDALS[1].time} s · Bronze ${TRIAL_MEDALS[2].time} s${p.trialBest ? ` · Your best ${p.trialBest.toFixed(1)} s` : ''}`);
-      }
+      if (!playing || !inKart || blocked) return;
+      const k = this.courses.find((c) => has(p, c.def.unlock) && Math.hypot(focus.x - c.gate.x, focus.z - c.gate.z) < 4.4);
+      if (k) this.startTrial(k);
       return;
     }
     const tr = this.trial;
@@ -190,24 +253,66 @@ export class Extras {
     if (playing) tr.t += dt;
     this.c.ui.setTimer(tr.t, true);
     this.recordGhost(tr.t);
-    this.playGhost(tr.t);
-    const r = this.trialRings[tr.at];
+    this.playGhost(tr.course, tr.t);
+    const rings = tr.course.rings;
+    const r = rings[tr.at];
     if (r && Math.hypot(focus.x - r.x, focus.z - r.z) < 4.6) {
       tr.at += 1;
       this.c.sound('switch');
-      if (tr.at >= this.trialRings.length) {
-        this.finishTrial(tr.t);
+      if (tr.at >= rings.length) {
+        this.finishTrial(tr.course, tr.t);
         return;
       }
     }
-    this.trialRings.forEach((q, i) => q.setState(i < tr.at ? 'done' : i === tr.at ? 'next' : i < tr.at + 4 ? 'later' : 'done', t));
+    rings.forEach((q, i) => q.setState(i < tr.at ? 'done' : i === tr.at ? 'next' : i < tr.at + 4 ? 'later' : 'done', t));
+  }
+
+  /** Fest passes: spin the near ones, pick one up within reach (on foot or in Kalki). */
+  private updatePasses(t: number, playing: boolean, focus: THREE.Vector3, inKart: boolean): void {
+    const def = this.c.passes;
+    if (!def) return;
+    const p = this.c.profile;
+    for (const s of this.passObjs) {
+      if (!s.obj.visible) continue;
+      const d = Math.hypot(focus.x - s.x, focus.z - s.z);
+      // Far away: not animated (and the renderer culls it outside the view).
+      if (d > 90) continue;
+      animateItem(s.obj, t, s.i + 40);
+      if (!playing || d >= (inKart ? 3 : 2) || Math.abs(focus.y - s.obj.position.y) >= 3) continue;
+      s.obj.visible = false;
+      p.passes.push(s.i);
+      p.coins += def.coins;
+      p.xp += 10;
+      this.c.sound('clue');
+      this.c.reward?.(s.obj.position.clone().setY(s.obj.position.y + 1.1), 'big', def.coins);
+      if (p.passes.length >= this.passTotal) {
+        p.coins += def.bonus;
+        this.c.ui.toast(def.all.replace('{t}', String(this.passTotal)).replace('{c}', String(def.bonus)), 'good');
+      } else this.c.ui.toast(def.found.replace('{n}', String(p.passes.length)).replace('{t}', String(this.passTotal)).replace('{c}', String(def.coins)), 'good');
+      saveProfile(p);
+      this.c.onCoins();
+      this.refresh();
+    }
+  }
+
+  private startTrial(k: Course): void {
+    const p = this.c.profile;
+    this.trial = { course: k, at: 0, t: 0 };
+    this.rec = [];
+    this.recT = 0;
+    this.showGhost(!!k.ghostRun);
+    this.c.sound('objective');
+    const m = k.def.medals;
+    const best = k.def.best(p);
+    this.c.ui.banner(k.def.name, `Gold ${m[0].time} s · Silver ${m[1].time} s · Bronze ${m[2].time} s${best ? ` · Your best ${best.toFixed(1)} s` : ''}`);
   }
 
   /** The next ring of a running trial (for the compass). */
   trialTarget(): { x: number; z: number; label: string } | null {
     if (!this.trial) return null;
-    const r = this.trialRings[this.trial.at];
-    return r ? { x: r.x, z: r.z, label: `Trial ring ${this.trial.at + 1} / ${this.trialRings.length}` } : null;
+    const rings = this.trial.course.rings;
+    const r = rings[this.trial.at];
+    return r ? { x: r.x, z: r.z, label: `Trial ring ${this.trial.at + 1} / ${rings.length}` } : null;
   }
 
   // ------------------------------------------------------------------ ghost
@@ -245,8 +350,8 @@ export class Extras {
     this.rec.push(r(p.x), r(p.y), r(p.z), r(q.x), r(q.y), r(q.z), r(q.w));
   }
 
-  private playGhost(t: number): void {
-    const run = this.ghostRun;
+  private playGhost(course: Course, t: number): void {
+    const run = course.ghostRun;
     const g = this.ghost;
     if (!run || !g || !g.visible) return;
     const n = run.f.length / 7;
@@ -266,23 +371,25 @@ export class Extras {
   }
 
   private endTrial(): void {
+    const k = this.trial?.course;
     this.trial = null;
     this.showGhost(false);
-    for (const r of this.trialRings) r.obj.visible = false;
+    if (k) for (const r of k.rings) r.obj.visible = false;
     this.c.ui.setTimer(null);
   }
 
-  private finishTrial(time: number): void {
+  private finishTrial(k: Course, time: number): void {
     const p = this.c.profile;
     this.endTrial();
-    const medal = TRIAL_MEDALS.find((m) => time <= m.time);
-    const record = p.trialBest === null || time < p.trialBest;
-    if (record) p.trialBest = time;
-    const ghostBeat = !!this.ghostRun && time < this.ghostRun.time;
-    if (record || !this.ghostRun) {
-      this.ghostRun = { time, f: this.rec };
+    const medal = k.def.medals.find((m) => time <= m.time);
+    const prev = k.def.best(p);
+    const record = prev === null || time < prev;
+    if (record) k.def.setBest(p, time);
+    const ghostBeat = !!k.ghostRun && time < k.ghostRun.time;
+    if (record || !k.ghostRun) {
+      k.ghostRun = { time, f: this.rec };
       try {
-        localStorage.setItem(GHOST_KEY, JSON.stringify(this.ghostRun));
+        localStorage.setItem(k.def.ghostKey, JSON.stringify(k.ghostRun));
       } catch {
         /* no storage: the ghost lasts for this session */
       }
@@ -298,6 +405,6 @@ export class Extras {
 
   /** Not counted as part of `trialPts`' use; kept for tests. */
   get trialLength(): number {
-    return this.trialPts.length;
+    return this.courses[0].pts.length;
   }
 }

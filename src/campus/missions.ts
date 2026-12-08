@@ -18,7 +18,23 @@ import { has, levelOf, saveProfile, starsFor, type Profile } from './profile.ts'
 import type { GoalEvent } from './meta.ts';
 import type { ClueBook } from './clues.ts';
 import { dressExtras, type Motorbike } from './props.ts';
-import { QUIET_CLUES, STORY_VERSION, V2_TEXT } from './story.ts';
+import { BIKE_RIDER, CUTSCENES, QUIET_CLUES, ROVER_LABEL, SIDE_BASE, SIDE_MISSIONS, STORY_VERSION, V2_TEXT, handoverBy } from './story.ts';
+
+/** An optional side activity's index (story 3's Tech Fest challenges): numbered from SIDE_BASE, never in MISSIONS. */
+export const isSideIndex = (index: number): boolean => index >= SIDE_BASE;
+/** The mission (or side activity) an index names. */
+export const missionAt = (index: number): MissionDef | null => (index < 0 ? null : isSideIndex(index) ? SIDE_MISSIONS[index - SIDE_BASE] ?? null : MISSIONS[index] ?? null);
+
+/** The people a mission needs where it puts them: who it talks to, quizzes, sends running, or films in a cutscene. */
+export function castOf(d: MissionDef | null): Set<string> {
+  const out = new Set<string>();
+  if (!d) return out;
+  for (const s of d.steps) {
+    if ((s.kind === 'talk' || s.kind === 'choose' || s.kind === 'quiz' || s.kind === 'run') && s.npc) out.add(s.npc);
+    if (s.kind === 'cutscene') for (const m of JSON.stringify(CUTSCENES[s.id] ?? {}).matchAll(/npc:([a-z0-9-]+)/g)) out.add(m[1]);
+  }
+  return out;
+}
 
 const MAX_HEARTS = 3;
 /** Seconds before fading clues are gone (mission 4). */
@@ -137,6 +153,11 @@ export interface MissionContext {
   intro?: (d: MissionDef, index: number, at: { x: number; z: number } | null) => Promise<void>;
   /** Frame a conversation with this person (null: back to gameplay). */
   converse?: (p: Person | null) => void;
+  /**
+   * The first time someone speaks to you in this story: their introduction (main.ts: the camera on them and their
+   * name card, or on the radio their portrait and card). Resolves at once for anyone already met.
+   */
+  introduce?: (id: string, person: Person | null, radio: boolean) => Promise<void>;
   /** A big moment (slow motion, camera punch). */
   moment?: (kind: 'caught' | 'found' | 'solved') => void;
   /** Park Kalki somewhere (unless the player is driving it). */
@@ -174,6 +195,8 @@ export interface MissionContext {
   accuse?: () => Promise<void>;
   /** Sumit's motorbike (mission 10's chase; it stays where it stopped for C9). */
   bike?: Motorbike;
+  /** Story 3's Rakshak-1 (a chase with `target: 'rover'`). */
+  rover?: ChaseVehicle;
   /** A step starts (main opens the main gate for the bike chase). */
   onStep?: (st: Step) => void;
   /** A diving drone's zap lands on the player: effects, the hurt reaction (the heart is taken here). */
@@ -181,10 +204,33 @@ export interface MissionContext {
   /** The go-kart race (race.ts): where its start line is, and running one (resolves once its results close; null if none started). */
   raceStart?: () => THREE.Vector3;
   race?: () => Promise<{ quit: boolean; place: number } | null>;
+  /** What a side activity is called where a mission says "Mission 4" (story 3: "Optional · Tech Fest"). */
+  sideKicker?: string;
+  /** Story 3: where the leads stand or walk while a mission (or free roam, null) does not need them. */
+  beats?: (d: MissionDef | null) => { npc: string; at: Where; to?: Where }[];
 }
 
-/** A chase in progress: distance along the route, and where the target is now. */
-interface ChaseState { drone: Drone | null; route: Pt[]; lens: number[]; s: number; dir: number; started: boolean; x: number; z: number }
+/** A chase target that main draws and the runner places along the route: Sumit's motorbike, story 3's rover. */
+export interface ChaseVehicle {
+  obj: THREE.Object3D;
+  place(x: number, y: number, z: number, heading: number, speed: number, dt: number): void;
+  /** Stopped (caught): the bike skids down, the rover rolls to a halt. */
+  skid(): void;
+  hide(): void;
+  /** Rammed by Kalki: a wobble it rides out (the motorbike). */
+  hit?(fromX: number, fromZ: number, strength: number): void;
+  /** Got away: on down the road ahead, gone once out of sight (the motorbike). */
+  rideOff?(path: Pt[], speed: number, heightAt: (x: number, z: number) => number): void;
+}
+
+/**
+ * A chase in progress: distance along the route, and where the target is now. `lx`/`lz`: where Kalki was last
+ * frame (its speed, for a ram); `hitCd`: seconds before another ram counts; `surge`: seconds of a spurt after one.
+ */
+interface ChaseState { drone: Drone | null; route: Pt[]; lens: number[]; s: number; dir: number; started: boolean; x: number; z: number; lx?: number; lz?: number; hitCd?: number; surge?: number }
+
+/** Roads a getaway can ride on: the campus and town roads and paved service roads. */
+const GETAWAY_ROADS = /^(primary|secondary|tertiary|trunk|residential|unclassified|living_street|service)$/;
 
 export class Missions {
   private c: MissionContext;
@@ -202,7 +248,8 @@ export class Missions {
   replay = false;
   private busy = false;
   private cooldown = 0;
-  private npcs = new Map<string, { p: Person; collider: RAPIER.Collider; home: Spot }>();
+  /** posted: the collider is in the physics world (a person who is not in the world has none). */
+  private npcs = new Map<string, { p: Person; collider: RAPIER.Collider; home: Spot; posted: boolean }>();
   private beacon = new Beacon();
   private items: ItemObj[] = [];
   private device: { obj: THREE.Group; spot: Spot } | null = null;
@@ -268,6 +315,8 @@ export class Missions {
    * colliders after its next step: placements made before that land on the bare ground.
    */
   private resnapIn = 2;
+  /** People walking a beat (applyBeats): the floor fix does not stop them. */
+  private beatWalk = new Set<string>();
 
   constructor(c: MissionContext) {
     this.c = c;
@@ -278,8 +327,30 @@ export class Missions {
       const p = new Person(c.scene, n.outfit, this.surface, c.physics, s.x, s.z, s.facing, n.name);
       if (n.extras) dressExtras(p.rig, n.extras);
       const collider = postGroups(c.physics.addCylinder(s.x, p.pos.y, s.z, 0.85, 0.32));
-      this.npcs.set(n.id, { p, collider, home: s });
+      this.npcs.set(n.id, { p, collider, home: s, posted: true });
     }
+    this.castFor(null);
+  }
+
+  /** Characters who belong to certain missions only (NpcDef.missions): in the world for those, gone otherwise. */
+  private castFor(d: MissionDef | null): void {
+    for (const def of NPCS) {
+      if (!def.missions) continue;
+      const n = this.npcs.get(def.id);
+      if (!n) continue;
+      const on = !!d && def.missions.includes(d.id);
+      n.p.hidden = !on;
+      if (on && !n.posted) n.collider = postGroups(this.c.physics.addCylinder(n.p.pos.x, n.p.pos.y, n.p.pos.z, 0.85, 0.32));
+      else if (!on && n.posted) this.c.physics.removeCollider(n.collider);
+      n.posted = on;
+    }
+  }
+
+  /** Moves a character's post (its collider) with them; someone not in the world has no post. */
+  private repost(n: { p: Person; collider: RAPIER.Collider; posted: boolean }, x: number, y: number, z: number): void {
+    if (n.posted) this.c.physics.removeCollider(n.collider);
+    n.posted = !n.p.hidden;
+    if (n.posted) n.collider = postGroups(this.c.physics.addCylinder(x, y, z, 0.85, 0.32));
   }
 
   /** Where a character stands and which way they face (for cutscene cameras); null if unknown. */
@@ -305,7 +376,41 @@ export class Missions {
   }
 
   get def(): MissionDef | null {
-    return this.index >= 0 ? MISSIONS[this.index] ?? null : null;
+    return missionAt(this.index);
+  }
+
+  /** An optional side activity is under way (story 3's Tech Fest challenges). */
+  get isSide(): boolean {
+    return isSideIndex(this.index);
+  }
+
+  /** "Mission 4" or, for a side activity, its kicker (story 3: "Optional · Tech Fest"). */
+  labelOf(index: number): string {
+    return isSideIndex(index) ? this.c.sideKicker ?? 'Optional' : `Mission ${index + 1}`;
+  }
+
+  /**
+   * Gives the people this mission does not need something to do (story 3: the leads' beats between missions, Mama
+   * Mama's patrol). Anyone the mission talks to, quizzes or films stays where the mission puts them.
+   */
+  private applyBeats(d: MissionDef | null): void {
+    this.beatWalk.clear();
+    const beats = this.c.beats?.(d) ?? [];
+    if (!beats.length) return;
+    const need = castOf(d);
+    for (const b of beats) {
+      const n = this.npcs.get(b.npc);
+      if (!n || n.p.hidden || need.has(b.npc)) continue;
+      const a = this.resolve(b.at, b.npc);
+      this.placeNpc(b.npc, a);
+      if (!b.to) continue;
+      const t = this.resolve(b.to, b.npc);
+      // Walking a beat: no post (people step round the player and Kalki instead), and the floor fix leaves them be.
+      if (n.posted) this.c.physics.removeCollider(n.collider);
+      n.posted = false;
+      n.p.route = [[a.x, a.z], [t.x, t.z]];
+      this.beatWalk.add(b.npc);
+    }
   }
 
   get stepDef(): Step | null {
@@ -366,16 +471,20 @@ export class Missions {
     }
     // People back to their posts, then any moves the earlier steps made (and anyone this
     // mission meets somewhere new is already waiting there).
+    this.castFor(d);
     for (const [id, n] of this.npcs) this.placeNpc(id, n.home);
     this.c.bike?.hide();
+    this.c.rover?.hide();
     const met = new Set<string>();
     d.steps.forEach((s, i) => {
       if (s.kind !== 'talk') return;
       if (s.at && (i <= step || !met.has(s.npc))) this.placeNpc(s.npc, this.resolve(s.at, s.npc));
       met.add(s.npc);
     });
+    this.applyBeats(d);
     if (step === 0 && d.kartAt && !this.c.inKart()) this.c.placeKart?.(d.kartAt.x, d.kartAt.z, d.kartAt.heading);
-    this.c.onSky(d.sky);
+    // A side activity keeps the sky of whatever it interrupted.
+    if (!this.isSide) this.c.onSky(d.sky);
     this.c.onBegin?.(index, step);
     // Mission 9: the quiet clues the player never found turn up silver on the board, unannounced.
     if (d.id === 'v2-whodunit') for (const q of QUIET_CLUES) this.c.clues?.find(q, 'silver', false);
@@ -387,7 +496,7 @@ export class Missions {
       // The cutscene is the opening.
     } else if (this.c.intro) await this.c.intro(d, index, step === 0 ? this.firstSpot(d) : null);
     else {
-      this.c.ui.banner(`Mission ${index + 1} · ${d.title}`, `${d.clock} — ${d.brief}`);
+      this.c.ui.banner(`${this.labelOf(index)} · ${d.title}`, d.clock ? `${d.clock} — ${d.brief}` : d.brief);
       this.c.sound('objective');
     }
     if (epoch !== this.epoch) return;
@@ -424,6 +533,9 @@ export class Missions {
     this.bonus = [];
     this.c.ui.setBonus(null);
     this.clearStep();
+    this.castFor(null);
+    // Free roam: the leads' beats for the day (story 3); everyone else stays where the last mission left them.
+    this.applyBeats(null);
     this.refreshHud();
   }
 
@@ -478,20 +590,23 @@ export class Missions {
     const n = this.npcs.get(id);
     if (!n) return;
     // Remove the old post first, or the surface ray could land on it.
-    this.c.physics.removeCollider(n.collider);
+    if (n.posted) this.c.physics.removeCollider(n.collider);
+    n.posted = false;
     n.p.place(s.x, s.z, s.facing);
-    n.collider = postGroups(this.c.physics.addCylinder(s.x, n.p.pos.y, s.z, 0.85, 0.32));
+    this.repost(n, s.x, n.p.pos.y, s.z);
     this.resnapIn = 2;
   }
 
   /** Puts people and this step's objects back on the real floor (see resnapIn). */
   private resnap(): void {
-    for (const n of this.npcs.values()) {
+    for (const [id, n] of this.npcs) {
+      if (n.p.hidden || this.beatWalk.has(id)) continue;
       const y = this.surface.heightAt(n.p.pos.x, n.p.pos.z);
       if (Math.abs(y - n.p.pos.y) < 0.03) continue;
-      this.c.physics.removeCollider(n.collider);
+      if (n.posted) this.c.physics.removeCollider(n.collider);
+      n.posted = false;
       n.p.place(n.p.pos.x, n.p.pos.z, n.p.facing);
-      n.collider = postGroups(this.c.physics.addCylinder(n.p.pos.x, n.p.pos.y, n.p.pos.z, 0.85, 0.32));
+      this.repost(n, n.p.pos.x, n.p.pos.y, n.p.pos.z);
     }
     const lift = (o: THREE.Object3D, extra = 0) => (o.position.y = this.surface.heightAt(o.position.x, o.position.z) + extra);
     for (const it of this.items) lift(it.obj);
@@ -598,6 +713,7 @@ export class Missions {
         this.busy = true;
         const v = VOICES[st.from] ?? { name: st.from, role: '' };
         this.c.sound('radioBeep');
+        await this.c.introduce?.(st.from, null, true);
         await this.c.ui.dialog(v.name, v.role, st.lines, st.from);
         this.busy = false;
         if (st.clue) this.c.clues?.find(st.clue, 'gold');
@@ -633,9 +749,17 @@ export class Missions {
         if (epoch === this.epoch) await this.advance();
         return;
       }
-      case 'checkpoint':
+      case 'checkpoint': {
+        // The mission's reward unlock, early: the rest of the mission is played with it (story 3, mission 26).
+        const p = this.c.profile;
+        if (st.unlock && !p.unlocks.includes(st.unlock)) {
+          p.unlocks.push(st.unlock);
+          this.c.onUnlock(st.unlock);
+          saveProfile(p);
+        }
         if (epoch === this.epoch) await this.advance();
         return;
+      }
       case 'decide': {
         // No wrong answer: the choice is saved, and the speaker answers with the matching lines.
         this.busy = true;
@@ -655,13 +779,17 @@ export class Missions {
         const n = this.npcs.get(st.npc);
         const to = this.resolve(st.to, st.npc);
         if (n) {
-          this.c.physics.removeCollider(n.collider);
+          if (n.posted) this.c.physics.removeCollider(n.collider);
+          n.posted = false;
           n.p.runTo(to.x, to.z, 5.2);
         }
         if (st.clue) this.c.clues?.find(st.clue, 'gold');
         await new Promise<void>((r) => window.setTimeout(r, 2600));
-        if (n) n.collider = postGroups(this.c.physics.addCylinder(to.x, this.surface.heightAt(to.x, to.z), to.z, 0.85, 0.32));
-        n?.p.place(to.x, to.z, to.facing);
+        if (n) {
+          const y = this.surface.heightAt(to.x, to.z);
+          n.p.place(to.x, to.z, to.facing);
+          this.repost(n, to.x, y, to.z);
+        }
         this.busy = false;
         if (epoch === this.epoch) await this.advance();
         return;
@@ -759,9 +887,9 @@ export class Missions {
       }
       case 'chase': {
         this.timer = this.eased(st.time);
-        // The target: a courier drone, or Sumit's motorbike (owned by main, so it outlives the step).
+        // The target: a courier drone, Sumit's motorbike or story 3's rover (both owned by main, so they outlive the step).
         let drone: Drone | null = null;
-        if (!st.bike || !this.c.bike) {
+        if (!this.chaseVehicle(st)) {
           drone = new Drone(2, false);
           drone.height = 3.2;
           this.stepGroup.add(drone.obj);
@@ -950,13 +1078,15 @@ export class Missions {
     const index = this.index;
     const seconds = Math.round(this.seconds);
     const book = this.c.clues;
-    // Clues missed in this mission: Asha hands them over as silver cards (never the quiet ones).
+    // Clues missed in this mission: handed over as silver cards (never the quiet ones), by Asha in story 2
+    // and by the mission's lead in story 3.
     if (book) {
       const missed = book.missedForAsha(d.id, QUIET_CLUES);
       if (missed.length) {
         this.busy = true;
         this.c.sound('radioBeep');
-        await this.c.ui.dialog('Asha', 'on the radio', missed.map((c) => V2_TEXT.ashaFound[c.id] ?? c.text), 'asha');
+        const by = handoverBy(d.id);
+        await this.c.ui.dialog(by.name, by.role, missed.map((c) => V2_TEXT.ashaFound[c.id] ?? c.text), by.id);
         for (const c of missed) book.find(c.id, 'silver');
         this.busy = false;
       }
@@ -968,7 +1098,10 @@ export class Missions {
     // The sunrise clock: beating par adds a minute.
     if (book && seconds <= par) p.minutes += 1;
     const prevStars = p.stars[d.id] ?? 0;
-    const first = index >= p.story && !this.replay;
+    // A side activity never moves the story; it pays in full the first time it is cleared.
+    const side = isSideIndex(index);
+    const first = !side && index >= p.story && !this.replay;
+    const fullPay = first || (side && prevStars === 0);
     const levelBefore = levelOf(p.xp).level;
     const starBonus = Math.max(0, stars - prevStars) * 40;
     const perfect = stars === 3 ? 100 : 0;
@@ -981,11 +1114,11 @@ export class Missions {
     const doneIds = this.bonus.filter((b) => b.state === 'done').map((b) => b.id);
     p.bonus[d.id] = [...new Set([...had, ...doneIds])];
     if (doneIds.length) this.c.track?.('bonus', doneIds.length);
-    this.c.track?.('mission');
+    if (!side) this.c.track?.('mission');
     if (stars >= 3) this.c.track?.('threeStar');
     this.c.ui.setBonus(null);
-    const coins = Math.round((first ? d.reward.coins : d.reward.coins * 0.4) + this.earned + starBonus + perfect + bonusCoins);
-    const xp = Math.round(first ? d.reward.xp : d.reward.xp * 0.3) + Math.max(0, stars - prevStars) * 25;
+    const coins = Math.round((fullPay ? d.reward.coins : d.reward.coins * 0.4) + this.earned + starBonus + perfect + bonusCoins);
+    const xp = Math.round(fullPay ? d.reward.xp : d.reward.xp * 0.3) + Math.max(0, stars - prevStars) * 25;
     p.coins += coins;
     p.xp += xp;
     p.stars[d.id] = Math.max(prevStars, stars);
@@ -996,7 +1129,7 @@ export class Missions {
     }
     this.breakChain();
     this.c.ui.setPar(null);
-    p.stats.missions += 1;
+    if (!side) p.stats.missions += 1;
     p.stats.seconds += seconds;
     let newUnlock = false;
     for (const u of [...(d.reward.unlock ? [d.reward.unlock] : []), ...(d.reward.unlocks ?? [])]) {
@@ -1010,7 +1143,8 @@ export class Missions {
     this.fails.clear();
     this.failsFor = -1;
     this.scout = false;
-    p.current = null;
+    // The main mission a side activity interrupted waits in `current` for its turn.
+    if (!side) p.current = null;
     saveProfile(p);
     this.clearStep();
     this.index = -1;
@@ -1049,7 +1183,7 @@ export class Missions {
       else ui.setObjective('Explore the campus', 'Replay missions for stars (pause menu) · find memory shards · drive the time trial · race the go-karts (sign up at the desk by the fountain)');
       return;
     }
-    ui.setMission(this.index < MISSION_COUNT ? `Mission ${this.index + 1} / ${MISSION_COUNT} · ${d.title}` : `Ending · ${d.title}`, d.clock);
+    ui.setMission(this.isSide ? `${this.labelOf(this.index)} · ${d.title}` : this.index < MISSION_COUNT ? `Mission ${this.index + 1} / ${MISSION_COUNT} · ${d.title}` : `Ending · ${d.title}`, d.clock);
     const st = this.stepDef;
     if (!st) return;
     const kart = this.needsKart ? ' — get in Kalki (K to call it)' : '';
@@ -1162,7 +1296,7 @@ export class Missions {
         }
         if (st.kind === 'chase' && this.chase) {
           const ch = this.chase;
-          return { main: { x: ch.x, z: ch.z, label: st.bike ? V2_TEXT.m10.bikeLabel : 'Courier drone' }, extra: [] };
+          return { main: { x: ch.x, z: ch.z, label: st.target === 'rover' ? ROVER_LABEL : st.bike ? V2_TEXT.m10.bikeLabel : 'Courier drone' }, extra: [] };
         }
         return { main: null, extra: [] };
       }
@@ -1702,8 +1836,8 @@ export class Missions {
     const ch = this.chase;
     const st = this.stepDef;
     if (!ch || !st || st.kind !== 'chase') return false;
-    const bike = st.bike ? this.c.bike : undefined;
-    if (bike) return this.updateBike(dt, ch, st, bike, focus, inKart);
+    const vehicle = this.chaseVehicle(st);
+    if (vehicle) return this.updateBike(dt, ch, st, vehicle, focus, inKart);
     const drone = ch.drone!;
     const pos = this.routeAt(ch.route, ch.lens, ch.s);
     ch.x = pos.x;
@@ -1736,20 +1870,50 @@ export class Missions {
     return false;
   }
 
+  /** The vehicle a chase follows (main draws it), or undefined for a courier drone. */
+  private chaseVehicle(st: Extract<Step, { kind: 'chase' }>): ChaseVehicle | undefined {
+    if (st.target === 'rover') return this.c.rover;
+    return st.bike ? this.c.bike : undefined;
+  }
+
   /**
-   * Sumit's motorbike: never caught, never more than 60 m ahead (it waits), quicker when Kalki is
-   * right behind. The step ends when it reaches the end of the route, by the main gate.
+   * Sumit's motorbike (and story 3's crew bike and rover): never more than 60 m ahead (it waits),
+   * quicker when Kalki is right behind. Without `catch` it is never caught, and the step ends when it
+   * reaches the end of the route. With `catch` (story 3), Kalki within 4.2 m stops it and ends the step,
+   * and reaching the end of the route is a getaway: a heart, and the step again.
    */
-  private updateBike(dt: number, ch: ChaseState, st: Extract<Step, { kind: 'chase' }>, bike: Motorbike, focus: THREE.Vector3, inKart: boolean): boolean {
+  private updateBike(dt: number, ch: ChaseState, st: Extract<Step, { kind: 'chase' }>, bike: ChaseVehicle, focus: THREE.Vector3, inKart: boolean): boolean {
     const d = Math.hypot(focus.x - ch.x, focus.z - ch.z);
     if (!ch.started && inKart && d < 45) {
       ch.started = true;
       this.c.sound('bikeRev');
-      this.c.ui.toast(V2_TEXT.m10.chaseGo, 'bad');
+      this.c.ui.toast(st.target === 'rover' ? 'It is rolling — catch it!' : V2_TEXT.m10.chaseGo, 'bad');
       this.refreshHud();
     }
+    if (st.catch && ch.started && inKart && d < 4.2) {
+      bike.skid();
+      this.c.ui.toast('Stopped it! ✓', 'good');
+      this.c.moment?.('caught');
+      this.earned += 40;
+      this.c.reward?.(this.at(ch.x, ch.z, 2.5), 'big', 40);
+      void this.advance();
+      return true;
+    }
+    // Kalki's speed, from where it was last frame (the runner only sees where it is now).
+    const kv = ch.lx === undefined || dt <= 0 ? 0 : Math.hypot(focus.x - ch.lx, focus.z - (ch.lz ?? focus.z)) / dt;
+    ch.lx = focus.x;
+    ch.lz = focus.z;
+    ch.hitCd = Math.max(0, (ch.hitCd ?? 0) - dt);
+    ch.surge = Math.max(0, (ch.surge ?? 0) - dt);
+    // Rammed (where he need not be caught): he takes the knock, wobbles, steadies and pulls away.
+    if (!st.catch && ch.started && inKart && d < 2.9 && kv > 3 && ch.hitCd <= 0 && bike.hit) {
+      bike.hit(focus.x, focus.z, kv);
+      this.c.sound('carBump');
+      ch.hitCd = 1.2;
+      ch.surge = 1.6;
+    }
     const k = !ch.started ? 0 : d > 60 ? 0 : d > 40 ? 0.6 : d < 12 ? 1.3 : 1;
-    const speed = st.speed * k;
+    const speed = st.speed * k * (ch.surge > 0 ? 1.35 : 1);
     ch.s += speed * dt;
     const total = ch.lens[ch.lens.length - 1];
     const route = ch.route;
@@ -1766,10 +1930,66 @@ export class Missions {
     const heading = Math.atan2(route[i][0] - ax, route[i][1] - az);
     bike.place(ch.x, this.c.ground.heightAt(ch.x, ch.z), ch.z, heading, speed, dt);
     if (ch.s >= total) {
+      if (st.catch) {
+        // A target that had to be stopped got away: try again.
+        bike.hide();
+        if (!this.loseHeart('It got away!')) void this.enterStep();
+        return true;
+      }
+      // Story 3's rider gets away: on down the road ahead, and gone once out of sight, not in front of you
+      // (story 2's Sumit stays where he stopped, for C9).
+      if (BIKE_RIDER.escapes || st.target === 'rover') {
+        if (st.target !== 'rover' && bike.rideOff) bike.rideOff(this.exitPath(route), st.speed, (x, z) => this.c.ground.heightAt(x, z));
+        else bike.hide();
+      }
       void this.advance();
       return true;
     }
     return false;
+  }
+
+  /**
+   * Where a bike that got away rides on from the end of its route: along the mapped road that carries on the
+   * way it was going (up to 150 m), or nowhere (it waits there until it is out of sight).
+   */
+  private exitPath(route: Pt[]): Pt[] {
+    const e = route[route.length - 1];
+    const p = route[route.length - 2] ?? e;
+    const l0 = Math.hypot(e[0] - p[0], e[1] - p[1]) || 1;
+    const dx = (e[0] - p[0]) / l0;
+    const dz = (e[1] - p[1]) / l0;
+    let best: Pt[] | null = null;
+    // At a T-junction the road on is across the way it came (the gate road meets Lamachaur Marg): any road that
+    // leads on at all, the straightest first; never back the way it came (the first point must lie ahead).
+    let bestDot = 0.15;
+    for (const r of DATA.lines) {
+      if (!GETAWAY_ROADS.test(r.kind) || r.area || r.pts.length < 2) continue;
+      for (let j = 0; j + 1 < r.pts.length; j += 1) {
+        const a = r.pts[j];
+        const b = r.pts[j + 1];
+        if (segDist(e[0], e[1], a, b).d > r.w / 2 + 4) continue;
+        const sl = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const dot = ((b[0] - a[0]) * dx + (b[1] - a[1]) * dz) / sl;
+        if (Math.abs(dot) <= bestDot) continue;
+        const step = dot > 0 ? 1 : -1;
+        const out: Pt[] = [[e[0], e[1]]];
+        let len = 0;
+        for (let k = dot > 0 ? j + 1 : j; k >= 0 && k < r.pts.length && len < 150; k += step) {
+          const q = r.pts[k];
+          const last = out[out.length - 1];
+          // Never back the way it came: the first point must lie ahead.
+          if (out.length === 1 && (q[0] - e[0]) * dx + (q[1] - e[1]) * dz < 0.5) continue;
+          len += Math.hypot(q[0] - last[0], q[1] - last[1]);
+          out.push([q[0], q[1]]);
+        }
+        // A road that leads somewhere (not one ending right here, or only back the way it came).
+        if (out.length > 1 && len > 8) {
+          best = out;
+          bestDot = Math.abs(dot);
+        }
+      }
+    }
+    return best ?? [[e[0], e[1]]];
   }
 
   /**
@@ -1822,6 +2042,7 @@ export class Missions {
       if (st.kind === 'talk') {
         const n = NPCS.find((x) => x.id === st.npc)!;
         const person = this.npcs.get(st.npc)?.p ?? null;
+        await this.c.introduce?.(st.npc, person, false);
         this.c.converse?.(person);
         // A quiet clue on the person (c1): tap them, or press F, during the conversation.
         const lc = st.lookCloser;
@@ -1929,6 +2150,8 @@ export class Missions {
     // Never in a walk-in doorway (people and props there would block the way in), and never inside
     // a building (a spot by one building's door can fall inside the next one).
     const s = this.resolveSpot(w, label, item);
+    // A spot inside a walk-in hall is meant to be indoors.
+    if ('building' in w && w.inside) return s;
     const [x, z] = this.c.world.standClear(s.x, s.z);
     return { ...s, x, z };
   }
@@ -1972,6 +2195,14 @@ export class Missions {
       let b = w.building ? findBuilding(w.building) : undefined;
       const p = w.poi ? findPoint(w.poi) : undefined;
       if (!b && p) b = buildingAt(p.x, p.z);
+      if (b && w.inside) {
+        // In through the main doorway (the entrance faces out, so in is against its facing), then
+        // `beside` (and an item's usual 1.8 m) across the room.
+        const e = world.entranceFor(b, w.label);
+        const ix = -Math.sin(e.facing);
+        const iz = -Math.cos(e.facing);
+        return { x: e.doorX + ix * w.inside + Math.cos(e.facing) * side, z: e.doorZ + iz * w.inside - Math.sin(e.facing) * side, facing: e.facing + Math.PI };
+      }
       const s = fromEntrance(b, w.label);
       if (s) return s;
       if (p) return { x: p.x, z: p.z + 3, facing: 0 };
@@ -1993,7 +2224,7 @@ export class Missions {
       if (a) {
         let [x, z] = centroid(a.pts);
         if (!pointInPoly(x, z, a.pts)) [x, z] = a.pts[0];
-        return { x, z, facing: 0 };
+        return { x: x + (w.dx ?? 0), z: z + (w.dz ?? 0), facing: 0 };
       }
     }
     console.warn(`Campus Quest: could not place "${label}"`);

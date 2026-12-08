@@ -1,6 +1,7 @@
 // Checks the V2 story data against the rules in docs/STORY_V2.md and the map.
 //
-//   npm run check:story
+//   npm run check:story               (this file: story 2; then story 3, scripts/check-story-v3.mjs)
+//   node scripts/check-story.mjs --story 3
 //
 // Fails (exit 1) when:
 //   - a place name is not in the map data, or matches only loosely
@@ -18,6 +19,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+// Story 3 has its own rules and data: `node scripts/check-story.mjs --story 3`.
+const storyArg = process.argv.indexOf('--story');
+if (storyArg >= 0 && process.argv[storyArg + 1] === '3') {
+  await import('./check-story-v3.mjs');
+  process.exit(0);
+}
 const load = (p) => import(pathToFileURL(join(root, p)).href);
 const { CAST, NPCS, VOICES, CLUES, ACCUSATION, WRONG_ACCUSATION, MISSIONS, MISSION_COUNT, WEATHER, T, INTERLUDES, BUG_SNIPPETS } = await load('src/campus/story/v2/index.ts');
 const routes = await load('src/campus/story/routes.ts');

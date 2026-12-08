@@ -10,9 +10,9 @@ export const CAST: Record<string, CastDef> = {
   mitra: { name: 'MITRA', short: 'MITRA', role: 'Campus AI', voice: 'Missions 1-6 cold and bureaucratic with campus jokes; after 7 confused and honest; after 9 a dry, loyal ally.' },
   asha: { name: 'Asha Gurung', short: 'Asha', role: 'Final-year Computer · runs MITRA', suspect: true, voice: 'Fast and sarcastic. Radio partner in missions 1-6 and 8-10.' },
   sumit: { name: 'Sumit', short: 'Sumit dai', role: 'MITRA\'s creator · WRC alumnus', suspect: true, voice: 'Warm, helpful, over-explains. Likeable until mission 9. Radio partner in mission 7.' },
-  raju: { name: 'Raju', short: 'Raju', role: 'Batchmate · two back papers', suspect: true, voice: 'Jokes when nervous. Grey fest hoodie.' },
+  raju: { name: 'Jay', short: 'Jay', role: 'Batchmate · two back papers', suspect: true, voice: 'Jokes when nervous. Grey fest hoodie.' },
   krishna: { name: 'Krishna Dai', short: 'Krishna Dai', role: 'Cafeteria', voice: 'The witness. Plain and observant.' },
-  bahadur: { name: 'Bahadur Dai', short: 'Bahadur Dai', role: 'Night guard', voice: 'Steady. Trusts his register.' },
+  bahadur: { name: 'Mama', short: 'Mama', role: 'Night guard', voice: 'Steady. Trusts his register.' },
   dhungana: { name: 'Ramanuj Dhungana', short: 'Dhungana sir', role: 'Head of Department · Mechanical & Automobile', realStaff: true, mission: 'v2-pit-stop', voice: 'Kind helper, two or three lines.' },
   bhattarai: { name: 'Bhriju Raj Bhattarai', short: 'Bhattarai sir', role: 'Head of Department · Electrical', realStaff: true, mission: 'v2-backup-power', voice: 'Kind helper, two or three lines.' },
   chhetri: { name: 'Subhash Sapkota Chhetri', short: 'Chhetri sir', role: 'Head of Department · Civil', realStaff: true, mission: 'v2-landslide', voice: 'Kind helper, two or three lines.' },
@@ -45,7 +45,7 @@ export const NPCS: NpcDef[] = [
 ];
 
 // Props over the outfits: Sumit's yellow visitor lanyard with the red pen drive (clue c1),
-// Raju's grey fest hoodie.
+// Jay's grey fest hoodie.
 for (const n of NPCS) {
   if (n.id === 'sumit') n.extras = ['lanyard'];
   if (n.id === 'raju') n.extras = ['hood'];

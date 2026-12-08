@@ -1,7 +1,7 @@
-// Table Tennis with Raju: pong, first to five. You are on the left. Drag on the table (touch or
-// mouse), or W / S or the arrow keys. Raju is quick but turns late and leaves the corners.
+// Table Tennis with Jay: pong, first to five. You are on the left. Drag on the table (touch or
+// mouse), or W / S or the arrow keys. Jay is quick but turns late and leaves the corners.
 // Tuned to be won (it is an interlude, not a test): your paddle is longer than his, the ball is
-// slow and speeds up gently, and Raju misreads your shots, most of all a steep one off the edge
+// slow and speeds up gently, and Jay misreads your shots, most of all a steep one off the edge
 // of your paddle, so aiming for the corners wins points.
 
 import type { MiniContext, MiniGame, MiniResult } from './types.ts';
@@ -17,7 +17,7 @@ export function tableTennis(text: PongText): MiniGame {
   const W = 520;
   const H = 300;
   const PH = 92; // your paddle's height
-  const RH = 64; // Raju's
+  const RH = 64; // Jay's
   const PW = 10;
   const MAX = 400; // top ball speed (px/s)
   const R = 7;
@@ -38,7 +38,7 @@ export function tableTennis(text: PongText): MiniGame {
   let done = false;
   let shownA = -1;
   let shownB = -1;
-  /** Where Raju thinks the ball will be, off by this much (set each time you hit it). */
+  /** Where Jay thinks the ball will be, off by this much (set each time you hit it). */
   let misread = 0;
   const serve = (toYou: boolean) => {
     bx = W / 2;
@@ -87,7 +87,7 @@ export function tableTennis(text: PongText): MiniGame {
       you += v * dt;
       if (drag !== null) you += (drag - you) * Math.min(1, dt * 22);
       you = Math.min(H - PH / 2, Math.max(PH / 2, you));
-      // Raju follows the ball (once it is past the net), slower than the ball can go, aiming where
+      // Jay follows the ball (once it is past the net), slower than the ball can go, aiming where
       // he misreads it to be.
       const aim = vx > 0 && bx > W * 0.45 ? by + misread : H / 2;
       const rs = 150 + (a + b) * 3;
@@ -101,7 +101,7 @@ export function tableTennis(text: PongText): MiniGame {
         if (by < R) { by = R; vy = Math.abs(vy); c.sound('click'); }
         if (by > H - R) { by = H - R; vy = -Math.abs(vy); c.sound('click'); }
         // Paddles: the further from the middle you hit it, the steeper it goes.
-        // Your paddle forgives a few pixels; the steeper your shot, the worse Raju reads it.
+        // Your paddle forgives a few pixels; the steeper your shot, the worse Jay reads it.
         if (vx < 0 && bx - R < 24 + PW && bx > 14 && Math.abs(by - you) < PH / 2 + R + 4) {
           vx = Math.min(MAX, Math.abs(vx) * 1.03);
           vy = Math.max(-1, Math.min(1, (by - you) / (PH / 2))) * 300;

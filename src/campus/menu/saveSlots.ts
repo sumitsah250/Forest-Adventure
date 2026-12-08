@@ -7,7 +7,7 @@
 // are untouched, so older saves load exactly as before.
 
 import { levelOf, saveProfile, titleFor, type Profile } from '../profile.ts';
-import { MISSION_TITLES, STORY_CHOICES } from '../story.ts';
+import { MISSION_TITLES, STORY_CHOICES, UNFINISHED, type StoryVersion } from '../story.ts';
 import { confirmBox, el, esc, hint, isBack, isDown, isLeft, isRight, isUp, type MenuHost, type Sfx } from './kit.ts';
 
 export const SLOT_COUNT = 3;
@@ -59,7 +59,7 @@ function summary(p: Profile): { chapter: string; story: string; stats: string[] 
   const titles = MISSION_TITLES[v];
   const chapter = p.current
     ? `Mission ${p.current.mission + 1} · ${titles[p.current.mission] ?? ''}`
-    : p.story >= titles.length ? 'Story complete · free roam'
+    : p.story >= titles.length ? UNFINISHED[v] ?? 'Story complete · free roam'
       : p.story > 0 ? `Mission ${p.story + 1} · ${titles[p.story] ?? ''}` : 'Prologue · Mission 1';
   const lv = levelOf(p.xp);
   const stars = Object.values(p.stars ?? {}).reduce((a, b) => a + b, 0);
@@ -78,14 +78,14 @@ export interface SlotScreenDeps {
   mode: 'load' | 'save';
   /** The live profile (the autosave). */
   profile: Profile;
-  storyVersion: 1 | 2;
+  storyVersion: StoryVersion;
   onBack: () => void;
   /** Load mode: the autosave's Continue. */
   onContinue?: () => void;
   /** Save mode: write the live profile first, so the copy is current. */
   flush?: () => void;
   /** Reloads into the given story (load / delete autosave). */
-  reloadInto: (v: 1 | 2) => void;
+  reloadInto: (v: StoryVersion) => void;
 }
 
 export function slotScreen(host: MenuHost, sfx: Sfx, d: SlotScreenDeps): void {

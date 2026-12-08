@@ -345,7 +345,7 @@ export const CUTSCENES: Partial<Record<CutsceneId, CutsceneDef>> = {
   },
 
   // C9, mission 10 climax, 10 s: slow motion as Sumit's motorbike skids at the gate road, MITRA
-  // swings the main gate shut in front of him, and Bahadur Dai steps out.
+  // swings the main gate shut in front of him, and Mama steps out.
   C9: {
     shots: [
       {

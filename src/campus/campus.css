@@ -371,6 +371,18 @@ kbd {
 .cq-cine-skip.on { opacity: 1; transition-delay: 1.2s; pointer-events: auto; cursor: pointer; }
 body.is-touch .cq-cine-skip { padding: 10px 16px; border-radius: 999px; background: rgba(0, 0, 0, 0.4); color: #fff; font-size: 14px; touch-action: manipulation; }
 body.cq-cinematic .cq-hud { opacity: 0; transition: opacity 0.4s; }
+/* A character introduced on first meeting, when the camera cannot frame them (the radio, from Kalki): their portrait
+   and name card, in the style of the cinematic title card. */
+.cq-overlay--intro { place-items: end start; padding: 0 0 16vh 6vw; background: linear-gradient(90deg, rgba(6, 8, 12, 0.72), rgba(6, 8, 12, 0.15) 70%); cursor: pointer; }
+.cq-intro { display: flex; align-items: center; gap: 22px; max-width: min(760px, 90vw); color: #fff; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7); animation: cq-intro-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.cq-intro__face { width: 128px; height: 128px; flex: none; border-radius: 14px; object-fit: cover; border: 3px solid var(--cq-gold); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); background: #1b2230; }
+.cq-intro__face--none { display: grid; place-items: center; font-size: 56px; font-weight: 900; }
+.cq-intro__role { font-size: 13px; font-weight: 800; letter-spacing: 0.42em; text-transform: uppercase; color: var(--cq-gold); }
+.cq-intro__name { margin-top: 6px; font-size: clamp(34px, 6vw, 64px); font-weight: 900; line-height: 0.95; text-transform: uppercase; }
+.cq-intro__line { margin-top: 12px; font-size: 17px; line-height: 1.45; color: rgba(255, 255, 255, 0.88); border-left: 3px solid var(--cq-gold); padding-left: 12px; }
+.cq-intro__hint { margin-top: 10px; font-size: 12px; color: rgba(255, 255, 255, 0.55); }
+@keyframes cq-intro-in { from { opacity: 0; transform: translateX(-30px); } }
+@media (max-width: 640px) { .cq-intro__face { width: 84px; height: 84px; } .cq-intro { gap: 14px; } }
 /* Phones: the stick and buttons step out of a cinematic shot or cutscene too (the look pad stays: press and hold skips a cutscene). */
 body.cq-cinematic .touch > :not(.touch-look) { opacity: 0; pointer-events: none; transition: opacity 0.3s; }
 .cq-hud { transition: opacity 0.4s; }
@@ -743,6 +755,7 @@ body.cq-cinematic .touch > :not(.touch-look) { opacity: 0; pointer-events: none;
 .cq-banner.show ~ .cq-loc { top: calc(22% + 128px); }
 /* Landscape phones: just under the panel, a little smaller, clear of the crosshair. */
 @media (max-height: 520px) { .cq-loc { top: 152px; font-size: clamp(15px, 2.6vw, 24px); } }
+.cq-loc__day { display: block; margin-bottom: 4px; font-size: 0.55em; letter-spacing: 0.18em; color: #4fe3ff; opacity: 0.9; }
 .cq-loc.on { opacity: 1; }
 .cq-loc.on.out { opacity: 0; transition: opacity 0.4s ease; }
 .cq-loc__caret { display: inline-block; width: 0.55em; height: 0.9em; margin-left: 4px; vertical-align: -0.1em; background: #4fe3ff; animation: cq-caret 0.6s steps(1) infinite; }
@@ -792,7 +805,13 @@ body.cq-cinematic .touch > :not(.touch-look) { opacity: 0; pointer-events: none;
 }
 .cq-board__who img { width: 76px; height: 76px; border-radius: 8px; background: #ddd; transition: filter 1.2s, transform 1.2s; }
 .cq-board__who.other { min-height: 40px; align-content: center; background: #e9e1cf; font-style: italic; }
-.cq-board.accuse .cq-board__who:not(.other) { cursor: pointer; }
+.cq-board.accuse .cq-board__who:not(.other), .cq-board.accuse .cq-board__who.pickable { cursor: pointer; }
+/* Story 3's outsiders: a head-and-shoulders silhouette where a portrait would be. */
+.cq-board__sil {
+  width: 76px; height: 76px; border-radius: 8px; transition: filter 1.2s, transform 1.2s;
+  background: radial-gradient(circle at 50% 38%, #3b3833 0 15px, transparent 16px), radial-gradient(ellipse 30px 24px at 50% 100%, #3b3833 0 98%, transparent 100%), #cfc5ae;
+}
+.cq-board__who.cold .cq-board__sil { filter: sepia(0.7) hue-rotate(-30deg) contrast(1.3) brightness(0.85); transform: scale(1.06); }
 .cq-board__who.picked { box-shadow: 0 0 0 4px #d4141e, 0 6px 14px rgba(0, 0, 0, 0.45); }
 .cq-board__who.cold img { filter: grayscale(1) contrast(1.4) brightness(0.8) sepia(0.4) hue-rotate(-30deg); transform: scale(1.06); }
 .cq-board__card {
@@ -845,6 +864,9 @@ body.cq-cinematic .touch > :not(.touch-look) { opacity: 0; pointer-events: none;
   background: rgba(10, 14, 26, 0.6); font: 700 13px var(--mono); color: #ffd98a; white-space: nowrap;
 }
 .cq-sunrise.low { color: #ff8a7a; animation: cq-pop 1s ease-in-out infinite; }
+/* Story 3: the countdown, and the mission's clock set apart from it. */
+.cq-sunrise__day { font-weight: 800; letter-spacing: 0.06em; }
+.cq-sunrise__clock { margin-left: 10px; padding-left: 10px; border-left: 1px solid rgba(255, 217, 138, 0.45); color: #e8eef5; font-weight: 700; }
 .cq-radiolog__pin { grid-column: 2; justify-self: start; font: 700 11px var(--font); padding: 3px 9px; border-radius: 6px; border: 1px solid rgba(242, 210, 122, 0.6); background: none; color: #f2d27a; cursor: pointer; }
 .cq-radiolog__pin:disabled { opacity: 0.6; cursor: default; }
 .cq-radiolog__note { grid-column: 2; font-size: 12px; color: rgba(255, 255, 255, 0.6); }

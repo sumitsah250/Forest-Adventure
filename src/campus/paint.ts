@@ -116,8 +116,8 @@ const pavementCache = new WeakMap<LineData, boolean>();
 
 /**
  * A footpath that runs along a road (a pavement), not one between buildings or across the lawns: most of its
- * length (60%) within a few metres of a paved road's edge and running the same way. Pavements stay concrete and
- * are built up off the ground with a kerb (world.ts pavements); the other paths are trodden earth.
+ * length (60%) within a few metres of a paved road's edge and running the same way. Pavements stay paved, flat on
+ * the ground with a low stone edge (world.ts kerbs); the other paths are trodden earth.
  */
 export function isPavement(l: LineData): boolean {
   let v = pavementCache.get(l);

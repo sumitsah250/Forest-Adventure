@@ -23,7 +23,7 @@ export const NPCS: NpcDef[] = [
   { id: 'rai', name: 'Umesh Bhurtyal', role: 'Head of Department · Geomatics', outfit: STAFF.coat, at: { building: 'Department of Geomatics Engineering' } },
   { id: 'thapa', name: 'Hom Nath Tiwari', role: 'Head of Department · Electronics & Computer', outfit: STAFF.suitGrey, at: { building: 'Department of Electronics and Computer Engineering' } },
   {
-    id: 'guard', name: 'Bahadur Dai', role: 'Night guard',
+    id: 'guard', name: 'Mama', role: 'Night guard',
     outfit: { ...base, id: 'bw-guard', model: 'character5', skin: '#a77352', hair: '#1a1410', top: '#2f3f2f', topPattern: 'canvas', trousers: '#2f3a2f', trouserPattern: 'twill', boots: '#121212', headwear: 'cap', headwearColor: '#1d2b1d', backpack: null, uniform: true },
     at: { building: 'Hostel Guard Room' },
   },
@@ -292,7 +292,7 @@ export const MISSIONS: MissionDef[] = [
     steps: [
       {
         kind: 'talk', npc: 'guard', lines: [
-          'Late tonight: Raju from the lab, Asha, and Sumit.',
+          'Late tonight: Jay from the lab, Asha, and Sumit.',
           'The hostel boys found things. Go look.',
         ],
       },
@@ -306,7 +306,7 @@ export const MISSIONS: MissionDef[] = [
       { kind: 'talk', npc: 'guard', lines: ['Grey hoodie. Red pen drive. So — who?'] },
       {
         kind: 'choose', npc: 'guard', question: 'Who changed MITRA\'s code at 6:55 PM?',
-        options: ['Raju, the lab assistant — he knows MITRA\'s code best', 'Asha — she runs MITRA for the Exam Section', 'Sumit — the alumnus who built MITRA', 'Krishna Dai — he was near the admin block'],
+        options: ['Jay, the lab assistant — he knows MITRA\'s code best', 'Asha — she runs MITRA for the Exam Section', 'Sumit — the alumnus who built MITRA', 'Krishna Dai — he was near the admin block'],
         answer: 2,
         why: 'The ID card "S—", the cup "S.", the library log "Sumi…", the account "sumit.dev", the server terminal and the red pen drive all point to Sumit.',
       },

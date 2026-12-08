@@ -175,9 +175,11 @@ class Batch {
   private readonly near: THREE.InstancedMesh[] = [];
   private readonly far: THREE.InstancedMesh[] = [];
 
-  constructor(id: PropId, def: PropDef, cap: number, shadows: boolean, cull: boolean, group: THREE.Group) {
+  /** `material`: swaps each part's material (indoors, the rooms' lamp-lit copies: interiors/kit.ts litIndoors). */
+  constructor(id: PropId, def: PropDef, cap: number, shadows: boolean, cull: boolean, group: THREE.Group, material?: (m: THREE.Material) => THREE.Material) {
     const make = (p: Part, cast: boolean, tag: string) => {
-      const im = new THREE.InstancedMesh(p.geometry, p.material, cap);
+      const mat = material ? (Array.isArray(p.material) ? p.material.map(material) : material(p.material)) : p.material;
+      const im = new THREE.InstancedMesh(p.geometry, mat, cap);
       im.count = 0;
       im.castShadow = cast;
       im.receiveShadow = true;
@@ -229,7 +231,7 @@ export class PropSet {
   private readonly n: THREE.Matrix4[] = [];
   private readonly f: THREE.Matrix4[] = [];
 
-  constructor(list: PropPlacement[], o: { shadows: boolean; near: number; storey: number }) {
+  constructor(list: PropPlacement[], o: { shadows: boolean; near: number; storey: number; material?: (m: THREE.Material) => THREE.Material }) {
     this.group.name = 'props';
     this.near = o.near;
     this.storey = o.storey;
@@ -241,7 +243,7 @@ export class PropSet {
       byId.set(p.id, l);
     }
     for (const [id, ps] of byId) {
-      const b = new Batch(id, defs.get(id)!, ps.length, o.shadows, true, this.group);
+      const b = new Batch(id, defs.get(id)!, ps.length, o.shadows, true, this.group, o.material);
       const items = ps.map((p) => ({ x: p.m.elements[12], z: p.m.elements[14], floor: p.floor ?? p.m.elements[13], m: p.m }));
       b.fill([], items.map((it) => it.m));
       this.batches.set(id, { b, items });

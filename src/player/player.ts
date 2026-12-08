@@ -292,6 +292,15 @@ export class Player {
   }
 
   private jumpQueued = false;
+  /**
+   * Forgiving jumps (0: off, as the forest game has it). `coyoteTime`: a jump pressed this long after stepping off
+   * an edge still leaves from it. `jumpBuffer`: one pressed this long before landing happens on landing.
+   */
+  coyoteTime = 0;
+  jumpBuffer = 0;
+  /** Time left on a buffered jump press; whether the player has jumped since last on the ground. */
+  private jumpLeft = 0;
+  private jumped = false;
 
   /**
    * The simulation is paused around the player (a dialogue, a quiz, a cutscene) but the
@@ -308,6 +317,7 @@ export class Player {
     this.running = false;
     this.runHeld = 0;
     this.jumpQueued = false;
+    this.jumpLeft = 0;
   }
 
   /** Queue a jump from per-frame input; consumed by the next fixed step. */
@@ -409,16 +419,24 @@ export class Player {
     this.hVel.set(vx + this.shove.x, vz + this.shove.y);
     this.updateStamina(dt, sprintF);
 
+    // A press counts for this step, or for `jumpBuffer` seconds (it happens on landing). Off the ground, a jump
+    // still leaves for `coyoteTime` seconds after walking off an edge (not after a jump, nor rising).
+    if (this.jumpQueued) this.jumpLeft = Math.max(this.jumpBuffer, dt * 0.5);
+    const coyote = this.coyoteTime > 0 && !this.jumped && this.vVel <= 0 && this.airTime <= this.coyoteTime;
     if (this.grounded) {
       this.airTime = 0;
+      this.jumped = false;
       if (this.vVel < 0) this.vVel = -2;
-      if (this.jumpQueued && this.inWater < 0.6 && this.crouchT < 0.5) {
-        this.vVel = JUMP_SPEED;
-        this.grounded = false;
-      }
     } else {
       this.airTime += dt;
     }
+    if (this.jumpLeft > 0 && (this.grounded || coyote) && this.inWater < 0.6 && this.crouchT < 0.5) {
+      this.vVel = JUMP_SPEED;
+      this.grounded = false;
+      this.jumped = true;
+      this.jumpLeft = 0;
+    }
+    this.jumpLeft = Math.max(0, this.jumpLeft - dt);
     this.jumpQueued = false;
     this.vVel -= GRAVITY * dt;
     this.vVel = Math.max(this.vVel, -40);

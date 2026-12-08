@@ -4,6 +4,7 @@
 // browser start the menu music.
 
 import { MenuList, el, esc, hint, isBack, type MenuHost, type Sfx } from './kit.ts';
+import type { StoryVersion } from '../story.ts';
 
 export interface MainMenuOptions {
   splash: boolean;
@@ -30,8 +31,8 @@ export interface MainMenuOptions {
   onExit: () => void;
   /** Story 2: who is playing, and a way to change it. */
   player: { line: string; onEdit: () => void } | null;
-  /** Both stories, the current one marked; picking the other reloads into it. */
-  stories: { v: 1 | 2; name: string; on: boolean; pick: () => void }[] | null;
+  /** The stories, the current one marked; picking another reloads into it. */
+  stories: { v: StoryVersion; name: string; on: boolean; pick: () => void }[] | null;
   /** The chiya streak's reward today, shown once. */
   daily: string | null;
   /** Shown once after a save was loaded. */

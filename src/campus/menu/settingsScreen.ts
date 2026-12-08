@@ -136,6 +136,7 @@ function rows(noGraphics: boolean): { tab: string; rows: Row[] }[] {
         { id: 'sfx', label: 'Sound effects', desc: 'Footsteps, the T-scale, impacts, pick-ups, voices in conversations and the interface clicks.', slider: { min: 0, max: 1, step: 0.05, fmt: pct }, get: (d) => d.sfxVolume, set: (d, v) => (d.sfxVolume = v as number) },
         { id: 'amb', label: 'Ambience', desc: 'Rain, thunder, wind, crickets and the town; in the menus, the road beyond the wall and the workshop.', slider: { min: 0, max: 1, step: 0.05, fmt: pct }, get: (d) => d.ambienceVolume, set: (d, v) => (d.ambienceVolume = v as number) },
         { id: 'veh', label: 'Vehicles', desc: 'Kalki\'s engine, tyres and wind, the motorbike, and the rivals in the Grand Prix.', slider: { min: 0, max: 1, step: 0.05, fmt: pct }, get: (d) => d.vehicleVolume, set: (d, v) => (d.vehicleVolume = v as number) },
+        { id: 'voice', label: 'Character voices', desc: 'The story\'s conversations, radio calls and cutscene lines read aloud, each character in a voice of their own (your browser\'s speech voices). 0% turns them off.', slider: { min: 0, max: 1, step: 0.05, fmt: (v) => (v <= 0 ? 'Off' : pct(v)) }, get: (d) => d.voiceVolume, set: (d, v) => (d.voiceVolume = v as number) },
       ],
     },
     {

@@ -16,7 +16,7 @@ import { chromium } from 'playwright-core';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mode = process.argv[2] ?? 'shots';
 const quality = process.argv[3] ?? 'medium';
-const story = process.argv[4] === '2' ? '2' : '1';
+const story = ['2', '3'].includes(process.argv[4]) ? process.argv[4] : '1';
 const port = 5198;
 const outDir = join(root, 'test-results');
 await mkdir(outDir, { recursive: true });
@@ -42,7 +42,8 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[${m.type()}] ${m.text()}`); });
 const t0 = Date.now();
-await page.goto(`http://localhost:${port}/campus.html?test&quality=${quality}&story=${story}`);
+// A cold Vite server can take longer than Playwright's 30 s to serve the page; the ready wait below bounds it.
+await page.goto(`http://localhost:${port}/campus.html?test&quality=${quality}&story=${story}`, { waitUntil: 'commit', timeout: 240000 });
 await page.waitForFunction(() => window.__ready || window.__error, null, { timeout: 240000 });
 const err = await page.evaluate(() => window.__error);
 if (err) throw new Error(err);
@@ -120,6 +121,10 @@ try {
           return { ui: 'cutscene' };
         }
         if (q('.cq-complete')) return { ui: 'complete' };
+        // A finished story shows its ending screen (checked first: free roam waits behind it).
+        if (q('.cq-ending')) return { ui: 'ending' };
+        // A story still being built ends in free roam after its last built mission.
+        if (!m.def && c.profile.story >= c.missionCount && !q('.cq-dialog, .cq-message')) return { ui: 'done' };
         if (q('.cq-garage')) return { ui: 'garage' };
         if (q('.cq-board')) return { ui: q('.cq-board.accuse') ? (q('.cq-board.solved') ? 'cine' : 'accuse') : 'board' };
         if (q('.cq-ending')) return { ui: 'ending' };
@@ -142,7 +147,16 @@ try {
         await shot('stuck');
         throw new Error(`stuck at ${key}; ${where}`);
       }
-      if (s.ui === 'garage') await page.click('.cq-garage .m-gar__back');
+      if (s.ui === 'done') {
+        await shot('done');
+        console.log('  every built mission played; free roam');
+        break;
+      }
+      // A DOM click: the garage keeps re-rendering its footer, so Playwright's "wait until stable" never settles.
+      if (s.ui === 'garage') {
+        await page.evaluate(() => document.querySelector('.cq-garage .m-gar__back')?.click());
+        await wait(600);
+      }
       else if (s.ui === 'board') await page.click('.cq-board > .cq-btn');
       else if (s.ui === 'accuse') {
         await shot('accuse');

@@ -1,5 +1,6 @@
-// The evidence board (story 2). Three suspects (Raju, Asha, Sumit) with their portraits and every
-// clue card found so far, gold or silver, plus a column for clues that point at no one yet.
+// The evidence board (stories 2 and 3). The story's suspects with their portraits (story 2: Jay, Asha,
+// Sumit; story 3: Jay, Asha, Lucia) and every clue card found so far, gold or silver, plus a last column
+// (story 2: clues that point at no one yet; story 3: the outsiders, who can be accused: `otherSuspect`).
 //
 //   openBoard(…, mode 'view')    read-only, from the end of mission 4 and the pause menu
 //   openBoard(…, mode 'accuse')  mission 9: pick a suspect, then put one clue card on each of
@@ -8,10 +9,9 @@
 //                                and it costs 15 minutes. Right suspect, weak card: try again.
 //                                Right: red string joins the cards, Sumit's portrait goes cold (C7).
 
-import type { ClueDef, ClueId } from './story.ts';
+import type { ClueDef, ClueId, Suspect } from './story.ts';
 import type { DialogueHost } from './dialogue.ts';
 
-type Suspect = 'raju' | 'asha' | 'sumit';
 const SUSPECTS: Suspect[] = ['raju', 'asha', 'sumit'];
 
 export interface BoardText {
@@ -42,6 +42,15 @@ export interface BoardOptions {
   text: BoardText;
   sound: (name: string) => void;
   mode: 'view' | 'accuse';
+  /** The suspect columns (default story 2's three) and the `pointsTo` of the last column (default 'hoodie'). */
+  suspects?: Suspect[];
+  other?: string;
+  /**
+   * The last column as someone who can be accused (story 3: the outsiders, the culprit), with a silhouette
+   * for a portrait; and its heading (story 3: the supplier's name once a card has named it). Story 2: unset.
+   */
+  otherSuspect?: Suspect;
+  otherName?: string;
   /** Accusation data (mode 'accuse'). */
   questions?: { question: string; accepts: ClueId[] }[];
   culprit?: Suspect;
@@ -77,7 +86,16 @@ export function openBoard(host: DialogueHost, o: BoardOptions): Promise<void> {
     const found = o.clues.filter((c) => o.state(c.id));
     const column = (key: Suspect | 'other') => {
       const col = el('div', `cq-board__col ${key}`);
-      if (key === 'other') col.append(el('div', 'cq-board__who other', t.boardOther));
+      if (key === 'other' && o.otherSuspect) {
+        const s = o.otherSuspect;
+        const who = el('button', 'cq-board__who other pickable');
+        who.type = 'button';
+        who.append(el('span', 'cq-board__sil'), el('span', '', o.otherName ?? t.boardOther));
+        who.disabled = !accuse;
+        who.onclick = () => pick(s);
+        portraitEls.set(s, who);
+        col.append(who);
+      } else if (key === 'other') col.append(el('div', 'cq-board__who other', o.otherName ?? t.boardOther));
       else {
         const who = el('button', 'cq-board__who');
         who.type = 'button';
@@ -94,7 +112,7 @@ export function openBoard(host: DialogueHost, o: BoardOptions): Promise<void> {
         portraitEls.set(key, who);
         col.append(who);
       }
-      const list = found.filter((c) => (key === 'other' ? c.pointsTo === 'hoodie' : c.pointsTo === key));
+      const list = found.filter((c) => (key === 'other' ? c.pointsTo === (o.other ?? 'hoodie') : c.pointsTo === key));
       for (const c of list) {
         const card = el('button', `cq-board__card ${o.state(c.id)}`);
         card.type = 'button';
@@ -108,7 +126,7 @@ export function openBoard(host: DialogueHost, o: BoardOptions): Promise<void> {
       if (!list.length) col.append(el('div', 'cq-board__empty', t.boardEmpty));
       cols.append(col);
     };
-    for (const s of SUSPECTS) column(s);
+    for (const s of o.suspects ?? SUSPECTS) column(s);
     column('other');
     box.append(cols);
 

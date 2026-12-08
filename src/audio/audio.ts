@@ -813,8 +813,83 @@ export class AudioEngine implements SfxApi {
     if (step >= 5) this.tone(out, t + 0.1, f * 2, f * 2, 0.35, 0.035, 'sine');
   }
 
+  /**
+   * A vehicle hitting something, built up rather than one recorded "bang": the frame's dull thud (soft-edged, no
+   * gunshot crack), sheet metal crumpling (a crackle of short metal grains with a ring under them), plastic
+   * snapping, and on a hard hit the bits landing after. A glancing blow (`scrape` 0..1) drags metal along.
+   * `strength` 0..1: a nudge is a muffled bump, a big hit the full crunch. At `pos`, on the effects bus.
+   */
+  carCrash(pos: THREE.Vector3 | null, strength: number, scrape = 0): void {
+    if (!this.started) return;
+    const c = this.ctx;
+    const k = Math.min(1, Math.max(0, strength));
+    const t = c.currentTime + 0.01;
+    const out = c.createGain();
+    out.gain.value = 0.55 + 0.45 * k;
+    // Soft knocks keep their highs down (a bump through the body); the big ones open right up.
+    const tone = c.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = 900 + 9000 * k * k;
+    tone.Q.value = 0.5;
+    // A gentle squash of the peaks so the layers land together rather than as one spike.
+    const squash = c.createDynamicsCompressor();
+    squash.threshold.value = -14;
+    squash.knee.value = 12;
+    squash.ratio.value = 3;
+    squash.attack.value = 0.004;
+    squash.release.value = 0.2;
+    out.connect(tone).connect(squash);
+    if (pos) {
+      const air = c.createBiquadFilter();
+      air.type = 'lowpass';
+      air.frequency.value = Math.max(900, 18000 * Math.exp(-pos.distanceTo(this.listenerPos) / 170));
+      squash.connect(air).connect(this.panner(pos, 3, 1.2)).connect(this.sfx);
+    } else squash.connect(this.sfx);
+    const room = c.createGain();
+    room.gain.value = 0.06 + 0.08 * k;
+    squash.connect(room).connect(this.reverbSend);
+    const r = Math.random;
+    // 1. The frame's thud: a falling low tone and a puff of low noise, both with a soft (8 ms) front.
+    this.tone(out, t, 105 + 25 * r(), 42, 0.32 + 0.2 * k, 0.45 + 0.25 * k);
+    this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 320 + 200 * k, dur: 0.22 + 0.25 * k, vol: 0.55 + 0.35 * k, attack: 0.008 });
+    // 2. Sheet metal crumpling: a run of short grains, thicker and longer the harder the hit, fading as it folds.
+    const grains = Math.round(4 + 14 * k);
+    const span = 0.12 + 0.35 * k;
+    for (let i = 0; i < grains; i += 1) {
+      const at = t + 0.006 + span * (i / grains) ** 1.4 + r() * 0.02;
+      const fade = 1 - i / (grains + 2);
+      this.burst(out, at, { buf: this.pink, type: 'bandpass', freq: 450 + r() * 1500, q: 1.6 + r() * 2.2, dur: 0.03 + r() * 0.05, vol: (0.1 + 0.28 * k) * fade, attack: 0.003 });
+    }
+    // The panel ringing under it: a few inharmonic partials, short, sinking a little as the metal gives.
+    if (k > 0.25) {
+      const f = 300 + r() * 260;
+      for (const [m, v] of [[1, 0.09], [1.47, 0.06], [2.31, 0.04]] as const) this.tone(out, t + 0.01, f * m, f * m * 0.93, 0.25 + 0.3 * k, v * k, 'triangle');
+    }
+    // 3. Plastic snapping (the bumper and trim): a couple of sharp but quiet cracks.
+    if (k > 0.3) {
+      for (let i = 0; i < 2 + Math.round(2 * k); i += 1) this.burst(out, t + 0.02 + r() * 0.12, { type: 'highpass', freq: 2500 + r() * 2500, dur: 0.012 + r() * 0.015, vol: 0.08 + 0.1 * k, attack: 0.002 });
+    }
+    // 4. The bits landing after a big hit: small clinks and knocks, scattered and dying away.
+    if (k > 0.45) {
+      const n = Math.round(4 + 10 * k);
+      for (let i = 0; i < n; i += 1) {
+        const at = t + 0.18 + r() * (0.5 + 0.4 * k);
+        if (r() < 0.6) this.burst(out, at, { type: 'bandpass', freq: 2800 + r() * 3200, q: 6, dur: 0.02 + r() * 0.02, vol: 0.05 + 0.06 * r(), attack: 0.002 });
+        else this.burst(out, at, { buf: this.brown, type: 'lowpass', freq: 600 + r() * 500, dur: 0.04 + r() * 0.04, vol: 0.12 + 0.1 * r(), attack: 0.003 });
+      }
+    }
+    // 5. A glancing blow: metal dragged along, a rough grind that trails off.
+    if (scrape > 0.05) {
+      const s = Math.min(1, scrape);
+      for (let i = 0; i < 6; i += 1) this.burst(out, t + 0.03 + i * 0.07 * (0.6 + s), { buf: this.pink, type: 'bandpass', freq: 1100 + r() * 700, q: 2.5, dur: 0.12 + 0.1 * s, vol: (0.08 + 0.12 * s) * (1 - i / 7), attack: 0.02 });
+    }
+    window.setTimeout(() => out.disconnect(), 2500);
+  }
+
   play(name: string, pos?: THREE.Vector3, gain = 1): void {
     if (!this.started) return;
+    // Vehicles colliding (the Grand Prix karts): the built-up crash, not a single bang.
+    if (name === 'crash') return this.carCrash(pos ?? null, Math.min(1, gain * 0.75));
     const c = this.ctx;
     const t = c.currentTime + 0.01;
     const out = c.createGain();

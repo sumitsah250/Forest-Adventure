@@ -361,6 +361,26 @@ export function coinModel(): THREE.Mesh {
   return m;
 }
 
+// ------------------------------------------------------------------ fest passes (story 3)
+
+const passGeo = new THREE.BoxGeometry(0.46, 0.66, 0.05);
+const passMat = new THREE.MeshStandardMaterial({ color: '#ffd166', emissive: '#ff9f1c', emissiveIntensity: 1.1, roughness: 0.35, metalness: 0.4 });
+const passRingGeo = new THREE.RingGeometry(0.42, 0.52, 24);
+const passRingMat = new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+
+/** A gold fest pass on its lanyard card (story 3's Fest Pass Hunt): spins like a shard, a gold ring under it. */
+export function passModel(): THREE.Group {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(passGeo, passMat);
+  m.position.y = 1.1;
+  m.name = 'spin';
+  const ring = new THREE.Mesh(passRingGeo, passRingMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.05;
+  g.add(m, ring);
+  return g;
+}
+
 // ------------------------------------------------------------------ memory shards
 
 const shardGeo = new THREE.OctahedronGeometry(0.32, 0).scale(0.7, 1.3, 0.7);

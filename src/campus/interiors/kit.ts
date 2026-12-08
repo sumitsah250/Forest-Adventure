@@ -396,6 +396,7 @@ export function texturePalette(t: { floor: Surface; tile: Surface; brick: Surfac
   ceil.color.set('#ffffff');
   ceil.emissive.set('#f4f2ec');
   ceil.needsUpdate = true;
+  hookRoomLamps();
 }
 
 // ==================================================================== materials
@@ -508,10 +509,75 @@ export function glowAs(m: THREE.MeshStandardMaterial, like: Mat): void {
   m.emissive.copy(m.color);
   m.emissiveIntensity = src.m.emissiveIntensity;
   POWERED.push({ ...src, m });
+  roomLamp(m);
 }
 
-export function setInteriorPower(p: number, daylight = 0): void {
+/**
+ * The rooms' ceiling lights after dark (0 by day, up to 1 with the power on in the evening): light on every surface
+ * indoors, as the tube lights and bulbs would give, stronger on what faces up (floors, desks, benches). The
+ * ceilings' and walls' own glow alone left the rooms dim at night while their windows shone from outside.
+ */
+const ROOM_LAMP = { value: 0 };
+/** Palette materials seen from outside (windows, sills, roof parapets) or lit already (lamps, screens): no lamp light. */
+const NO_LAMP = new Set<Mat>(['glass', 'frame', 'reveal', 'sill', 'parapet', 'light', 'screen', 'none', 'water']);
+
+/** Adds the room lamps to an indoor material's shader (after any hook it already has). */
+function roomLamp(m: THREE.Material): void {
+  if (!(m instanceof THREE.MeshStandardMaterial) || m.userData.roomLamp) return;
+  m.userData.roomLamp = true;
+  const prev = m.onBeforeCompile;
+  const prevKey = m.customProgramCacheKey.bind(m);
+  m.onBeforeCompile = (shader, renderer) => {
+    prev.call(m, shader, renderer);
+    shader.uniforms.uRoomLamp = ROOM_LAMP;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uRoomLamp;')
+      .replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
+  if ( uRoomLamp > 0.001 ) {
+    vec3 rlUp = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
+    float rlFace = 0.55 + 0.45 * max( dot( normal, rlUp ), 0.0 );
+    reflectedLight.indirectDiffuse += material.diffuseColor * vec3( 1.0, 0.94, 0.84 ) * ( uRoomLamp * rlFace );
+  }`);
+  };
+  m.customProgramCacheKey = () => `${prevKey()}|lamp`;
+  m.needsUpdate = true;
+}
+
+/** Room lamps on every indoor palette material (after texturePalette has put on its textures and finishes). */
+function hookRoomLamps(): void {
+  const P = palette();
+  for (const k of Object.keys(P) as Mat[]) if (!NO_LAMP.has(k)) roomLamp(P[k]);
+  roomLamp(sharedMat('matte'));
+  roomLamp(sharedMat('metal'));
+}
+
+/**
+ * The furniture models indoors (Poly Haven desks, chairs, benches) share their materials with the same models
+ * outdoors, so the rooms get copies of them with the lamps in (one copy per material). Pass to PropSet.
+ */
+const LIT_COPIES = new WeakMap<THREE.Material, THREE.Material>();
+export function litIndoors(m: THREE.Material): THREE.Material {
+  if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+  let c = LIT_COPIES.get(m);
+  if (!c) {
+    const copy = m.clone();
+    // A clone keeps the original's shader hook; the lamps chain onto it.
+    copy.onBeforeCompile = m.onBeforeCompile;
+    copy.customProgramCacheKey = m.customProgramCacheKey;
+    roomLamp(copy);
+    c = copy;
+    LIT_COPIES.set(m, c);
+  }
+  return c;
+}
+
+/**
+ * `p`: the campus power (0 blackout, 1 on). `daylight`: 1 by day. `lamp`: how lit the rooms are after dark
+ * (0 by day; main sets it from the power, the dark and the clock: every room lit in the evening until 10 PM).
+ */
+export function setInteriorPower(p: number, daylight = 0, lamp = 0): void {
   for (const { m, on, off, day } of POWERED) m.emissiveIntensity = off + (on - off) * p + day * daylight * (1 - p);
+  ROOM_LAMP.value = lamp;
 }
 
 /**

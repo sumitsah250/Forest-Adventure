@@ -653,6 +653,48 @@ export class CampusSound {
     }, Math.random() * 1.4 - 0.7, 0.02, true);
   }
 
+  /** Story 3's fest crowd: a murmur of many voices (made on first use), and when the next voice rises out of it. */
+  private fest: { bed: GainNode; tone: BiquadFilterNode; next: number } | null = null;
+
+  /**
+   * Story 3, fest day: the crowd's murmur at `level` 0..1 (how near the player is to where people gather). `uneasy`
+   * (the blackout): quieter and duller, no laughter. Per frame; 0 fades it out (missions and cutscenes that end leave
+   * nothing behind, since the level is worked out again every frame).
+   */
+  updateFest(level: number, uneasy: boolean): void {
+    if (!this.a.running) return;
+    const c = this.ctx;
+    const t = c.currentTime;
+    if (!this.fest) {
+      if (level <= 0.01) return;
+      // Talking crowd: brown noise through a wide vocal band, swaying slowly.
+      const bed = this.gain(0);
+      const tone = this.filter('bandpass', 520, 0.55);
+      const sway = this.gain(0.65);
+      const lfo = c.createOscillator();
+      lfo.frequency.value = 0.21;
+      const depth = this.gain(0.3);
+      lfo.connect(depth).connect(sway.gain);
+      lfo.start();
+      this.loop(this.brown(), 1.6).connect(tone).connect(sway).connect(bed).connect(this.a.buses.amb);
+      this.fest = { bed, tone, next: t + 1 };
+    }
+    const f = this.fest;
+    f.bed.gain.setTargetAtTime(level * (uneasy ? 0.05 : 0.11), t, 1.2);
+    f.tone.frequency.setTargetAtTime(uneasy ? 330 : 520, t, 1.5);
+    // Now and then a voice or a laugh rises out of it (not in the dark: everyone is waiting).
+    if (level > 0.25 && !uneasy && t > f.next) {
+      f.next = t + 0.6 + Math.random() * 2.2;
+      const base = 190 + Math.random() * 260;
+      this.oneShot((out, at) => {
+        for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i += 1) {
+          const s = at + i * (0.09 + Math.random() * 0.08);
+          this.tone(out, s, 'triangle', base * (1 + Math.random() * 0.25), base * (0.85 + Math.random() * 0.3), 0.08 + Math.random() * 0.1, 0.5);
+        }
+      }, Math.random() * 1.6 - 0.8, 0.012 * level, true);
+    }
+  }
+
   /**
    * Per frame. `night` 0..1 (dark), `wet` 0..1 (rain or wet ground), `active` when playing
    * (the title screen keeps just the town and the wind).

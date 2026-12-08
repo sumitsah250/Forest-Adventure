@@ -48,8 +48,8 @@ export const INTERLUDES: InterludeDef[] = [
     reward: { coins: 0 },
   },
   {
-    id: 'pong', after: 'v2-witness', title: 'Table Tennis with Raju', clock: '8:10 PM', place: 'TABLE TENNIS HALL', game: 'pong',
-    clue: 'First to five. Raju plays fast but leaves the corners open.',
+    id: 'pong', after: 'v2-witness', title: 'Table Tennis with Jay', clock: '8:10 PM', place: 'TABLE TENNIS HALL', game: 'pong',
+    clue: 'First to five. Jay plays fast but leaves the corners open.',
     from: 'raju',
     intro: ['Everyone is chasing ghosts tonight. One game before the storm?', 'First to five. Loser buys chiya.'],
     win: ['Okay, okay, I owe you a chiya. Good luck out there.'],

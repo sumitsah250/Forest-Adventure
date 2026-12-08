@@ -193,13 +193,7 @@ export class Explosions {
         ]),
         this.audio.loadSamples('explosionDebris', [{ url: W('explosion_cinematic/explosion_debris_short_stereo_fs560510.mp3'), dur: 2.5 }]),
         this.audio.loadSamples('explosionFar', [{ url: W('explosion_cinematic/big_far_explosion_fs156500.mp3') }]),
-        // Kalki hitting things: a car body struck, steel on concrete, a lighter knock.
-        this.audio.loadSamples('crash', [
-          { url: W('impact_bullet/bullet_hits_the_car_fs399550.mp3'), start: 0.08, dur: 1.5 },
-          { url: W('impact_concrete/hard_impact_on_concrete_fs683774.mp3'), start: 1.15, dur: 1.1 },
-          { url: W('impact_concrete/hard_impact_on_concrete_fs683774.mp3'), start: 4.75, dur: 1.1 },
-          { url: W('impact_metal/small_metal_hit_12_fs337875.mp3'), start: 0.36, dur: 1.1 },
-        ]),
+        // (Kalki hitting things is built up in audio.ts carCrash: the recorded impacts it used sounded like a bang.)
       ]).catch((e) => console.warn('explosion assets', e));
     })();
     return this.loaded;

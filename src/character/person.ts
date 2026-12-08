@@ -83,6 +83,11 @@ export class Person {
   private glanceT = Math.random() * 3;
   private hasGlance = false;
   readonly name: string;
+  /**
+   * Not in the world (Campus Quest: a story character outside the missions they belong to). Never drawn, never
+   * updated; everything that reacts to people skips anyone not visible.
+   */
+  hidden = false;
 
   /** Host hooks (Campus Quest's main): the thump and dust as someone lands, a word once they are up, a shout as they jump aside. */
   static onLand: ((p: Person, at: THREE.Vector3, cause: DownCause, force: number) => void) | null = null;
@@ -573,6 +578,10 @@ export class Person {
   private halfTick = false;
 
   update(dt: number, camera: THREE.Vector3, player: THREE.Vector3 | null): void {
+    if (this.hidden) {
+      this.rig.root.visible = false;
+      return;
+    }
     const d2 = this.pos.distanceToSquared(camera);
     const far = d2 > 75 * 75;
     this.rig.root.visible = !far;

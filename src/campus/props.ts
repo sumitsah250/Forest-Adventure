@@ -12,7 +12,7 @@ import { bikeModel } from './bikeModel.ts';
 /**
  * Props worn over an outfit, hung on the skeleton so they move with the body:
  *   lanyard  a yellow visitor's lanyard with a small red pen drive (Sumit; clue c1)
- *   hood     the hood of a grey fest hoodie, down on the shoulders (Raju)
+ *   hood     the hood of a grey fest hoodie, down on the shoulders (Jay)
  */
 export function dressExtras(rig: Humanoid, extras: ('lanyard' | 'hood')[]): void {
   const neck = rig.bones.neck;
@@ -559,6 +559,44 @@ export class Motorbike {
 
   /** Riding: at (x, y, z) heading `heading` (forward is +z), at `speed` m/s. */
   place(x: number, y: number, z: number, heading: number, speed: number, dt: number): void {
+    this.off = null;
+    this.pose(x, y, z, heading, speed, dt);
+  }
+
+  /**
+   * Rammed (by Kalki from (fromX, fromZ), closing at `strength` m/s): shoved sideways away from the blow, a
+   * wobble the rider rides out and a flinch; then on he goes, steady again within a second or two.
+   */
+  hit(fromX: number, fromZ: number, strength: number): void {
+    if (!this.obj.visible) return;
+    const p = this.obj.position;
+    // The bike's right is (cos h, -sin h): pushed to whichever side is away from the blow.
+    const right = (p.x - fromX) * Math.cos(this.heading) - (p.z - fromZ) * Math.sin(this.heading);
+    this.hitSide = right >= 0 ? 1 : -1;
+    this.hitAmp = Math.min(1, Math.max(0.4, strength / 12));
+    this.hitT = 0;
+  }
+
+  /**
+   * Got away: on along `path` (the road beyond where the chase ended) at `speed`, and gone only once out of
+   * the camera's view (or far off), never in front of the player. If the road runs out first, it waits there.
+   */
+  rideOff(path: [number, number][], speed: number, heightAt: (x: number, z: number) => number): void {
+    if (!this.obj.visible || path.length < 1) return;
+    const lens = [0];
+    for (let i = 1; i < path.length; i += 1) lens.push(lens[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
+    this.off = { path, lens, s: 0, speed, t: 0, heightAt };
+  }
+
+  private off: { path: [number, number][]; lens: number[]; s: number; speed: number; t: number; heightAt: (x: number, z: number) => number } | null = null;
+  private hitT = -1;
+  private hitAmp = 0;
+  private hitSide = 1;
+  private readonly frustum = new THREE.Frustum();
+  private readonly viewProj = new THREE.Matrix4();
+  private readonly sphere = new THREE.Sphere(new THREE.Vector3(), 1.6);
+
+  private pose(x: number, y: number, z: number, heading: number, speed: number, dt: number): void {
     this.obj.visible = true;
     this.skidT = -1;
     let turn = heading - this.lastHeading;
@@ -568,9 +606,21 @@ export class Motorbike {
     this.heading = heading;
     const target = dt > 0 ? Math.max(-0.5, Math.min(0.5, (-turn / dt) * 0.35)) : 0;
     this.lean += (target - this.lean) * Math.min(1, dt * 6);
+    // A hit: a shove sideways that eases back onto the line, and a wobble that dies away.
+    let roll = 0;
+    let yaw = 0;
+    if (this.hitT >= 0) {
+      const t = this.hitT;
+      const settle = Math.exp(-t * 2.4);
+      const shove = this.hitSide * this.hitAmp * 0.8 * Math.sin(Math.min(1, t * 5) * (Math.PI / 2)) * Math.exp(-t * 1.5);
+      x += Math.cos(heading) * shove;
+      z -= Math.sin(heading) * shove;
+      roll = -this.hitSide * this.hitAmp * 0.4 * Math.sin(t * 13) * settle;
+      yaw = this.hitSide * this.hitAmp * 0.12 * Math.sin(t * 9) * settle;
+    }
     this.obj.position.set(x, y, z);
-    this.obj.rotation.set(0, heading, 0);
-    this.body.rotation.set(0, 0, this.lean);
+    this.obj.rotation.set(0, heading + yaw, 0);
+    this.body.rotation.set(0, 0, this.lean + roll);
     this.body.position.y = 0;
     for (let i = 0; i < this.wheels.length; i += 1) this.wheels[i].rotation.x += (speed * dt) / this.wheelR;
     this.skidV = speed;
@@ -587,10 +637,49 @@ export class Motorbike {
   hide(): void {
     this.obj.visible = false;
     this.skidT = -1;
+    this.off = null;
+    this.hitT = -1;
   }
 
-  update(dt: number): void {
+  /** `view`: the camera, so a bike riding off is only taken away once it is out of sight. */
+  update(dt: number, view?: THREE.Camera): void {
     if (!this.obj.visible) return;
+    if (this.hitT >= 0) {
+      this.hitT += dt;
+      if (this.hitT > 2.5) this.hitT = -1;
+    }
+    const o = this.off;
+    if (o) {
+      o.t += dt;
+      const total = o.lens[o.lens.length - 1];
+      // A little quicker as he gets clear.
+      const v = o.s < total ? o.speed * Math.min(1.25, 1 + o.t * 0.08) : 0;
+      o.s = Math.min(total, o.s + v * dt);
+      let i = 1;
+      while (i < o.lens.length - 1 && o.lens[i] < o.s) i += 1;
+      const a = o.path[Math.max(0, i - 1)];
+      const b = o.path[Math.min(o.path.length - 1, i)];
+      const seg = Math.max(1e-6, (o.lens[i] ?? 0) - (o.lens[i - 1] ?? 0));
+      const f = o.path.length > 1 ? Math.min(1, Math.max(0, (o.s - o.lens[i - 1]) / seg)) : 0;
+      const x = a[0] + (b[0] - a[0]) * f;
+      const z = a[1] + (b[1] - a[1]) * f;
+      const heading = o.path.length > 1 && (b[0] !== a[0] || b[1] !== a[1]) ? Math.atan2(b[0] - a[0], b[1] - a[1]) : this.heading;
+      this.pose(x, o.heightAt(x, z), z, heading, v, dt);
+      this.off = o;
+      let seen = true;
+      let far = false;
+      if (view) {
+        this.viewProj.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse);
+        this.frustum.setFromProjectionMatrix(this.viewProj);
+        this.sphere.center.set(x, o.heightAt(x, z) + 0.9, z);
+        seen = this.frustum.intersectsSphere(this.sphere);
+        far = view.position.distanceTo(this.sphere.center) > 110;
+      }
+      if ((!seen && o.t > 0.4) || far || o.t > 40) {
+        this.hide();
+        return;
+      }
+    }
     if (this.skidT >= 0 && this.skidT <= 3) {
       this.skidT += dt;
       const f = Math.min(1, this.skidT / 1.3);
@@ -613,7 +702,7 @@ export class Motorbike {
     const pos = this.riderPos.copy(r.at).applyMatrix4(this.body.matrixWorld);
     r.anim.update(Math.max(dt, 1e-3), {
       pos, vel: this.riderVel, facing: this.obj.rotation.y, grounded: true, crouch: 0, sprint: false,
-      aimPitch: 0, aimAmount: 0, lookAt: null, hands: this.hands, pose: 'sit', flinch: 0, sitFeet: this.feet, torso: this.torso,
+      aimPitch: 0, aimAmount: 0, lookAt: null, hands: this.hands, pose: 'sit', flinch: this.hitT >= 0 ? this.hitAmp * Math.exp(-this.hitT * 3) : 0, sitFeet: this.feet, torso: this.torso,
     });
     r.rig.root.position.copy(r.at);
     r.rig.root.rotation.set(0, 0, 0);

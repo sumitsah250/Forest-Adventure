@@ -1,5 +1,5 @@
-// Clues found during the night (story 2): gold when the player finds one, silver when Asha hands
-// it over at the end of a mission. Kept in the profile; a small card pops up when one is found.
+// Clues (stories 2 and 3): gold when the player finds one, silver when someone hands it over at the
+// end of a mission (Asha in story 2, the mission's lead in story 3). Kept in the profile; a small card pops up when one is found.
 
 import type { ClueDef, ClueId } from './story.ts';
 import type { Profile } from './profile.ts';
@@ -11,8 +11,6 @@ interface ClueText {
   silver: string;
 }
 
-/** Given when the mission comes round; the player cannot miss them (decision 3). */
-const ALWAYS_GOLD: ClueId[] = ['c9', 'c10'];
 
 export class ClueBook {
   private clues: ClueDef[];
@@ -20,14 +18,17 @@ export class ClueBook {
   private text: ClueText;
   private sound: (name: string) => void;
   private save: () => void;
+  /** Given when the mission comes round; the player cannot miss them (story 2: c9, c10; decision 3). */
+  private alwaysGold: ClueId[];
   private card: HTMLDivElement;
   private queue: { def: ClueDef; kind: ClueKind }[] = [];
   private showing = false;
   /** Called when a clue is found (the board refreshes its badge, goals count it…). */
   onFound: ((id: ClueId, kind: ClueKind) => void) | null = null;
 
-  constructor(root: HTMLElement, clues: ClueDef[], profile: Profile, text: ClueText, sound: (name: string) => void, save: () => void) {
+  constructor(root: HTMLElement, clues: ClueDef[], profile: Profile, text: ClueText, sound: (name: string) => void, save: () => void, alwaysGold: ClueId[] = ['c9', 'c10']) {
     this.clues = clues;
+    this.alwaysGold = alwaysGold;
     this.profile = profile;
     this.text = text;
     this.sound = sound;
@@ -70,7 +71,7 @@ export class ClueBook {
 
   /** Clues of a mission that Asha should hand over as silver at its end. */
   missedForAsha(missionId: string, quiet: ClueId[]): ClueDef[] {
-    return this.forMission(missionId).filter((c) => !this.profile.clues[c.id] && !quiet.includes(c.id) && !ALWAYS_GOLD.includes(c.id));
+    return this.forMission(missionId).filter((c) => !this.profile.clues[c.id] && !quiet.includes(c.id) && !this.alwaysGold.includes(c.id));
   }
 
   /** Every clue of a mission found gold (the third star of a clue mission). */
@@ -80,7 +81,7 @@ export class ClueBook {
 
   /** A clue mission: one with clues the player can find or miss (decision 11). */
   isClueMission(missionId: string): boolean {
-    return this.forMission(missionId).some((c) => !ALWAYS_GOLD.includes(c.id));
+    return this.forMission(missionId).some((c) => !this.alwaysGold.includes(c.id));
   }
 
   private next(): void {

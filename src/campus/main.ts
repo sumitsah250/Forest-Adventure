@@ -48,15 +48,21 @@ import { confirmBox, dip } from './menu/kit.ts';
 import { installButton } from '../pwa.ts';
 import { isEnabled } from '../games.ts';
 import pkg from '../../package.json';
-import { Missions, type MissionResult } from './missions.ts';
+import { Missions, castOf, isSideIndex, type MissionResult } from './missions.ts';
 import { Extras } from './extras.ts';
-import { ACCUSATION, BUG_SNIPPETS, INTERLUDES, SHARD_RIDDLES, WRONG_ACCUSATION, type InterludeDef, CLUES, CUTSCENES, DEBUG_MODE, DEMO_MODE, FEST_BANNER, KART_HOME, MISSIONS, MISSION_COUNT, NPCS, STORY_CHOICES, STORY_VERSION, V2_TEXT, VOICES, WEATHER, chooseStory, powerLevel, type CutEvent, type ItemModel, type MissionDef, type Sky, type Where } from './story.ts';
+import { START_AT, UNFINISHED, ACCUSATION, ALWAYS_GOLD, BIKE_RIDER, BUG_SNIPPETS, CULPRIT, GUARD_POSTS_TAKEN, HAS_CLUES, INTERLUDES, OTHER_COLUMN, OTHER_NAMED, ENDING_SCREEN, HAS_ROVER, KALKI_LOCKED, INTRO_LINE, CAMPAIGN, FEST, SIDE_BASE, SIDE_MISSIONS, POWER_HOLD_MISSION, SHARD_RIDDLES, type Suspect, SUSPECTS, WRONG_ACCUSATION, chapterOf, type InterludeDef, CLUES, CUTSCENES, DEBUG_MODE, DEMO_MODE, FEST_BANNER, KART_HOME, MISSIONS, MISSION_COUNT, NPCS, STORY_CHOICES, STORY_VERSION, V2_TEXT, VOICES, WEATHER, chooseStory, powerLevel, type CutEvent, type ItemModel, type MissionDef, type Sky, type Where } from './story.ts';
 import { LocationCard, addToBoard, leaderboard, nameEntry } from './screens.ts';
 import { DebugPanel } from './debug.ts';
 import { Cutscenes } from './cutscene.ts';
 import { Subtitles } from './dialogue.ts';
+import { Voices } from './voice.ts';
+import { campusFeel } from './playerFeel.ts';
 import { Portraits } from './portraits.ts';
 import { CampusScreens, DoorCut, DroneEyes, Motorbike, MudSlide, Tarp, festBanner } from './props.ts';
+import { Rover } from './rover.ts';
+import { countdownFor, dayOf, enterDay, syncCampaign, transitionsDue } from './campaign.ts';
+import { FestDressing } from './festDressing.ts';
+import { FestLife } from './festLife.ts';
 import { loadBikeModel } from './bikeModel.ts';
 import { propWarmers } from './propModels.ts';
 import { ClueBook } from './clues.ts';
@@ -253,21 +259,9 @@ async function boot(): Promise<void> {
   player.sensitivity = settings.mouseSensitivity;
   player.invertY = settings.invertY;
   player.baseFov = settings.fov;
-  // Natural human pace: a brisk walk, and a real run on Shift (Kalki covers the long distances).
-  player.walkSpeed = 1.9;
-  player.runSpeed = 5.8;
-  player.accelMove = 6.5;
-  player.accelStop = 9;
-  player.turnWalk = 8.5;
-  player.turnRun = 6.5;
-  // How a person moves: Shift is a jog that builds into a sprint over a second; a sprint lasts about twelve
-  // seconds before the player is winded and breathing hard; sharp turns brake first; stairs and slopes slow
-  // the climb; a sprint takes a stride or two to pull up; a hard landing dips the view.
-  player.jogSpeed = 3.4;
-  player.staminaOn = true;
-  player.turnBrake = 1;
-  player.slopeSpeed = true;
-  player.accelStopFast = 2.8;
+  // Natural human paces, with controls that answer at once (playerFeel.ts: quick to start, stop and turn;
+  // forgiving jumps). Kalki covers the long distances. A hard landing dips the view.
+  campusFeel(player);
   player.tpc.landKick = 1;
   // Smoothness: ease the drawn body over stair steps; exact camera follow, soft pull-in past trunks.
   player.smoothSteps = true;
@@ -279,6 +273,8 @@ async function boot(): Promise<void> {
 
   progress(0.9, 'Fuelling Kalki');
   const profile = loadProfile();
+  // Story 3: the campaign record, rebuilt from progress (a save from before it existed gets one here).
+  if (syncCampaign(profile)) saveProfile(profile);
   await kalkiModel;
   const kart = new Kalki(physics, ground as unknown as TerrainData, KART_HOME.x, KART_HOME.z, KART_HOME.heading, preset.headlightShadows);
   scene.add(kart.root);
@@ -295,7 +291,7 @@ async function boot(): Promise<void> {
   progress(0.93, 'Students arriving for class');
   await frame();
   // Each passer-by is a dozen draw calls; phones get a smaller crowd.
-  const people: Person[] = populate(scene, ground, physics, preset.vegetationDensity * (touchDevice ? 0.6 : 1));
+  const people: Person[] = populate(scene, ground, physics, preset.vegetationDensity * (touchDevice ? 0.6 : 1), GUARD_POSTS_TAKEN);
   const audio = new AudioEngine();
   // Kalki's engine, tyres and wind sat on top of everything else while driving: the vehicle bus runs
   // about 5 dB lower here (the forest game keeps its truck as it was).
@@ -335,6 +331,12 @@ async function boot(): Promise<void> {
     profile.radioLog.push({ m: missions.def?.title ?? '', who, text });
     if (profile.radioLog.length > 80) profile.radioLog.splice(0, profile.radioLog.length - 80);
   };
+  // The story's lines read aloud (voice.ts), each character in a voice and accent of their own (its register from the body
+  // the game gives them), at the voices volume (Settings, Audio; 0 turns them off).
+  const voices = new Voices(() => settings.masterVolume * (settings.voiceVolume ?? 0.9), (id) => NPCS.find((n) => n.id === id)?.outfit.model);
+  ui.dialogue.speak = (s, kind, text) => voices.speak(s.id, s.name, kind, text);
+  ui.dialogue.hush = () => voices.hush();
+  document.addEventListener('visibilitychange', () => document.hidden && voices.hush());
   const subs = new Subtitles(uiRoot, ui.dialogue, (id) => VOICES[id]?.name ?? NPCS.find((n) => n.id === id)?.name ?? id);
   // Cutscene props (story 2): the fest banner on the gate, Kalki's tarp, the drones over the RIC.
   const locCard = new LocationCard(uiRoot);
@@ -379,10 +381,13 @@ async function boot(): Promise<void> {
   const droneEyes = new DroneEyes();
   const doorCut = new DoorCut();
   const mud = new MudSlide();
-  // Sumit rides it himself (his own model, seated) where the story has him.
-  const sumit = NPCS.find((n) => n.id === 'sumit');
-  const bike = new Motorbike(sumit?.outfit, sumit?.extras);
+  // The story's motorbike: Sumit rides it himself (his own model, seated) in story 2; in story 3 it is the
+  // Kestrel delivery rider's, and it gets away at the end of every chase.
+  const bike = new Motorbike(BIKE_RIDER.outfit, BIKE_RIDER.extras);
   scene.add(tarp.obj, droneEyes.group, doorCut.obj, mud.obj, bike.obj);
+  // Story 3: Rakshak-1 (a copy of Kalki's model, so it is built once that has loaded), for Day 7's chase and cutscenes.
+  const rover = HAS_ROVER ? new Rover() : null;
+  if (rover) scene.add(rover.obj);
   // C8: the clock spinning through the night (digits from tables, so nothing is allocated per frame).
   const clockEl = document.createElement('div');
   clockEl.className = 'cq-clockspin';
@@ -409,8 +414,15 @@ async function boot(): Promise<void> {
   creditsEl.className = 'cq-credits';
   uiRoot.append(creditsEl);
   let crowdSpawned = false;
-  // Clues (story 2): gold and silver cards.
-  const clueBook = STORY_VERSION === 2 ? new ClueBook(uiRoot, CLUES, profile, V2_TEXT.clueUi, (n) => audio.play(n), () => saveProfile(profile)) : null;
+  /** The fest crowd (story 3): hidden while a replay shows an earlier day, back on day 7. */
+  const festCrowd: Person[] = [];
+  // Clues (stories 2 and 3): gold and silver cards.
+  /** Story 3: the board's outsiders column can be accused, and takes the supplier's name once a card names it. */
+  const outsiders = (): { otherSuspect?: Suspect; otherName?: string } => (CULPRIT === OTHER_COLUMN
+    ? { otherSuspect: CULPRIT, otherName: OTHER_NAMED && OTHER_NAMED.after.some((c) => profile.clues[c]) ? OTHER_NAMED.name : undefined }
+    : {});
+  // A card found: saved at once, and (story 3) the campaign record's evidence rebuilt with it, never a mission behind.
+  const clueBook = HAS_CLUES ? new ClueBook(uiRoot, CLUES, profile, V2_TEXT.clueUi, (n) => audio.play(n), () => { if (CAMPAIGN) syncCampaign(profile); saveProfile(profile); }, ALWAYS_GOLD) : null;
   // C5: Asha's radio portrait breaking into static.
   const staticEl = document.createElement('div');
   staticEl.className = 'cq-static';
@@ -441,7 +453,8 @@ async function boot(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyF' && lookAt) lookFound();
   });
-  if (FEST_BANNER) scene.add(festBanner(world.gate, FEST_BANNER.title, FEST_BANNER.sub));
+  const banner = FEST_BANNER ? festBanner(world.gate, FEST_BANNER.title, FEST_BANNER.sub) : null;
+  if (banner) scene.add(banner);
   const rain = new Rain(touchDevice ? 700 : 1600);
   const sparks = new Sparks(600);
   const dust = new WheelSpray();
@@ -529,6 +542,9 @@ async function boot(): Promise<void> {
   let powerHold: number | null = null;
   const powerFor = () => powerHold ?? powerLevel(profile.story);
   let powerShown = powerFor();
+  /** The story clock the room lights go by (minutes; -1 before any mission), and how evening it is (0..1). */
+  let litClock = -1;
+  let evening = 1;
   let powerTo = powerShown;
   /** How fast the power level moves to its target (per second), and a floor for window glow before full dark (cutscenes set both). */
   let powerRate = 0.05;
@@ -537,8 +553,9 @@ async function boot(): Promise<void> {
 
   /** Mission intro: a high establishing shot pushing in on the first objective, then a low sweep. */
   const intro = async (d: MissionDef, index: number, at: { x: number; z: number } | null): Promise<void> => {
+    const label = isSideIndex(index) ? FEST?.text.menu.kicker ?? 'Optional' : `Mission ${index + 1}`;
     if (!at) {
-      ui.banner(`Mission ${index + 1} · ${d.title}`, `${d.clock} — ${d.brief}`);
+      ui.banner(`${label} · ${d.title}`, d.clock ? `${d.clock} — ${d.brief}` : d.brief);
       audio.play('objective');
       return;
     }
@@ -592,11 +609,78 @@ async function boot(): Promise<void> {
     audio.play('sting');
     window.setTimeout(() => audio.play('whoosh'), 250);
     document.body.classList.add('cq-cinematic');
-    await cinema.play(shots, { kicker: `Mission ${index + 1} · ${d.clock}`, title: d.title, sub: d.brief }, settings.fov);
+    await cinema.play(shots, { kicker: d.clock ? `${label} · ${d.clock}` : label, title: d.title, sub: d.brief }, settings.fov);
     document.body.classList.remove('cq-cinematic');
   };
 
   /** Over-the-shoulder framing on the person the player is talking to. */
+  // ------------------------------------------------------------------ introductions
+  /**
+   * Someone speaking to you for the first time in this story (missions.ts introduce, before their first talk or
+   * radio call): their name card, with their role and who they are (story/intros.ts). In person, a short shot of
+   * them (the camera eases in toward their face from a clear angle, never through a wall or the player); on the
+   * radio, or from Kalki, or with no clear angle, their portrait on the card. Once per story (profile.met; a new
+   * game meets everyone again). Skippable like any shot or card.
+   */
+  const introSight = groups(0xffff, GROUP.STATIC);
+  const introClear = (a: THREE.Vector3, b: THREE.Vector3) => {
+    const dir = b.clone().sub(a);
+    const len = dir.length();
+    if (len < 0.2) return true;
+    // (Stopping short of the face: the person stands in a collision post of their own.)
+    return !physics.world.castRay(new physics.R.Ray(a, dir.divideScalar(len)), len - 0.75, true, undefined, introSight);
+  };
+  const introShots = (p: Person): Shot[] | null => {
+    const head = new THREE.Vector3(p.pos.x, p.pos.y + 1.55, p.pos.z);
+    const me = player.renderPos;
+    // Clear of the player's own body (they stand in front of the person): the camera's line to the face passes no
+    // nearer than 0.7 m to them.
+    const offPlayer = (c: THREE.Vector3) => {
+      const dx = head.x - c.x;
+      const dz = head.z - c.z;
+      const l2 = dx * dx + dz * dz || 1;
+      const u = Math.max(0, Math.min(1, ((me.x - c.x) * dx + (me.z - c.z) * dz) / l2));
+      return Math.hypot(me.x - c.x - dx * u, me.z - c.z - dz * u) > 0.7;
+    };
+    const room = (c: THREE.Vector3) => c.y > ground.heightAt(c.x, c.z) + 0.5 && introClear(c, head);
+    for (const turn of [0.55, -0.55, 0, 1.05, -1.05, 1.6, -1.6]) {
+      const a = p.facing + turn;
+      const fx = Math.sin(a);
+      const fz = Math.cos(a);
+      const from = new THREE.Vector3(head.x + fx * 3.1, head.y + 0.12, head.z + fz * 3.1);
+      const to = new THREE.Vector3(head.x + fx * 2.1, head.y + 0.02, head.z + fz * 2.1);
+      if (room(from) && room(to) && offPlayer(from) && offPlayer(to)) {
+        return [{ from, to, look: head.clone().setY(head.y - 0.08), lookTo: head.clone().setY(head.y - 0.02), dur: 2.9, fov: 38 }];
+      }
+    }
+    return null;
+  };
+  const escHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
+  const introduce = async (id: string, person: Person | null, radio: boolean): Promise<void> => {
+    if (id === 'player' || DEMO_MODE) return;
+    const key = String(STORY_VERSION);
+    profile.met ??= {};
+    const met = (profile.met[key] ??= []);
+    if (met.includes(id)) return;
+    met.push(id);
+    saveProfile(profile);
+    const npc = NPCS.find((n) => n.id === id);
+    const name = npc?.name ?? VOICES[id]?.name ?? id;
+    const roleOf = npc?.role ?? VOICES[id]?.role ?? '';
+    const role = roleOf === 'on the radio' ? '' : roleOf;
+    const line = INTRO_LINE[id] ?? '';
+    const shots = person && !radio && mode === 'foot' && !person.hidden ? introShots(person) : null;
+    if (shots) {
+      audio.play('whoosh');
+      document.body.classList.add('cq-cinematic');
+      await cinema.play(shots, { kicker: escHtml(role || 'On campus'), title: escHtml(name), sub: escHtml(line) }, settings.fov);
+      document.body.classList.remove('cq-cinematic');
+      return;
+    }
+    audio.play('whoosh');
+    await ui.introCard({ name, role: role || (radio ? 'On the radio' : ''), line, portrait: portraits.get(id) });
+  };
+
   const converse = (p: Person | null) => {
     if (!p) {
       cinema.release();
@@ -838,6 +922,8 @@ async function boot(): Promise<void> {
       extras.refresh();
     },
     onComplete: (r) => afterMission(r),
+    sideKicker: FEST?.text.menu.kicker,
+    beats: (d) => beatsFor(d),
     clues: clueBook ?? undefined,
     board: () => openBoardView(),
     doorCut: (door, p) => {
@@ -863,16 +949,20 @@ async function boot(): Promise<void> {
       text: V2_TEXT.clueUi,
       sound: (n) => audio.play(n),
       mode: 'accuse',
+      suspects: SUSPECTS,
+      other: OTHER_COLUMN,
+      ...outsiders(),
       questions: ACCUSATION,
-      culprit: 'sumit',
+      culprit: CULPRIT,
       clearing: WRONG_ACCUSATION,
-      // A wrong accusation costs 15 minutes on the sunrise clock.
-      onWrong: () => {
+      // A wrong accusation costs 15 minutes on the sunrise clock (story 2's clock; story 3 has none).
+      onWrong: STORY_VERSION === 2 ? () => {
         profile.minutes = Math.max(0, profile.minutes - 15);
         saveProfile(profile);
-      },
+      } : undefined,
     }),
     bike,
+    rover: rover ?? undefined,
     onStep: (st) => {
       // Mission 10: Sumit opens the main gate from his phone as the chase starts (decision 9).
       if (st.kind === 'chase' && st.bike) {
@@ -881,13 +971,25 @@ async function boot(): Promise<void> {
         audio.play('gateCreak');
       }
     },
-    onBegin: (index) => {
+    onBegin: (index, step) => {
       powerHold = null;
+      // Story 3's blackout mission picked up part-way (a retry from its checkpoint, Continue after a reload, a
+      // replay): dark between its blackout and the lights coming back, lit after that.
+      const md = MISSIONS[index];
+      if (STORY_VERSION === 3 && POWER_HOLD_MISSION && md?.id === POWER_HOLD_MISSION) {
+        const cuts = md.steps.flatMap((s, i) => (s.kind === 'cutscene' ? [i] : []));
+        if (cuts.length >= 2 && step > cuts[0]) powerHold = step > cuts[cuts.length - 1] ? 1 : 0;
+      }
+      if (STORY_VERSION === 3) powerTo = powerFor();
       updateScreens();
+      if (CAMPAIGN) {
+        syncCampaign(profile);
+        setStage(stageNow());
+      }
       gateTo = gateOpen = gateFor(index);
       world.gate.setOpen(gateOpen);
     },
-    locationCard: (clock, place) => locCard.show(clock, place),
+    locationCard: (clock, place) => locCard.show(clock, place, chapterOf(missions.def?.id ?? '')?.label),
     spotted,
     // In cover, or sneaking at a beam's edge: the drones miss the player (cover.ts, made further down).
     hidden: (from, d, r) => cover.hiddenFrom(from, d, r),
@@ -897,6 +999,7 @@ async function boot(): Promise<void> {
     track,
     intro,
     converse,
+    introduce: (id, person, radio) => introduce(id, person, radio),
     placeKart: (x, z, heading) => kart.place(x, z, heading, ground as unknown as TerrainData),
     raceStart: () => race.deskAt,
     race: () => registerRace(),
@@ -1022,12 +1125,12 @@ async function boot(): Promise<void> {
   });
   // The club's marshal at the registration desk (one of the campus bodies).
   void loadCharacterModel('matt').then(() => race.desk.staff());
-  /** Story 2: Raju and Asha race too (in their own clothes), in place of two club racers. */
+  /** Story 2: Jay and Asha race too (in their own clothes), in place of two club racers. */
   const raceRivals = (): Rival[] => {
     if (STORY_VERSION !== 2) return CLUB_RIVALS;
     const raju = NPCS.find((n) => n.id === 'raju');
     const asha = NPCS.find((n) => n.id === 'asha');
-    return CLUB_RIVALS.map((r) => (r.name === 'Rohan' && raju ? { ...r, name: 'Raju', outfit: raju.outfit, skill: 0.965 } : r.name === 'Anisha' && asha ? { ...r, name: 'Asha', outfit: asha.outfit } : r));
+    return CLUB_RIVALS.map((r) => (r.name === 'Rohan' && raju ? { ...r, name: 'Jay', outfit: raju.outfit, skill: 0.965 } : r.name === 'Anisha' && asha ? { ...r, name: 'Asha', outfit: asha.outfit } : r));
   };
   /** Coins and XP by place; a first win and a new best time pay extra. */
   const payRace = (r: RaceResult) => {
@@ -1482,7 +1585,22 @@ async function boot(): Promise<void> {
     if (air > 1) slowmo(0.4);
   };
   people.push(...missions.people);
-  const extras = new Extras({ scene, ground, ui, profile, sound: (n) => audio.play(n), onCoins: () => missions.refreshHud(), kart: kart.root, track, reward, onShard: () => void riddles?.offer() });
+  // Story 3: the Tech Fest Sprint (a second time-trial course: its record in `best` by id, its own ghost) and the fest passes.
+  const sprintId = FEST?.sprint.id ?? '';
+  const extras = new Extras({
+    scene, ground, ui, profile, sound: (n) => audio.play(n), onCoins: () => missions.refreshHud(), kart: kart.root, track, reward, onShard: () => void riddles?.offer(),
+    courses: FEST ? [{
+      id: FEST.sprint.id, name: FEST.text.sprint.title, route: FEST.sprint.route, medals: FEST.sprint.medals, ghostKey: FEST.sprint.ghostKey, unlock: FEST.sprint.unlock,
+      best: (p) => p.best[sprintId] ?? null,
+      setBest: (p, t) => {
+        p.best[sprintId] = Math.round(t * 10) / 10;
+      },
+    }] : undefined,
+    passes: FEST ? {
+      spots: FEST.passes.map((w) => missions.resolve(w, 'fest pass', true)),
+      coins: FEST.passCoins, bonus: FEST.allPassesBonus, found: FEST.text.passes.found, all: FEST.text.passes.all,
+    } : undefined,
+  });
   // Story 2: the old story's riddles as bonus riddles, one opened by each shard.
   const riddles = STORY_VERSION === 2
     ? new ShardRiddles({
@@ -1549,12 +1667,18 @@ async function boot(): Promise<void> {
       rainCutRate = e.over ? Math.max(0.01, Math.abs(rainCutTo - rainCut) / e.over) : Infinity;
     },
     crowd: (e) => {
-      if (crowdSpawned) return;
+      // Already in (story 3's fest morning brings them in before its cutscenes): a cutscene's crowd is their cheer.
+      if (crowdSpawned) {
+        if (e.arg !== 'quiet') audio.play('crowd');
+        return;
+      }
       crowdSpawned = true;
       // They gather on the gate road just outside the gate (by the guard room), then walk in.
       const g = GATE_SITE;
       const inward = [...GATE_ROAD].reverse().filter(([x, z]) => (x - g.x) * g.ix + (z - g.z) * g.iz > 0.5);
-      people.push(...crowd(scene, ground, physics, [g.x, g.z], inward, e.value ?? 16));
+      const came = crowd(scene, ground, physics, [g.x, g.z], inward, e.value ?? 16);
+      festCrowd.push(...came);
+      people.push(...came);
       audio.play('crowd');
     },
     credits: (e) => {
@@ -1569,6 +1693,12 @@ async function boot(): Promise<void> {
       creditsEl.classList.add('on');
     },
     drones: (e, at) => droneEyes.show(e.value ?? 0, at),
+    // Story 3: Rakshak-1 parked on its stand at `place` (value: heading, radians), or 'hide'.
+    rover: (e, at) => {
+      if (!rover) return;
+      if (e.arg === 'hide') rover.hide();
+      else if (at) rover.park(at.x, ground.heightAt(at.x, at.z), at.z, e.value ?? 0);
+    },
     tarp: (e) => (e.arg === 'on' ? tarp.cover(kart.position, kart.heading) : tarp.pull()),
     headlights: (e) => kart.vehicle.setLights(!!e.value),
     gate: (e) => {
@@ -1580,6 +1710,54 @@ async function boot(): Promise<void> {
       shakeLen = shakeT = e.over ?? 0.6;
     },
   };
+  // ------------------------------------------------------------------ the seven days (story 3)
+  /** The campus dressed for a day: props up to that day, the banner from its day, the fest crowd on day 7. */
+  const dressing = CAMPAIGN ? new FestDressing(CAMPAIGN.dressing, (w) => missions.resolve(w, 'dressing'), (x, z) => ground.heightAt(x, z)) : null;
+  if (dressing) scene.add(dressing.group);
+  /** The day the world shows: the mission's own day (a replay shows its day), else the campaign's. */
+  const stageNow = (): number => {
+    const d = missions.def;
+    const md = d ? dayOf(d.id) : null;
+    return md ?? profile.campaign?.day ?? 1;
+  };
+  /** Story 3: students busier day by day (festLife.ts); each one joins the campus people as it is made. */
+  const festLife = FEST
+    ? new FestLife(scene, ground, physics, FEST.life, FEST.setupSounds, FEST.crowd, (w) => missions.resolve(w, 'fest life'), (p) => people.push(p))
+    : null;
+  /** The day a mission (or free roam, null) shows: its own day, else the campaign's (a side activity: the campaign's). */
+  const dayFor = (d: MissionDef | null): number => (d ? dayOf(d.id) : null) ?? profile.campaign?.day ?? 1;
+  /** Story 3: what the leads do while a mission does not need them, and Mama's patrol (side.ts BEATS). */
+  const beatsFor = (d: MissionDef | null): { npc: string; at: Where; to?: Where }[] => {
+    if (!FEST) return [];
+    const day = dayFor(d);
+    const out: { npc: string; at: Where; to?: Where }[] = FEST.beats.filter((b) => day >= b.from && day <= (b.until ?? 7)).map((b) => ({ npc: b.npc, ...b.beat }));
+    // A replay shows its own day; Mama's patrol follows the campaign only when the day is the campaign's.
+    const patrol = d && dayOf(d.id) !== null && dayOf(d.id) !== profile.campaign?.day ? null : FEST.patrolBeats[profile.campaign?.patrol ?? 'routine'];
+    if (patrol) out.push({ npc: 'bahadur', ...patrol });
+    return out;
+  };
+  const setStage = (day: number) => {
+    if (!CAMPAIGN || !dressing) return;
+    dressing.setDay(day);
+    dressing.update(camera.position);
+    festLife?.setDay(day);
+    if (banner) banner.visible = day >= CAMPAIGN.bannerDay;
+    for (const p of festCrowd) p.hidden = day < 7;
+    // Fest morning: visitors in through the gate (mission 31 brings them in its own opening shot).
+    if (day >= 7 && missions.def?.id !== CAMPAIGN.plan[6][0]) cutEvents.crowd({ at: 0, do: 'crowd', value: 16, arg: 'quiet' }, null);
+  };
+  /** Before a mission of a new day (never for a replay): each day's transition, then the campaign is on that day. */
+  const playDayTransitions = async (index: number, replay: boolean) => {
+    if (!CAMPAIGN || replay) return;
+    for (const day of transitionsDue(profile, index)) {
+      setStage(day);
+      await cutscenes.play(`DAY${day}`, camera);
+      enterDay(profile, day);
+      saveProfile(profile);
+    }
+  };
+  setStage(stageNow());
+
   const cutscenes = new Cutscenes(CUTSCENES, {
     where: (w, out) => {
       const s = missions.resolve(w, 'cutscene');
@@ -1592,6 +1770,7 @@ async function boot(): Promise<void> {
       if (ref === 'kart') return (out) => (out.copy(kart.position), kart.heading);
       if (ref === 'gate') return (out) => (out.set(world.gate.x, world.gate.y, world.gate.z), world.gate.heading);
       if (ref === 'bike') return (out) => (out.copy(bike.obj.position), bike.obj.rotation.y);
+      if (ref === 'rover' && rover) return (out) => (out.copy(rover.obj.position), rover.obj.rotation.y);
       if (ref.startsWith('npc:')) {
         const n = missions.npcSpot(ref.slice(4));
         return n ? (out) => (out.copy(n.pos), n.facing()) : null;
@@ -1610,8 +1789,12 @@ async function boot(): Promise<void> {
     begin: () => touch?.setVisible(false),
     end: () => {
       touch?.setVisible(state === 'play');
-      // Back to what the story says the lights should be.
-      if (powerTo > 0.5 && STORY_VERSION === 2 && missions.def?.id === 'v2-backup-power') powerHold = 1;
+      // Back to what the story says the lights should be. The power mission holds the lights once a cutscene brings
+      // them back; story 3's also holds the dark after its blackout, for the rest of it, in a replay too.
+      if (POWER_HOLD_MISSION && missions.def?.id === POWER_HOLD_MISSION) {
+        if (powerTo > 0.5) powerHold = 1;
+        else if (STORY_VERSION === 3) powerHold = 0;
+      }
       powerTo = powerFor();
       powerRate = 0.05;
       glowMin = 0;
@@ -1632,12 +1815,37 @@ async function boot(): Promise<void> {
       return;
     }
     const lv = levelOf(profile.xp);
-    const last = r.index === MISSIONS.length - 1 && !r.replay;
+    // The last mission, with the ending to follow (not in a story still being built: story 3 so far).
+    const unfinished = UNFINISHED[STORY_VERSION];
+    const last = r.index === MISSIONS.length - 1 && !r.replay && !unfinished;
     const nextIndex = profile.story < MISSIONS.length ? profile.story : -1;
     // Victory: slow orbit around the player, fireworks for three stars.
     const f0 = focus();
     cinema.orbit(new THREE.Vector3(f0.x, f0.y + 1.2, f0.z), camera, mode === 'kart' ? 5.5 : 4.2, 1.6);
     if (r.stars >= 3 || last) startFireworks(new THREE.Vector3(f0.x, f0.y + 24, f0.z), last ? 30 : 6);
+    // An optional side activity: its results, then back to the mission it interrupted (or free roam). The story,
+    // the campaign and the clues are as they were.
+    if (isSideIndex(r.index) && FEST) {
+      const t = FEST.text.menu;
+      announceBadges();
+      saveProfile(profile);
+      const host = profile.current ? profile.current.mission : profile.story < MISSIONS.length ? profile.story : -1;
+      const choice = await ui.missionComplete({
+        title: r.mission.title, number: 0, kicker: t.done, stars: r.stars, prevStars: r.prevStars, seconds: r.seconds, par: r.mission.par,
+        heartsLeft: r.heartsLeft, coins: r.coins, xp: r.xp,
+        level: { before: r.levelBefore, after: r.levelAfter, frac: lv.into / lv.need, title: titleFor(lv.level) },
+        card: r.mission.reward.card, newUnlock: false, bestTime: r.bestTime,
+        nextLabel: host >= 0 ? t.resume.replace('{n}', String(host + 1)) : t.resumeRoam,
+        garage: missions.kartAllowed(), bonus: r.bonus, teaser: null, autoNext: 0,
+      });
+      missions.refreshHud();
+      cinema.release();
+      if (choice === 'garage') await new Promise<void>((res) => openGarage(res));
+      await continueStory();
+      return;
+    }
+    // Story 3: the campaign record takes the finished mission (a replay changes nothing).
+    if (CAMPAIGN) syncCampaign(profile);
     // Power back to another part of campus: the windows come on during the victory orbit.
     const powerBefore = powerTo;
     powerTo = powerFor();
@@ -1654,7 +1862,7 @@ async function boot(): Promise<void> {
       nextLabel: last ? 'Finish the story' : nextIndex >= 0 ? `Next: ${MISSIONS[nextIndex].title}` : 'Keep exploring',
       garage: missions.kartAllowed(),
       bonus: r.bonus,
-      teaser: next ? `Mission ${nextIndex + 1} · ${next.clock} — ${next.title}: ${next.brief}` : null,
+      teaser: next ? `Mission ${nextIndex + 1} · ${next.clock} — ${next.title}: ${next.brief}` : unfinished && r.index === MISSIONS.length - 1 ? unfinished : null,
       autoNext: next ? 10 : 0,
     });
     missions.refreshHud();
@@ -1689,12 +1897,16 @@ async function boot(): Promise<void> {
         STORY_VERSION === 2
           ? { minutes: String(profile.minutes), minutesLabel: V2_TEXT.share.minutesLabel, shareLabel: V2_TEXT.share.button, onShare: share }
           : undefined,
+        ENDING_SCREEN ? { ...ENDING_SCREEN, thirdValue: `${Object.values(profile.clues).filter(Boolean).length} / ${CLUES.length}` } : undefined,
       );
       showEnding();
       return;
     }
     if (nextIndex >= 0 && nextIndex === SUNRISE) startLongWait();
-    else if (nextIndex >= 0) await missions.begin(nextIndex);
+    else if (nextIndex >= 0) {
+      await playDayTransitions(nextIndex, false);
+      await missions.begin(nextIndex);
+    }
     else missions.stop();
   };
 
@@ -1766,9 +1978,15 @@ async function boot(): Promise<void> {
   };
 
   const startMission = async (index: number, step = 0, replay = false) => {
+    // Story 3: no mission ahead of the story (a chapter is never skipped), and a new day opens on its transition.
+    if (CAMPAIGN && !replay && index > profile.story && !DEBUG_MODE) {
+      ui.toast('Finish the missions before this one first.', 'bad');
+      return;
+    }
     void audio.start();
     touch?.enterImmersive();
     play();
+    await playDayTransitions(index, replay);
     await missions.begin(index, step, replay);
     const t = missions.targets(kart.position).main;
     // Stealth steps: start outside the drones' patrol, not in it.
@@ -1782,8 +2000,8 @@ async function boot(): Promise<void> {
     tarp.clear();
     // A story that opens on a cutscene starts under its own sky (no blend, and no light-map rebuild mid-shot).
     if (MISSIONS[0].steps[0]?.kind === 'cutscene') setSky(SKIES[MISSIONS[0].sky], true);
-    // Wake up outside the RIC, where Asha is waiting.
-    const s = missions.resolve({ building: 'Research and Innovation Centre (RIC)' }, 'RIC');
+    // Wake up where the story starts: outside the RIC, where Asha is waiting (story 2), or by Jay's workshop (story 3).
+    const s = missions.resolve(START_AT, 'Start');
     const px = s.x + Math.sin(s.facing) * 7;
     const pz = s.z + Math.cos(s.facing) * 7;
     if (mode === 'kart') exitKart();
@@ -1806,6 +2024,7 @@ async function boot(): Promise<void> {
     else if (profile.story < MISSIONS.length) await startMission(profile.story);
     else {
       missions.stop();
+      setStage(stageNow());
       setSky(SKIES.dawn);
       void audio.start();
       play();
@@ -1944,7 +2163,10 @@ async function boot(): Promise<void> {
     const fb = kart.vehicle.phys.basis();
     const dir = kartVPre.lengthSq() > 0.5 ? crashDir.copy(kartVPre).setY(0).normalize() : crashDir.set(fb.fx, 0, fb.fz);
     crashAt.copy(kart.position).addScaledVector(dir, 1.5).setY(kart.position.y + 0.25);
-    audio.playSample('crash', crashAt, { gain: 0.2 + c * 0.4, ref: 3, rolloff: 1.2, room: 0.08, echo: 0.05 * c });
+    // How much of its speed Kalki kept: a glancing blow scrapes along, a square one stops it dead.
+    const pre = kartVPre.length();
+    const scrape = pre > 4 ? THREE.MathUtils.clamp(kartVNow.length() / pre - 0.35, 0, 1) : 0;
+    audio.carCrash(crashAt, c, scrape);
     const n = Math.round(10 + c * 40);
     for (let i = 0; i < n; i += 1) {
       const back = -1.5 - Math.random() * 3;
@@ -2057,7 +2279,7 @@ async function boot(): Promise<void> {
         const ok = await confirmBox(ui, sfx, { title: 'Exit Campus Quest?', body: 'Your progress is saved. You go back to the Sumix Games home screen.', confirm: 'Exit' });
         if (ok === true) location.assign('./');
       },
-      player: STORY_VERSION === 2
+      player: HAS_CLUES
         ? { line: `${profile.name || 'Student'}${profile.roll ? ` · ${profile.roll}` : ''}`, onEdit: () => void askName(false).then(() => showMainMenu()) }
         : null,
       stories: DEMO_MODE ? null : STORY_CHOICES.map((c) => ({
@@ -2106,7 +2328,7 @@ async function boot(): Promise<void> {
     const prev = state;
     state = 'menu';
     const list: MissionCard[] = MISSIONS.map((m, i) => ({
-      number: i + 1, title: m.title, brief: m.brief, clock: m.clock, stars: profile.stars[m.id] ?? 0, best: profile.best[m.id] ?? null,
+      number: i + 1, title: m.title, brief: m.brief, clock: CAMPAIGN && dayOf(m.id) ? `Day ${dayOf(m.id)} · ${m.clock}` : m.clock, stars: profile.stars[m.id] ?? 0, best: profile.best[m.id] ?? null,
       state: i < profile.story ? 'done' : i === profile.story ? 'next' : 'locked',
     }));
     ui.missions(list, {
@@ -2237,6 +2459,9 @@ async function boot(): Promise<void> {
     text: V2_TEXT.clueUi,
     sound: (n) => audio.play(n),
     mode: 'view',
+    suspects: SUSPECTS,
+    other: OTHER_COLUMN,
+    ...outsiders(),
   });
   const openBoardMenu = (onClose: () => void) => {
     const prev = state;
@@ -2330,6 +2555,106 @@ async function boot(): Promise<void> {
     onClose();
   };
 
+  // ------------------------------------------------------------------ Tech Fest challenges (story 3, optional)
+  /** Where the challenge sheet is pinned (the WRC Information Board), for the prompt and the big map. */
+  const festBoard = FEST ? missions.resolve(FEST.board, 'Tech Fest board') : null;
+  /**
+   * A quiet moment for a side activity: not racing, no cutscene or card open, and the main mission (if any) on a
+   * step with no clock and nothing chasing: driving, chasing, sneaking and timed steps keep the player.
+   */
+  const sideOk = (): boolean => {
+    if (race.active || cutscenes.playing || ui.modal) return false;
+    if (!missions.def || missions.isSide) return true;
+    // Fest day is one emergency after another: its missions never wait for a challenge.
+    if ((chapterOf(missions.def.id)?.day ?? 0) >= 7) return false;
+    const st = missions.stepDef;
+    if (!st || missions.timer !== null) return false;
+    return !['drive', 'chase', 'stealth', 'riddle', 'run', 'cutscene', 'hold', 'accuse', 'decide', 'race'].includes(st.kind);
+  };
+  const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  const sideLine = (id: string, title: string) => {
+    const s = profile.stars[id] ?? 0;
+    const b = profile.best[id];
+    return `${title}  ${'★'.repeat(s)}${'☆'.repeat(3 - s)}  ${b !== undefined ? fmtTime(b) : FEST?.text.menu.notYet ?? ''}`;
+  };
+  /** Starts side activity `i` (SIDE_MISSIONS): the main mission under way waits at its objective (saved in `current`). */
+  const startSide = async (i: number): Promise<void> => {
+    if (!FEST || !SIDE_MISSIONS[i]) return;
+    const t = FEST.text.menu;
+    if (!sideOk()) {
+      ui.toast(t.busy, 'bad');
+      play();
+      return;
+    }
+    if (missions.def && !missions.isSide) {
+      const ok = await confirmBox(ui, sfx, { title: t.pauseTitle, body: t.pauseBody.replace('{n}', String(missions.index + 1)), confirm: t.pauseConfirm });
+      if (ok !== true) {
+        play();
+        return;
+      }
+    }
+    void audio.start();
+    play();
+    await missions.begin(SIDE_BASE + i, 0, true);
+  };
+  /** Leaves a side activity part-way: nothing is paid, and the mission it interrupted carries on. */
+  const leaveSide = async (): Promise<void> => {
+    if (!FEST || !missions.isSide) return;
+    const t = FEST.text.menu;
+    const ok = await confirmBox(ui, sfx, { title: t.leaveTitle, body: t.leaveBody, confirm: t.leaveConfirm });
+    if (ok !== true) {
+      openPause2();
+      return;
+    }
+    missions.stop();
+    await continueStory();
+  };
+  /** The challenge list (from the board, or Pause → Tech Fest challenges). */
+  const openFestMenu = async (onClose: () => void): Promise<void> => {
+    if (!FEST) return;
+    const t = FEST.text;
+    const quizIds = FEST.quizIds;
+    const prev = state;
+    state = 'menu';
+    audio.suspend(false);
+    const main = SIDE_MISSIONS.map((d, i) => ({ d, i })).filter(({ d }) => !quizIds.includes(d.id));
+    const sprint = extras.courseInfo(FEST.sprint.id);
+    const quizStars = FEST.quizIds.reduce((a, id) => a + (profile.stars[id] ? 1 : 0), 0);
+    const options = [
+      ...main.map(({ d }) => sideLine(d.id, d.title)),
+      `${t.quiz.title}  ${quizStars} / ${FEST.quizIds.length}`,
+      `${t.sprint.title}  ${sprint?.best ? `${sprint.best.toFixed(1)} s` : t.menu.notYet}`,
+      `${t.passes.title}  ${profile.passes.length} / ${extras.passTotal}`,
+      t.menu.back,
+    ];
+    const k = await decide(ui, { title: t.menu.title, question: t.menu.sub, options });
+    state = prev === 'menu' ? 'title' : prev;
+    if (k < main.length) {
+      await startSide(main[k].i);
+      return;
+    }
+    if (k === main.length) {
+      const stalls = SIDE_MISSIONS.map((d, i) => ({ d, i })).filter(({ d }) => quizIds.includes(d.id));
+      state = 'menu';
+      const q = await decide(ui, { title: t.quiz.title, question: t.quiz.pick, options: [...stalls.map(({ d }) => sideLine(d.id, d.title)), t.menu.back] });
+      state = prev === 'menu' ? 'title' : prev;
+      if (q < stalls.length) await startSide(stalls[q].i);
+      else onClose();
+      return;
+    }
+    if (k === main.length + 1) {
+      ui.toast(has(profile, FEST.sprint.unlock) ? t.sprint.hint : t.sprint.needKalki, has(profile, FEST.sprint.unlock) ? 'good' : 'bad');
+      play();
+      return;
+    }
+    if (k === main.length + 2) {
+      ui.toast(t.passes.hint, 'good');
+      play();
+      return;
+    }
+    onClose();
+  };
+
   // ------------------------------------------------------------------ campus screens (story 2)
   /** A cutscene can switch the screens before the story does (C3). */
   let screensForced: 'intruder' | 'reopened' | 'hero' | 'off' | null = null;
@@ -2357,6 +2682,7 @@ async function boot(): Promise<void> {
   const openPause = () => {
     if (state !== 'play' || ui.modal || cutscenes.playing) return;
     state = 'pause';
+    voices.hush();
     // P (or a pad's Menu button) pauses with the mouse still captured: let it go, so the menu can be
     // clicked (Esc releases it by itself, and is how this menu resumes).
     input.exitPointerLock();
@@ -2372,7 +2698,7 @@ async function boot(): Promise<void> {
     const md = missions.def;
     pauseMenu(ui, sfx, {
       context: racing ? { kicker: 'Go-Kart Grand Prix', title: 'Race under way', objective: '' }
-        : md ? { kicker: `Mission ${missions.index + 1} · ${md.clock}`, title: md.title, objective: ui.objectiveText } : null,
+        : md ? { kicker: md.clock ? `${missions.labelOf(missions.index)} · ${md.clock}` : missions.labelOf(missions.index), title: md.title, objective: ui.objectiveText } : null,
       onSave: DEMO_MODE || racing ? null : () => slotScreen(ui, sfx, {
         mode: 'save', profile, storyVersion: STORY_VERSION, onBack: back, flush: () => saveProfile(profile),
         reloadInto: (v) => (v === STORY_VERSION ? location.reload() : chooseStory(v)),
@@ -2385,10 +2711,14 @@ async function boot(): Promise<void> {
       onMissions: racing ? null : () => openMissions(back),
       onProgress: () => openProgress(back),
       onRadioLog: () => openRadioLog(back),
-      onBoard: STORY_VERSION === 2 && has(profile, 'board') && !racing ? () => openBoardMenu(back) : null,
+      onBoard: HAS_CLUES && has(profile, 'board') && !racing ? () => openBoardMenu(back) : null,
       boardLabel: V2_TEXT.clueUi.boardTitle,
-      onMinis: STORY_VERSION === 2 && !racing ? () => void openMinisMenu(back) : null,
-      minisLabel: V2_TEXT.interlude.menu,
+      onMinis: STORY_VERSION === 2 && !racing ? () => void openMinisMenu(back) : FEST && !racing ? () => void openFestMenu(back) : null,
+      minisLabel: FEST ? FEST.text.menu.pause : V2_TEXT.interlude.menu,
+      minisSub: FEST ? FEST.text.menu.pauseSub : undefined,
+      onLeaveSide: missions.isSide && !racing ? () => void leaveSide() : null,
+      leaveSideLabel: FEST?.text.menu.leave,
+      leaveSideSub: FEST?.text.menu.leaveSub,
       // The race from anywhere in free roam, through the sign-up card (a mission's race step starts at the desk).
       onRace: !racing && !missions.def ? () => {
         play();
@@ -2426,10 +2756,12 @@ async function boot(): Promise<void> {
     touch?.setVisible(false);
     const f = focus();
     const tg = missions.targets(kart.position);
-    ui.bigMap(f.x, f.z, extras.trialTarget() ?? tg.main, [...tg.extra, ...raceMark()], () => (from === 'pause' ? openPause2() : play()), mode === 'foot' && missions.kartAllowed() ? { x: kart.position.x, z: kart.position.z } : null);
+    ui.bigMap(f.x, f.z, extras.trialTarget() ?? tg.main, [...tg.extra, ...raceMark(), ...festMarks()], () => (from === 'pause' ? openPause2() : play()), mode === 'foot' && missions.kartAllowed() ? { x: kart.position.x, z: kart.position.z } : null);
   };
   /** In free roam the race's start line is marked on the map and the compass. */
   const raceMark = () => (!missions.def && !race.active ? [{ x: race.deskAt.x, z: race.deskAt.z, label: 'Go-Kart Grand Prix' }] : []);
+  /** Story 3 on the big map: the Tech Fest board and the time-trial gates (not on the compass: the mission keeps it). */
+  const festMarks = () => (FEST && festBoard && !race.active ? [{ x: festBoard.x, z: festBoard.z, label: FEST.text.menu.boardMark }, ...extras.gates()] : []);
   const openPause2 = () => {
     state = 'play';
     ui.close();
@@ -2531,7 +2863,7 @@ async function boot(): Promise<void> {
   });
   const loaded = framesDrawn(4).then(() => loading.done());
   if (DEMO_MODE) void demoLoop();
-  else if (STORY_VERSION === 2 && !profile.name) void loaded.then(() => askName(true)).then(toTitle);
+  else if (HAS_CLUES && !profile.name) void loaded.then(() => askName(true)).then(toTitle);
   else void loaded.then(toTitle);
 
   // ------------------------------------------------------------------ debug panel (?debug=1 only)
@@ -2576,7 +2908,7 @@ async function boot(): Promise<void> {
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, guns, grenades, cover, explosions, explode, get kartDamage() { return kartDamage; }, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, guns, grenades, cover, explosions, explode, get kartDamage() { return kartDamage; }, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, rover, dressing, get campaign() { return profile.campaign; }, syncCampaign: () => syncCampaign(profile), startMission: (i: number, s = 0, r = false) => startMission(i, s, r), continueStory: () => continueStory(), festLife, festBoard, festCrowd, get power() { return powerTo; }, sideOk: () => sideOk(), startSide: (i: number) => startSide(i), leaveSide: () => leaveSide(), openFestMenu: () => openFestMenu(play), tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
 
   let last = performance.now();
   let acc = 0;
@@ -2949,7 +3281,9 @@ async function boot(): Promise<void> {
     document.body.classList.toggle('cq-cinematic', cinema.active || cutscenes.playing);
     tarp.update(rdt);
     mud.update(rdt);
-    bike.update(dt);
+    bike.update(dt, camera);
+    rover?.update(dt);
+    dressing?.update(camera.position);
     // C8: the clock spinning through the night.
     if (clockT >= 0) {
       clockT += rdt;
@@ -2988,6 +3322,16 @@ async function boot(): Promise<void> {
         ui.setSunrise(d ? `${clockString(storyMin)} · ${V2_TEXT.clueUi.clock.replace('{min}', String(profile.minutes))}` : null, profile.minutes < 10);
       }
     }
+    // Story 3: the same corner shows the countdown to Tech Fest and, apart from it, the mission's story clock.
+    if (STORY_VERSION === 3 && state === 'play') {
+      const d = missions.def;
+      const storyMin = d && d.clock ? clockMinutes(d.clock) + Math.floor(missions.seconds / 6) : -1;
+      const key = storyMin * 8 + stageNow();
+      if (key !== shownStoryMin) {
+        shownStoryMin = key;
+        ui.setCountdown(countdownFor(stageNow()), storyMin >= 0 ? clockString(storyMin) : null);
+      }
+    }
     droneEyes.update(rdt, now / 1000);
 
     // ---------------------------------------------------------------- effects
@@ -3017,7 +3361,9 @@ async function boot(): Promise<void> {
     sparks.update(dt);
     dust.update(dt);
     // Weather: the monsoon storm through the middle of the night, lightning and thunder with it.
-    const weather = debugWeather ?? (state === 'title' ? 'clear' : missions.def ? WEATHER[missions.def.id] ?? 'clear' : 'clear');
+    // A side activity keeps the weather of the mission it interrupted.
+    const wid = missions.isSide ? MISSIONS[profile.current?.mission ?? profile.story]?.id : missions.def?.id;
+    const weather = debugWeather ?? (state === 'title' ? 'clear' : wid ? WEATHER[wid] ?? 'clear' : 'clear');
     rain.level = weather === 'storm' ? 1 : weather === 'drizzle' ? 0.35 : 0;
     // A fading-clue step turns the drizzle into a downpour as it runs.
     if (missions.rainBoost > 0) rain.level = Math.max(rain.level, 0.35 + 0.65 * missions.rainBoost);
@@ -3045,11 +3391,28 @@ async function boot(): Promise<void> {
     world.setBackdropHaze(dark * THREE.MathUtils.lerp(0.25, 0.75, atmosphere.state.cover));
     const powerStep = rdt * powerRate;
     powerShown += THREE.MathUtils.clamp(powerTo - powerShown, -powerStep, powerStep);
-    world.setLights(state === 'title' ? 0 : powerShown, Math.max(dark, glowMin));
+    // Every room has its lights on in the evening, until 10 PM by the story clock (the mission's, or the last one
+    // seen when roaming); after that some rooms go dark and the rest dim, easing over a few seconds.
+    if (missions.def?.clock) litClock = clockMinutes(missions.def.clock) + Math.floor(missions.seconds / 6);
+    {
+      const m = litClock < 0 ? 21 * 60 : ((litClock % 1440) + 1440) % 1440;
+      const want = m >= 16 * 60 && m < 22 * 60 ? 1 : 0;
+      evening += THREE.MathUtils.clamp(want - evening, -rdt / 3, rdt / 3);
+    }
+    world.setLights(state === 'title' ? 0 : powerShown, Math.max(dark, glowMin), evening);
     // Sound follows the same night: birds by day, crickets, frogs and dogs after dark.
     audio.dusk = dark;
     audio.wet = wet;
     sound.updateAmbience(rdt, state === 'title' ? 0 : dark, rain.level, wet, state === 'play');
+    // Story 3: the setup work heard on days 2 to 6, the fest crowd's murmur on day 7 (uneasy in the blackout), and
+    // the work lights' pools with the campus power after dark. Worked out each frame, so nothing outlives a mission.
+    if (festLife) {
+      const live = state === 'play' && !cutscenes.playing && !ui.modal;
+      if (live) festLife.update(rdt, focus(), (n, at) => audio.play(n, at, 0.55));
+      const gate = crowdSpawned ? [{ x: GATE_ROAD[0][0], z: GATE_ROAD[0][1] }] : [];
+      sound.updateFest(state === 'play' || cutscenes.playing ? festLife.crowdLevel(focus(), gate) : 0, powerShown < 0.5);
+    }
+    dressing?.setGlow(dark * powerShown);
     fireflies.amount = state === 'play' && weather !== 'storm' ? THREE.MathUtils.clamp((dark - 0.6) * 2.5, 0, 1) * (weather === 'drizzle' ? 0.4 : 1) : 0;
     fireflies.update(rdt, time, focus(), renderer.getPixelRatio());
     if (skyT >= 1) renderer.toneMappingExposure = (atmosphere.state.exposure + flash * 1.2) * (previewBright ?? settings.brightness);
@@ -3122,11 +3485,36 @@ async function boot(): Promise<void> {
         void registerRace();
       }
     }
+    // Story 3: the Tech Fest challenge board (on foot, or stopped in Kalki beside it), and Krishna Dai's chat.
+    if (FEST && festBoard && playing && !rovePrompt && !race.active && !missions.promptText && !gossiping && !ui.modal
+      && Math.hypot(f.x - festBoard.x, f.z - festBoard.z) < (mode === 'kart' ? 6 : 3) && (mode === 'foot' || (mode === 'kart' && Math.abs(kart.vehicle.phys.speed) < 2))) {
+      rovePrompt = FEST.text.menu.boardPrompt;
+      ui.setPrompt(rovePrompt);
+      if (interact) {
+        exitPressed = false;
+        void openFestMenu(play);
+      }
+    }
+    if (FEST && playing && mode === 'foot' && !rovePrompt && !missions.promptText && !gossiping && !ui.modal && !castOf(missions.def).has('krishna')) {
+      const k = missions.npcSpot('krishna');
+      if (k && Math.hypot(f.x - k.pos.x, f.z - k.pos.z) < 3) {
+        rovePrompt = FEST.krishna.prompt;
+        ui.setPrompt(rovePrompt);
+        if (interact) {
+          gossiping = true;
+          const v = voiceOf('krishna');
+          const day = Math.min(FEST.krishna.days.length, Math.max(1, stageNow()));
+          void ui.dialog(v.name, v.role, FEST.krishna.days[day - 1], 'krishna').then(() => {
+            gossiping = false;
+          });
+        }
+      }
+    }
     if (playing && mode === 'foot' && !missions.promptText && !rovePrompt) {
       const door = kart.vehicle.driverDoorWorld();
       const near = Math.hypot(door.x - player.renderPos.x, door.z - player.renderPos.z) < 2.4 || kart.position.distanceTo(player.renderPos) < 2.2;
       if (near) {
-        if (kart.locked) ui.setPrompt('Kalki is locked — Dhungana sir has the key');
+        if (kart.locked) ui.setPrompt(KALKI_LOCKED);
         else {
           rovePrompt = 'Get in Kalki';
           ui.setPrompt(rovePrompt);

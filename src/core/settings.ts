@@ -110,6 +110,8 @@ export interface Settings {
   sfxVolume: number;
   ambienceVolume: number;
   vehicleVolume: number;
+  /** Campus Quest: the story's lines read aloud in the characters' voices (0: off). */
+  voiceVolume: number;
   /** Exposure multiplier (0.7..1.3). */
   brightness: number;
   /** Frames per second cap (0: the display's rate). */
@@ -132,6 +134,7 @@ export const DEFAULTS: Settings = {
   sfxVolume: 1,
   ambienceVolume: 1,
   vehicleVolume: 1,
+  voiceVolume: 0.9,
   brightness: 1,
   fpsCap: 0,
   padLook: 1,

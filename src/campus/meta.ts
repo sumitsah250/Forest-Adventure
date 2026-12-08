@@ -1,7 +1,7 @@
 // Reasons to come back: three daily goals (new ones every calendar day, the same for
 // everyone on that day) and badges for lifetime milestones. Both live in the profile.
 
-import { MISSIONS } from './story.ts';
+import { MISSIONS, STORY_VERSION, UNFINISHED } from './story.ts';
 import { dayKey, levelOf, type Profile } from './profile.ts';
 
 /** Things the game reports as they happen; daily goals count them. */
@@ -109,7 +109,7 @@ const bonusTotal = (p: Profile) => Object.values(p.bonus).reduce((a, b) => a + b
 export const BADGES: BadgeDef[] = [
   { id: 'first', icon: '🔦', name: 'Lights Out', how: 'Finish Mission 1', test: (p) => p.story >= 1 },
   { id: 'half', icon: '⚡', name: 'Half the Grid', how: `Finish ${HALF} missions`, test: (p) => p.story >= HALF },
-  { id: 'hero', icon: '🏆', name: 'Hero of WRC', how: 'Finish the story', test: (p) => p.story >= MISSIONS.length },
+  { id: 'hero', icon: '🏆', name: 'Hero of WRC', how: 'Finish the story', test: (p) => p.story >= MISSIONS.length && !UNFINISHED[STORY_VERSION] },
   { id: 'star10', icon: '★', name: 'Rising Star', how: 'Collect 10 stars', test: (p) => starsTotal(p) >= 10 },
   { id: 'star30', icon: '✦', name: 'Constellation', how: 'Collect 30 stars', test: (p) => starsTotal(p) >= 30 },
   { id: 'starAll', icon: '🌟', name: 'Topper', how: `All ${MISSIONS.length * 3} stars`, test: (p) => starsTotal(p) >= MISSIONS.length * 3 },

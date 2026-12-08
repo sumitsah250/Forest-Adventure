@@ -27,6 +27,10 @@ export interface DialogueDeps {
   mitraWarm(): boolean;
   /** A line heard over the radio or a speaker, for the radio log. */
   log(who: string, text: string): void;
+  /** Reads a card's line aloud in the speaker's voice (voice.ts); returns whether it is speaking. */
+  speak?(speaker: Speaker, kind: 'talk' | 'radio' | 'mitra', text: string): boolean;
+  /** Stops a line being read aloud (the card skipped or closed). */
+  hush?(): void;
 }
 
 export interface Speaker {
@@ -141,12 +145,14 @@ export function runDialogue(host: DialogueHost, deps: DialogueDeps, speaker: Spe
     let last = 0;
     const full = () => on >= chars.length;
     const voiced = kind === 'talk' || kind === 'radio';
+    /** The line is being read aloud (voice.ts): then no typing blips under it. */
+    let speaking = false;
     const reveal = (n: number, typing = false) => {
       const to = Math.min(chars.length, n);
       for (; on < to; on += 1) {
         chars[on].className = 'on';
         // Voice blips while typing only (not when a tap shows the rest of the line at once).
-        if (typing && voiced && on % 4 === 0 && chars[on].textContent !== ' ') deps.sound('blip', pitch);
+        if (typing && voiced && !speaking && on % 4 === 0 && chars[on].textContent !== ' ') deps.sound('blip', pitch);
       }
       if (full()) box.classList.remove('typing');
     };
@@ -178,6 +184,8 @@ export function runDialogue(host: DialogueHost, deps: DialogueDeps, speaker: Spe
       box.classList.add('pop', 'typing');
       if (kind === 'mitra') deps.sound('chirp');
       if (kind === 'mitra' || kind === 'radio') deps.log(speaker.name, filled[i]);
+      // Read aloud in the speaker's voice (documents are read silently).
+      speaking = kind !== 'document' && !!deps.speak?.(speaker, kind, filled[i]);
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(type);
     };
@@ -190,6 +198,7 @@ export function runDialogue(host: DialogueHost, deps: DialogueDeps, speaker: Spe
       i += 1;
       if (i >= lines.length) {
         cancelAnimationFrame(raf);
+        deps.hush?.();
         host.close();
         resolve();
       } else show();
@@ -236,6 +245,8 @@ export class Subtitles {
     this.text.textContent = this.deps.fill(text);
     this.box.className = `cq-subtitle on${mitra ? ' mitra' : ''}${mitra && this.deps.mitraWarm() ? ' warm' : ''}`;
     if (mitra) this.deps.sound('chirp');
+    // Read aloud too (it carries on after the strip fades; the next line, or a card, cuts it off).
+    this.deps.speak?.({ id: who, name: this.who.textContent ?? who, role: '' }, mitra ? 'mitra' : 'talk', this.text.textContent ?? text);
   }
 }
 

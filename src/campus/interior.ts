@@ -25,7 +25,7 @@ import type { GeoBuilder } from '../render/geoBuilder.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
 import { DATA, glowSeed, pointInPoly, polyArea, type BuildingData, type Pt } from './geo.ts';
 import type { CampusGround } from './ground.ts';
-import { Batch, CEILING_TILE, FLOOR_REPEAT, allInteriorMaterials, palette, seeded, type Kit, type Mat, type Room, type Side } from './interiors/kit.ts';
+import { Batch, CEILING_TILE, FLOOR_REPEAT, allInteriorMaterials, litIndoors, palette, seeded, type Kit, type Mat, type Room, type Side } from './interiors/kit.ts';
 import { furnishRoom, selfLit } from './interiors/furnish.ts';
 import { PROP_FRONT, PropSet, hasProp, placeAt, type PropPlacement } from './propModels.ts';
 import type { Layout, Program, RoomSpec } from './interiors/program.ts';
@@ -1510,7 +1510,7 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
   // and stay loaded; only the instance buffers go with the building).
   let ps: PropSet | null = null;
   if (props.length) {
-    ps = new PropSet(props, { shadows: false, near: NEAR_PROPS, storey: p.H });
+    ps = new PropSet(props, { shadows: false, near: NEAR_PROPS, storey: p.H, material: litIndoors });
     group.add(ps.group);
     disposables.push(ps);
   }

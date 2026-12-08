@@ -2,8 +2,9 @@
 // mission, coins and XP (player level), Kalki's upgrades and paint jobs, memory shards,
 // the time-trial record and the daily chiya streak. Kept in localStorage.
 
+import type { CampaignState } from './campaign.ts';
 import type { KartUpgrades } from './kart.ts';
-import { DEMO_MODE, STORY_VERSION } from './story.ts';
+import { DEMO_MODE, STORY_VERSION, type StoryVersion } from './story.ts';
 
 const KEY = 'campus-blackout-profile-v1';
 
@@ -24,6 +25,10 @@ export interface Profile {
   paint: string;
   paints: string[];
   shards: number[];
+  /** Story 3: fest passes found (indexes into the story's FEST_PASSES). Kept apart from the memory shards. */
+  passes: number[];
+  /** The people already introduced (their name card on first meeting), by story version. */
+  met: Record<string, string[]>;
   trialBest: number | null;
   /** The go-kart race (race.ts): best finishing time (s), and races won. */
   raceBest: number | null;
@@ -38,12 +43,12 @@ export interface Profile {
   /** Badges earned (ids from meta.ts). */
   badges: string[];
   /**
-   * Which story `story`, `current` and `unlocks` belong to (1: the sixteen missions, 2: the
-   * ten-mission rewrite). The other story's progress waits in `parked` until it is played again.
-   * Saves from before the rewrite have neither field and are story 1.
+   * Which story `story`, `current`, `unlocks` and `clues` belong to (1: the sixteen missions, 2: the
+   * ten-mission rewrite, 3: Seven Days to Showtime). The other stories' progress waits in `parked` until
+   * played again. Saves from before the rewrite have neither field and are story 1.
    */
-  storyVersion: 1 | 2;
-  parked: Record<string, { story: number; current: { mission: number; step: number } | null; unlocks: string[] }>;
+  storyVersion: StoryVersion;
+  parked: Record<string, { story: number; current: { mission: number; step: number } | null; unlocks: string[]; clues?: Record<string, 'gold' | 'silver'>; campaign?: CampaignState | null }>;
   /** V2: what the player typed at the start (name entry is Phase 4; MITRA uses these). */
   name: string;
   roll: string;
@@ -66,6 +71,11 @@ export interface Profile {
   riddleActive: number | null;
   /** V2: the day ("2026-11-17") the daily Bug Hunt was last solved. */
   bugDay: string;
+  /**
+   * Story 3's seven-day campaign (campaign.ts): the day being played and the state rebuilt from progress. Null
+   * in other stories and in saves made before it existed (rebuilt on load). Parked per story, like the clues.
+   */
+  campaign: CampaignState | null;
 }
 
 function fresh(): Profile {
@@ -83,6 +93,8 @@ function fresh(): Profile {
     paint: 'crimson',
     paints: ['crimson'],
     shards: [],
+    passes: [],
+    met: {},
     trialBest: null,
     raceBest: null,
     raceWins: 0,
@@ -105,6 +117,7 @@ function fresh(): Profile {
     riddles: [],
     riddleActive: null,
     bugDay: '',
+    campaign: null,
   };
 }
 
@@ -142,13 +155,18 @@ export function loadProfile(): Profile {
  * this one's is brought back (or starts fresh). Coins, XP, paints, upgrades, shards, records
  * and badges are shared by both stories.
  */
-export function activateStory(p: Profile, version: 1 | 2): void {
+export function activateStory(p: Profile, version: StoryVersion): void {
   if (p.storyVersion === version) return;
-  p.parked[String(p.storyVersion)] = { story: p.story, current: p.current, unlocks: p.unlocks };
+  const from = p.storyVersion;
+  // Stories 2 and 3 both use the clue ids c1-c14, with different meanings: each keeps its own cards.
+  // Story 1 has no clues; saves from before clues were parked carry story 2's cards through story 1.
+  p.parked[String(from)] = { story: p.story, current: p.current, unlocks: p.unlocks, ...(from === 1 ? {} : { clues: p.clues }), ...(p.campaign ? { campaign: p.campaign } : {}) };
   const back = p.parked[String(version)];
   p.story = back?.story ?? 0;
   p.current = back?.current ?? null;
   p.unlocks = back?.unlocks ?? [];
+  p.clues = back?.clues ?? (from === 1 && version === 2 ? p.clues : {});
+  p.campaign = back?.campaign ?? null;
   delete p.parked[String(version)];
   p.storyVersion = version;
 }
@@ -167,6 +185,9 @@ export function resetStory(p: Profile): void {
   p.story = 0;
   p.current = null;
   p.clues = {};
+  p.campaign = null;
+  // A new game meets everyone again.
+  p.met = { ...(p.met ?? {}), [String(STORY_VERSION)]: [] };
   p.minutes = 30;
   p.radioLog = [];
   p.choices = {};

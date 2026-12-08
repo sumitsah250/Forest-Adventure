@@ -17,17 +17,19 @@ import type { Pt } from '../geo.ts';
 
 /**
  * A place, always by a name that exists in the map data (campusData.json).
- *   building  stands at that building's door. `beside` shifts along the wall (metres).
+ *   building  stands at that building's door. `beside` shifts along the wall (metres). `inside`: that
+ *             many metres in through the main doorway instead (walk-in halls only: a store, workshop,
+ *             garage, lab, power house or library), for a search inside the room.
  *   point     a mapped point, plus an optional offset. A point inside a building goes to that
  *             building's door, or with `outside: 'wall'` to just outside the wall nearest the point
  *             (several mapped points share one building, and would otherwise share one door).
- *   area      the middle of a mapped area.
+ *   area      the middle of a mapped area, plus an optional offset (to spread items over a big field).
  *   xz        raw map coordinates. Only for values that already exist in the game.
  */
 export type Where =
-  | { building: string; poi?: string; label?: string; beside?: number }
+  | { building: string; poi?: string; label?: string; beside?: number; inside?: number }
   | { point: string; dx?: number; dz?: number; outside?: 'door' | 'wall'; beside?: number }
-  | { area: string }
+  | { area: string; dx?: number; dz?: number }
   | { xz: Pt };
 
 export type ItemModel = 'book' | 'cube' | 'breaker' | 'usb' | 'toolbox' | 'gnss' | 'torch' | 'sandbag' | 'evidence' | 'module' | 'part' | 'panel' | 'relay';
@@ -94,8 +96,11 @@ export type Step =
    * bike: the target is Sumit's motorbike (mission 10). It is never caught: it stays at most 60 m
    * ahead, and the step ends when it reaches the end of the route (the main gate, then C9).
    * The main gate opens when a bike chase starts.
+   * target 'rover': the target is story 3's Rakshak-1 (main's rover) instead of the bike.
+   * catch: the bike or rover can be stopped (story 3's crew, never story 2's Sumit): Kalki within 4.2 m stops it
+   * and ends the step; reaching the end of the route means it got away (a heart, and the step again).
    */
-  | { kind: 'chase'; obj: string; route: Pt[]; time: number; speed: number; bike?: boolean }
+  | { kind: 'chase'; obj: string; route: Pt[]; time: number; speed: number; bike?: boolean; target?: 'rover'; catch?: boolean }
   /** auto: reaching the target completes it (no pick-up). */
   | { kind: 'stealth'; obj: string; at: Where; label: string; model: ItemModel; drones: number; auto?: boolean }
   | { kind: 'choose'; npc: string; question: string; options: string[]; answer: number; why: string }
@@ -115,8 +120,12 @@ export type Step =
    * `from` says the matching lines on the radio.
    */
   | { kind: 'decide'; key: 'mitraMemory'; from: string; question: string; options: string[]; values: string[]; lines: string[][] }
-  /** A failure after this point restarts the mission here, not at the start (decision 15). */
-  | { kind: 'checkpoint' }
+  /**
+   * A failure after this point restarts the mission here, not at the start (decision 15). unlock: the
+   * mission's own reward unlock, granted here instead of at the end, so the rest of the mission is played
+   * with it (story 3: Jay's engine tune before a test drive).
+   */
+  | { kind: 'checkpoint'; unlock?: string }
   /** A character runs to a place along a scripted path (and stays there). */
   | { kind: 'run'; npc: string; to: Where; clue?: ClueId }
   /** Hold E (or the use button) at a device for `seconds`. */
@@ -157,11 +166,17 @@ export interface NpcDef {
   role: string;
   outfit: Outfit;
   at: Where;
+  /**
+   * Only in these missions (ids). Anywhere else, and in free roam, the person is not in the world at all.
+   * Their `at` is where they stand in those missions (story 3: the supplier crew).
+   */
+  missions?: string[];
 }
 
-// ------------------------------------------------------------------ V2 cast and clues
+// ------------------------------------------------------------------ cast and clues (stories 2 and 3)
 
-export type Suspect = 'raju' | 'asha' | 'sumit';
+/** Who a clue points at: story 2's three suspects; story 3's three students and the outside crew. */
+export type Suspect = 'raju' | 'asha' | 'sumit' | 'pema' | 'crew';
 
 export interface CastDef {
   /** Full name and the short form used on the radio. */
@@ -198,7 +213,7 @@ export interface ClueDef {
 export type Vec3 = [number, number, number];
 
 /** Things a camera can be placed around or pointed at. `npc:<id>` is a character from the cast. */
-export type EntityRef = 'player' | 'kart' | 'gate' | 'bike' | `npc:${string}`;
+export type EntityRef = 'player' | 'kart' | 'gate' | 'bike' | 'rover' | `npc:${string}`;
 
 /**
  * A point in the world for the camera, always relative to something that already exists:

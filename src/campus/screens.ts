@@ -96,17 +96,23 @@ export function nameEntry(host: DialogueHost, t: ScreenText, o: { name: string; 
 export class LocationCard {
   private box: HTMLDivElement;
   private text: HTMLSpanElement;
+  private day: HTMLElement;
   private timers: number[] = [];
 
   constructor(root: HTMLElement) {
     this.box = el('div', 'cq-loc');
     this.text = el('span');
-    this.box.append(this.text, el('i', 'cq-loc__caret'));
+    this.day = el('small', 'cq-loc__day');
+    this.day.hidden = true;
+    this.box.append(this.day, this.text, el('i', 'cq-loc__caret'));
     root.append(this.box);
   }
 
-  show(clock: string, place: string): void {
+  /** `day`: story 3's day line ("Day 1 · 7 days to showtime"), shown above the typed line. */
+  show(clock: string, place: string, day?: string): void {
     const text = `${clock}, ${place.toUpperCase()}`;
+    this.day.textContent = day ? day.toUpperCase() : '';
+    this.day.hidden = !day;
     for (const t of this.timers) clearTimeout(t);
     this.timers.length = 0;
     this.text.textContent = '';

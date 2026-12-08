@@ -13,8 +13,8 @@ export const CLUES: ClueDef[] = [
   { id: 'c3', mission: 'v2-witness', title: 'Krishna Dai\'s statement', text: 'A grey fest hoodie with a red pen drive left the server room at 6:55.', pointsTo: 'hoodie', role: 'evidence' },
   { id: 'c4', mission: 'v2-witness', title: 'Yellow lanyard strap', text: 'A torn yellow strap by the Auditorium. Students wear blue; visitors wear yellow.', pointsTo: 'sumit', role: 'evidence' },
   { id: 'c5', mission: 'v2-witness', title: 'Hoodie thread', text: 'A grey hoodie thread caught on the MSC Hostel fence.', pointsTo: 'hoodie', role: 'false-lead' },
-  { id: 'c6', mission: 'v2-landslide', title: 'Raju ran', text: 'Raju wears the grey hoodie, and ran when the server room was mentioned.', pointsTo: 'raju', role: 'false-lead' },
-  { id: 'c7', mission: 'v2-shelves', title: 'Library register', text: 'The paper register has Raju in the library from 6:40 to 7:15.', pointsTo: 'raju', role: 'clears', clears: 'raju' },
+  { id: 'c6', mission: 'v2-landslide', title: 'Jay ran', text: 'Jay wears the grey hoodie, and ran when the server room was mentioned.', pointsTo: 'raju', role: 'false-lead' },
+  { id: 'c7', mission: 'v2-shelves', title: 'Library register', text: 'The paper register has Jay in the library from 6:40 to 7:15.', pointsTo: 'raju', role: 'clears', clears: 'raju' },
   { id: 'c8', mission: 'v2-shelves', title: 'Note in "Ethics of AI"', text: 'In Asha\'s handwriting: the rule "protect the exam".', pointsTo: 'asha', role: 'false-lead' },
   { id: 'c9', mission: 'v2-signal', title: 'MITRA\'s memory', text: 'The order came at 6:55 from account agurung, on terminal EXAM-CONSOLE-01. Asha\'s account, but whose hands?', pointsTo: 'asha', role: 'false-lead' },
   { id: 'c10', mission: 'v2-runaway', title: 'Backup key door log', text: 'Asha was badged inside the RIC from 6:40 to 7:02.', pointsTo: 'asha', role: 'clears', clears: 'asha' },
@@ -29,7 +29,7 @@ export const QUIET_CLUES: ClueId[] = ['c1', 'c2'];
 
 /**
  * The accusation in mission 9 (TODO_P6_EVIDENCE_BOARD_ACCUSE): three questions, and the clues
- * each one accepts. Accusing Raju shows c7; accusing Asha shows c9 and c10.
+ * each one accepts. Accusing Jay shows c7; accusing Asha shows c9 and c10.
  */
 export const ACCUSATION: { question: string; accepts: ClueId[] }[] = [
   { question: 'Who could reach the exam console at 6:55?', accepts: ['c4', 'c11'] },

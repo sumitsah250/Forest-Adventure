@@ -81,7 +81,7 @@ export const T = {
     accuseWrong: 'MITRA: {name}? These cards say otherwise. That cost you 15 minutes.',
     accuseRight: 'It all points one way.',
     retryPart: 'Retry this part',
-    accuseHint1: 'Hint: the green cards clear Raju and Asha. Who signed out at 6:30 but never left?',
+    accuseHint1: 'Hint: the green cards clear Jay and Asha. Who signed out at 6:30 but never left?',
     accuseHint2: 'Hint: the glowing cards answer the questions. Tap a glowing card, then tap a question.',
     accuseHint3: 'Still stuck? Let the board fill itself in.',
     accuseSolve: 'Solve it for me',
@@ -109,10 +109,10 @@ export const T = {
       jammed: 'MITRA is jamming the band. Chase the signal as it drifts.',
     },
     pong: {
-      score: 'You {a} : {b} Raju',
+      score: 'You {a} : {b} Jay',
       serve: 'First to five. Drag, or use W / S or the arrows.',
-      ok: 'You beat Raju, {a} to {b}.',
-      fail: 'Raju wins, {b} to {a}. He is smiling, at least.',
+      ok: 'You beat Jay, {a} to {b}.',
+      fail: 'Jay wins, {b} to {a}. He is smiling, at least.',
     },
     generator: {
       status: 'Pulls: {n} of 3 · {s} s',
@@ -186,10 +186,10 @@ export const T = {
     c4: 'I picked up a yellow lanyard strap by the Auditorium. Pinned.',
     c5: 'There was a grey hoodie thread on the MSC Hostel fence. Pinned.',
     c14: 'A red pen-drive cap was lying by the NESS steps. Pinned.',
-    c6: 'Raju bolted the moment I said "server room". That goes on the board.',
-    c7: 'I copied the library register: Raju was there 6:40 to 7:15.',
+    c6: 'Jay bolted the moment I said "server room". That goes on the board.',
+    c7: 'I copied the library register: Jay was there 6:40 to 7:15.',
     c8: 'That note in "Ethics of AI" is mine. I pinned it anyway.',
-    c11: 'Bahadur Dai\'s register says Sumit signed out at 6:30. His bike never left.',
+    c11: 'Mama\'s register says Sumit signed out at 6:30. His bike never left.',
     c12: 'The console log: sumit.dev, then my account, at 6:55. Pinned.',
   } as Record<string, string>,
 
@@ -316,7 +316,7 @@ export const T = {
       'And half the campus owns that grey hoodie. Be careful who you blame.',
     ],
     ashaBoard: [
-      'Three people were here late: Raju, me, and Sumit dai.',
+      'Three people were here late: Jay, me, and Sumit dai.',
       'I pinned all three on a board. Yes, I put myself on it.',
     ],
     ashaEnd: ['The bank above the ground is sliding! Chhetri sir needs hands at the parapet.'],
@@ -351,7 +351,7 @@ export const T = {
     wallWhy: '18 kN/m³ × 2 m = 36 kPa.',
     chhetriRadio: ['The wall holds. Fine work, both of you.'],
     ashaEnd: [
-      'I asked Raju where he was at 6:55, near the server room.',
+      'I asked Jay where he was at 6:55, near the server room.',
       'He dropped his sandbag and ran. Grey hoodie and all.',
     ],
     card: 'NEW PAINT for Kalki: Monsoon Blue.',
@@ -381,8 +381,8 @@ export const T = {
     deskWhy: 'Logic (4), Data (7), Ethics (2): 472.',
     registerTitle: 'Library register (paper)',
     register: [
-      '6:40 PM  IN   Raju. Reading hall, seat 14.',
-      '7:15 PM  OUT  Raju. Signed at the desk.',
+      '6:40 PM  IN   Jay. Reading hall, seat 14.',
+      '7:15 PM  OUT  Jay. Signed at the desk.',
     ],
     noteTitle: 'Note inside "Ethics of AI"',
     note: [
@@ -393,7 +393,7 @@ export const T = {
       'Yes. I wrote that rule, two years ago, when the Exam Section put me in charge of MITRA.',
       'I never thought someone would aim it at a student. I need a min—',
     ],
-    card: 'The register clears Raju. The note points at Asha.',
+    card: 'The register clears Jay. The note points at Asha.',
   },
 
   m7: {
@@ -559,7 +559,7 @@ export const T = {
       'Easy, Sumit babu. The register says you left at 6:30.',
       'The pen drive, please. Now run, child, it is nearly six!',
     ],
-    bahadurObj: 'Talk to Bahadur Dai at the main gate',
+    bahadurObj: 'Talk to Mama at the main gate',
     gotoObj: 'Carry the pen drive to the RIC',
     gotoLabel: 'RIC',
     ashaRic: [
@@ -594,7 +594,7 @@ export const T = {
     ashaRace: [
       'One more thing, hero. The Automobile Club\'s go-kart race opens the fest, and they kept a kart for you.',
       'Sign up at their desk by the start line, on the main road by the fountain. Two laps of the whole campus!',
-      'Raju says he will win. Prove him wrong!',
+      'Jay says he will win. Prove him wrong!',
     ],
     raceObj: 'Sign up for the go-kart race at the desk by the fountain',
     mitra: ['The fest is open. Try the chiya.'],

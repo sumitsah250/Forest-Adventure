@@ -3,7 +3,8 @@
 
 import * as THREE from 'three';
 
-const BASE = `${import.meta.env.BASE_URL}assets/`;
+// (No Vite env in the headless checks under Node, tests/player-sim.ts: the site root then.)
+const BASE = `${import.meta.env?.BASE_URL ?? '/'}assets/`;
 
 export function assetUrl(rel: string): string {
   return BASE + rel;

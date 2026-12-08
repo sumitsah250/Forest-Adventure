@@ -96,6 +96,11 @@ const STUDENTS: Outfit[] = [
 ];
 
 
+/** One of the students' outfits (the five realistic bodies), by number: story 3's fest-week students use these. */
+export function studentOutfit(i: number): Outfit {
+  return STUDENTS[((i % STUDENTS.length) + STUDENTS.length) % STUDENTS.length];
+}
+
 /**
  * Where a person's feet go: the terrain, or anything built on it within reach (entrance
  * steps and landings, stand terraces, the podium). A short ray down against static scenery,
@@ -127,7 +132,8 @@ const MONUMENT_CLEAR = 4;
 const RAISED = 0.35;
 
 /** Students standing in small groups on lawns and walking campus footpaths. */
-export function populate(scene: THREE.Scene, ground: CampusGround, physics: PhysicsWorld, density: number): Person[] {
+/** `taken`: ambient guard posts a story character stands in for (story 3: Mama is the hostel guard). */
+export function populate(scene: THREE.Scene, ground: CampusGround, physics: PhysicsWorld, density: number, taken: string[] = []): Person[] {
   const rng = mulberry32(2025);
   const surface = walkSurface(ground, physics);
   const raised = (x: number, z: number) => Math.max(0, surface.heightAt(x, z) - ground.standAt(x, z));
@@ -219,6 +225,7 @@ export function populate(scene: THREE.Scene, ground: CampusGround, physics: Phys
   }
   // The guards on duty: Gate Mama inside the main gate, Hostel Mama by the Hostel Guard Room (world.ts finds the posts).
   for (const post of GUARD_POSTS) {
+    if (taken.includes(post.id)) continue;
     people.push(new Person(scene, GUARDS[post.id], surface, physics, post.x, post.z, post.facing, post.name));
     nameTag(scene, post.name, post.role, post.x, surface.heightAt(post.x, post.z) + 2.15, post.z);
   }

@@ -43,6 +43,12 @@ export interface VehicleSpec {
   rearBias?: number;
   /** Rear tyre grip multiplier (a drifting kart lowers it); 1 when not given. */
   rearGripScale?: number;
+  /** How fast the wheels turn toward the steering (rad/s); 2.6 when not given. */
+  steerRate?: number;
+  /** Seconds of no drive while the gearbox changes up (two thirds of it changing down); 0.25 when not given. */
+  shiftCut?: number;
+  /** Friction of the body against walls and things it hits; 0.45 when not given (low: it slides along them). */
+  bodyFriction?: number;
 }
 
 export const FOREST_4X4: VehicleSpec = {
@@ -116,6 +122,7 @@ export class VehiclePhysics {
   load = 0;
   waterDepth = 0;
   private shiftTimer = 0;
+  private shiftCutLeft = 0;
   readonly wheelSurface: (SurfaceKind | 'wood')[] = ['gravel', 'gravel', 'gravel', 'gravel'];
   /** Suspension compression velocity per wheel (for thump sounds). */
   readonly compressionVel = [0, 0, 0, 0];
@@ -136,17 +143,17 @@ export class VehiclePhysics {
       .setCanSleep(false);
     this.body = physics.world.createRigidBody(desc);
     for (const [hx, hy, hz, cx, cy, cz] of spec.boxes) {
-      const c = physics.world.createCollider(
-        R.ColliderDesc.cuboid(hx, hy, hz)
-          .setTranslation(cx, cy, cz)
-          .setDensity(0)
-          .setFriction(0.45)
-          .setRestitution(0.05)
-          .setCollisionGroups(groups(GROUP.VEHICLE, GROUP.STATIC | GROUP.PLAYER | GROUP.VEHICLE | GROUP.DYNAMIC))
-          .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
-          .setContactForceEventThreshold(9000),
-        this.body,
-      );
+      const cd = R.ColliderDesc.cuboid(hx, hy, hz)
+        .setTranslation(cx, cy, cz)
+        .setDensity(0)
+        .setFriction(spec.bodyFriction ?? 0.45)
+        .setRestitution(0.05)
+        .setCollisionGroups(groups(GROUP.VEHICLE, GROUP.STATIC | GROUP.PLAYER | GROUP.VEHICLE | GROUP.DYNAMIC))
+        .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
+        .setContactForceEventThreshold(9000);
+      // A body set to slide along walls does (the lower friction of the two wins, not their average).
+      if (spec.bodyFriction !== undefined) cd.setFrictionCombineRule(R.CoefficientCombineRule.Min);
+      const c = physics.world.createCollider(cd, this.body);
       this.colliders.push(c);
     }
     // Explicit mass properties: heavy, with a low centre of mass.
@@ -216,7 +223,7 @@ export class VehiclePhysics {
     // Steering: rate limited and reduced with speed.
     const maxSteer = s.maxSteer * (1 / (1 + absSpeed * 0.085));
     const target = -input.steer * maxSteer;
-    const rate = 2.6 * dt;
+    const rate = (s.steerRate ?? 2.6) * dt;
     this.steerAngle += Math.max(-rate, Math.min(rate, target - this.steerAngle));
     c.setWheelSteering(0, this.steerAngle);
     c.setWheelSteering(1, this.steerAngle);
@@ -244,17 +251,22 @@ export class VehiclePhysics {
     const ratio = this.reversing ? s.reverseGear : s.gears[this.gear - 1];
     let rpm = wheelRpm * ratio * s.finalDrive;
     this.shiftTimer -= dt;
+    this.shiftCutLeft -= dt;
+    const cut = s.shiftCut ?? 0.25;
     if (!this.reversing && this.shiftTimer <= 0) {
       if (rpm > 3250 && this.gear < s.gears.length) {
         this.gear += 1;
         this.shiftTimer = 0.55;
+        this.shiftCutLeft = cut;
       } else if (rpm < 1350 && this.gear > 1) {
         this.gear -= 1;
         this.shiftTimer = 0.45;
+        this.shiftCutLeft = cut * 0.6;
       }
     }
     if (this.reversing) this.gear = 1;
-    const shifting = this.shiftTimer > 0.3;
+    // No drive for a moment while the gears change (a light buggy barely lifts off).
+    const shifting = this.shiftCutLeft > 0;
     rpm = Math.max(s.idleRpm + Math.abs(throttle) * 900 * (absSpeed < 2 ? 1 : 0), rpm);
     rpm = Math.min(s.redline, rpm);
     this.rpm += (rpm - this.rpm) * Math.min(1, dt * 9);
