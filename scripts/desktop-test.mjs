@@ -194,7 +194,7 @@ async function testApp(exe, label) {
   // Story 2's recorded voices (voiceClips.ts): the recordings are in the app, and a line plays its recording.
   const voice = await page.evaluate(async () => {
     const c = window.__campus;
-    const line = 'Sumit is on his motorbike with the red pen drive!';
+    const line = "It's Sumit! He's on his motorbike with the red pen drive!";
     for (let i = 0; i < 40 && !c.clips?.has('asha', line); i += 1) await new Promise((r) => setTimeout(r, 100));
     const m = await (await fetch('./assets/audio/voices/v2/manifest.json')).json();
     const lines = Object.values(m).reduce((a, k) => a + k.length, 0);
@@ -211,7 +211,7 @@ async function testApp(exe, label) {
     });
     return { lines, playing, heard, photo };
   });
-  check(voice.lines === 180 && voice.playing && voice.heard, `story 2's recorded voices in the app (${voice.lines} lines; a radio line ${voice.heard ? 'plays its recording' : 'did not play'})`);
+  check(voice.lines === 199 && voice.playing && voice.heard, `story 2's recorded voices in the app (${voice.lines} lines; a radio line ${voice.heard ? 'plays its recording' : 'did not play'})`);
   check(voice.photo === 256, `Sumit's photo portrait in the app (${voice.photo ? `${voice.photo} px` : 'missing'})`);
   // Keyboard: holding W walks (the pace it reaches; distance in wall-clock time depends on how busy the PC is).
   // (The game lets go of held keys when its window loses focus, as games do: count those, to tell a busy PC
