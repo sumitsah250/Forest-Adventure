@@ -30,6 +30,8 @@ const load = (p) => import(pathToFileURL(join(root, p)).href);
 const { CAST, NPCS, VOICES, CLUES, ACCUSATION, WRONG_ACCUSATION, MISSIONS, MISSION_COUNT, WEATHER, T, INTERLUDES, BUG_SNIPPETS } = await load('src/campus/story/v2/index.ts');
 const routes = await load('src/campus/story/routes.ts');
 const map = JSON.parse(readFileSync(join(root, 'src/campus/campusData.json'), 'utf8'));
+const { ROOMS, SCENES, TEST_SCENES } = await load('src/campus/story/v2/scenes.ts');
+const { SET_TEMPLATES } = { SET_TEMPLATES: new Set(['planning', 'investigation', 'techLab', 'controlRoom', 'staffRoom', 'privateOffice', 'mechWorkshop', 'cafeSet', 'libraryDesk', 'examSet', 'storeBay', 'auditoriumSet']) };
 let cutscenes = null;
 try {
   cutscenes = (await load('src/campus/story/v2/cutscenes.ts')).CUTSCENES;
@@ -47,9 +49,18 @@ const buildings = names(map.buildings);
 const points = names(map.points);
 const areas = names(map.areas);
 
+const roomKey = (b, r, f) => `${b}|${r}|${f ?? 0}`;
+const storyRooms = new Set(ROOMS.map((r) => roomKey(r.building, r.room, r.floor)));
+
 function checkWhere(w, ctx) {
   if (!w) return;
   if ('xz' in w) return; // raw coordinates: only ones the old story already used
+  if ('building' in w && w.room) {
+    // A story room: its building is named as the interior plan names it (a program's name for an unnamed one), so
+    // it is checked against the story's ROOMS, not the map; scripts/interior-inventory.mjs lists the real rooms.
+    if (!storyRooms.has(roomKey(w.building, w.room, w.floor))) err(`${ctx}: room "${w.room}" in "${w.building}" is not one of the story's ROOMS`);
+    return;
+  }
   if ('building' in w) {
     if (w.building && !buildings.has(w.building.toLowerCase())) err(`${ctx}: building "${w.building}" is not in the map`);
     if (w.poi && !points.has(w.poi.toLowerCase())) err(`${ctx}: point "${w.poi}" is not in the map`);
@@ -94,6 +105,57 @@ const todos = [];
 const missionIds = new Set(MISSIONS.map((m) => m.id));
 const KNOWN_UNLOCKS = new Set(['kalki', 'grip', 'boost', 'board', 'shards', 'engine', 'trial', 'hero', 'paint:monsoon', 'paint:marigold', 'paint:gold']);
 const cutsceneUsed = new Set();
+const sceneUsed = new Set();
+const GESTURES = new Set(['hang', 'talk', 'point', 'crossed', 'hips', 'type', 'hold', 'phone', 'think', 'open']);
+
+/** A scene: its room or place, its people, every line and caption, its clues (counted for the mission). */
+function checkScene(sc, ctx, speaker, clue) {
+  if (!sc.room && !sc.at) err(`${ctx}: neither a room nor a place`);
+  if (sc.room && !storyRooms.has(roomKey(sc.room.building, sc.room.room, sc.room.floor))) err(`${ctx}: room "${sc.room.room}" in "${sc.room.building}" is not one of the story's ROOMS`);
+  if (sc.at) checkWhere(sc.at, ctx);
+  if (sc.start === 'enter' && !sc.obj) err(`${ctx}: a scene the player walks to needs an objective (obj)`);
+  if (sc.obj) checkCard(sc.obj, `${ctx} objective`);
+  const cast = new Set(sc.cast.map((c) => c.id));
+  for (const c of sc.cast) {
+    speaker(c.id, `${ctx} cast`, true);
+    for (const g of [c.left, c.right]) if (g && !GESTURES.has(g)) err(`${ctx}: ${c.id} has an unknown gesture "${g}"`);
+    if (sc.at && !sc.spots?.[c.mark]) err(`${ctx}: ${c.id}'s spot "${c.mark}" is not in the scene's spots`);
+  }
+  const inCast = (id, k) => {
+    if (id !== 'all' && id !== 'player' && !cast.has(id)) err(`${ctx} beat ${k + 1}: "${id}" is not in the scene's cast`);
+  };
+  sc.beats.forEach((b, k) => {
+    const bx = `${ctx} beat ${k + 1}`;
+    if ('say' in b) {
+      inCast(b.say, k);
+      checkCard(b.line, bx);
+      if (b.do && !GESTURES.has(b.do)) err(`${bx}: unknown gesture "${b.do}"`);
+    } else if ('radio' in b) {
+      speaker(b.radio, bx, false);
+      checkCard(b.line, bx);
+    } else if ('move' in b) inCast(b.move, k);
+    else if ('look' in b) inCast(b.look, k);
+    else if ('gesture' in b) inCast(b.gesture, k);
+    else if ('insert' in b) {
+      if (b.caption) checkCard(b.caption, `${bx} caption`);
+    } else if ('inspect' in b) {
+      checkCard(b.prompt, `${bx} prompt`);
+      for (const o of b.inspect) {
+        if (o.caption) checkCard(o.caption, `${bx} "${o.label}"`);
+        if (o.line) checkCard(o.line, `${bx} "${o.label}" line`);
+        if (o.who) inCast(o.who, k);
+        clue(o.clue, `${bx} "${o.label}"`);
+      }
+    } else if ('clue' in b && !('lookCloser' in b) && !('read' in b)) clue(b.clue, bx);
+    else if ('lookCloser' in b) {
+      inCast(b.lookCloser, k);
+      clue(b.clue, `${bx} (look closer)`);
+    } else if ('read' in b) {
+      b.lines.forEach((l, i) => checkCard(l, `${bx} card ${i + 1}`));
+      clue(b.clue, bx);
+    }
+  });
+}
 
 if (MISSIONS.length !== MISSION_COUNT + 1) err(`expected ${MISSION_COUNT} missions and the ending, found ${MISSIONS.length} entries`);
 if (new Set(MISSIONS.map((m) => m.id)).size !== MISSIONS.length) err('mission ids are not unique');
@@ -191,6 +253,19 @@ MISSIONS.forEach((m, mi) => {
         todos.push([M, s.todo, s.note]);
         clue(s.clue, ctx);
         break;
+      case 'scene': {
+        const sc = SCENES[s.id];
+        if (!sc) {
+          err(`${ctx}: no scene "${s.id}"`);
+          break;
+        }
+        sceneUsed.add(s.id);
+        checkScene(sc, `${ctx} "${s.id}"`, speaker, clue);
+        break;
+      }
+      case 'title':
+        if (m.steps.filter((q) => q.kind === 'title').length > 1) err(`${ctx}: more than one title card`);
+        break;
       case 'kart':
       case 'quiz':
       case 'race':
@@ -200,6 +275,16 @@ MISSIONS.forEach((m, mi) => {
     }
   });
 });
+// ------------------------------------------------------------------ scenes and their rooms
+for (const r of ROOMS) if (!SET_TEMPLATES.has(r.kind)) err(`ROOMS: "${r.room}" in "${r.building}" has an unknown template "${r.kind}"`);
+if (new Set(ROOMS.map((r) => roomKey(r.building, r.room, r.floor))).size !== ROOMS.length) err('ROOMS: a room is listed twice');
+for (const id of Object.keys(SCENES)) if (!sceneUsed.has(id)) err(`scene "${id}" is not used by any mission`);
+// The voice test's scenes are not the story's, but their lines are cards like any other.
+for (const [id, sc] of Object.entries(TEST_SCENES)) {
+  if (!id.startsWith('test-')) err(`test scene "${id}": its id must start with "test-"`);
+  for (const [k, b] of sc.beats.entries()) if ('say' in b) checkCard(b.line, `test scene ${id} beat ${k + 1}`);
+}
+
 // ------------------------------------------------------------------ interludes (Phase 7)
 const GAMES = new Set(['tuner', 'tunerJammed', 'pong', 'bubble', 'hack', 'generator', 'bughunt', 'garage']);
 const interludeIds = new Set();

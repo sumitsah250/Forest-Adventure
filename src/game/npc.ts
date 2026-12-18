@@ -232,7 +232,7 @@ export class Npc implements Hittable {
     const R = physics.R;
     this.body = physics.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(spec.x, y + HALF + RAD + 0.02, spec.z));
     this.collider = physics.world.createCollider(
-      R.ColliderDesc.capsule(HALF, RAD).setCollisionGroups(groups(GROUP.NPC, GROUP.STATIC | GROUP.VEHICLE | GROUP.PLAYER | GROUP.NPC)).setFriction(0),
+      R.ColliderDesc.capsule(HALF, RAD).setCollisionGroups(groups(GROUP.NPC, GROUP.STATIC | GROUP.WALKWAY | GROUP.VEHICLE | GROUP.PLAYER | GROUP.NPC)).setFriction(0),
       this.body,
     );
     this.controller = physics.world.createCharacterController(0.03);
@@ -380,7 +380,7 @@ export class Npc implements Hittable {
     if (this.grounded && this.vVel < 0) this.vVel = -2;
     this.vVel = Math.max(-30, this.vVel - 18 * dt);
     const desired = { x: this.vel.x * dt, y: this.vVel * dt, z: this.vel.z * dt };
-    this.controller.computeColliderMovement(this.collider, desired, undefined, groups(GROUP.NPC, GROUP.STATIC | GROUP.VEHICLE | GROUP.PLAYER | GROUP.NPC));
+    this.controller.computeColliderMovement(this.collider, desired, undefined, groups(GROUP.NPC, GROUP.STATIC | GROUP.WALKWAY | GROUP.VEHICLE | GROUP.PLAYER | GROUP.NPC));
     const mv = this.controller.computedMovement();
     const t = this.body.translation();
     const next = { x: t.x + mv.x, y: t.y + mv.y, z: t.z + mv.z };

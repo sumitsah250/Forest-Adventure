@@ -13,12 +13,13 @@ import * as v2 from './story/v2/index.ts';
 import * as v3 from './story/v3/index.ts';
 import { INTRO_LINES } from './story/intros.ts';
 import { CUTSCENES as V2_CUTSCENES } from './story/v2/cutscenes.ts';
+import { ROOMS as V2_ROOMS, SCENES as V2_SCENES, TEST_SCENES as V2_TEST_SCENES } from './story/v2/scenes.ts';
 import { CUTSCENES as V3_CUTSCENES, DAY_CUTS as V3_DAY_CUTS } from './story/v3/cutscenes.ts';
 import type { Outfit } from '../character/humanoid.ts';
-import type { ClueDef, ClueId, CutsceneDef, MissionDef as MissionDefT, Step, Suspect } from './story/types.ts';
+import type { ClueDef, ClueId, CutsceneDef, MissionDef as MissionDefT, SceneDef, Step, StoryRoom, Suspect } from './story/types.ts';
 
-export type { Anchor, ClueDef, ClueId, CutEvent, CutsceneDef, CutsceneId, Ease, ItemDef, ItemModel, MissionDef, NpcDef, PuzzleDef, ShotDef, Sky, Step, Suspect, TodoId, Where } from './story/types.ts';
-export { KART_HOME, TRIAL_MEDALS, TRIAL_ROUTE } from './story/routes.ts';
+export type { Anchor, ClueDef, ClueId, CutEvent, CutsceneDef, CutsceneId, Ease, ItemDef, ItemModel, MissionDef, NpcDef, PuzzleDef, SceneDef, ShotDef, Sky, Step, StoryRoom, Suspect, TodoId, Where } from './story/types.ts';
+export { KART_HOME, TRIAL_COURSE, TRIAL_MEDALS, TRIAL_ROUTE } from './story/routes.ts';
 export type { InterludeDef, InterludeGame } from './story/v2/index.ts';
 
 export type StoryVersion = 1 | 2 | 3;
@@ -39,7 +40,16 @@ const CHOICE_KEY = 'campus-story-choice';
 
 const asVersion = (s: string | null): StoryVersion | null => VERSIONS.find((v) => String(v) === s) ?? null;
 
+/**
+ * A build with one story only (VITE_STORY_LOCK=2 at build time: the Windows release, scripts/build-desktop.mjs). It
+ * always plays that story: no picker on the title menu, and no saved choice or address can switch to another.
+ * Unset (the web build): all three, as before.
+ */
+// (`?.`: scripts run this file under plain Node too, where import.meta.env does not exist.)
+export const STORY_LOCK: StoryVersion | null = asVersion((import.meta.env?.VITE_STORY_LOCK as string | undefined) ?? null);
+
 function pickVersion(): StoryVersion {
+  if (STORY_LOCK) return STORY_LOCK;
   if (DEMO_MODE) return 2;
   const q = asVersion(query.get('story'));
   if (q) return q;
@@ -57,6 +67,8 @@ function pickVersion(): StoryVersion {
  * story's progress is parked and restored by profile.ts, so nothing is lost).
  */
 export function chooseStory(v: StoryVersion): void {
+  // A one-story build stays on its story (reloading into it).
+  if (STORY_LOCK) v = STORY_LOCK;
   try {
     localStorage.setItem(CHOICE_KEY, String(v));
   } catch {
@@ -141,6 +153,11 @@ export const STORY_BLURB = STORY_VERSION === 3 ? v3.UI.title.blurb : STORY_VERSI
 /** Share of campus (0..1) with its power back once `story` missions are finished. */
 export const powerLevel: (story: number) => number = story.powerLevel;
 /** Cutscene shot data by id (story 1 has none; its mission intros are built in main.ts). Story 3: Day 7 and the ending. */
+/** Story scenes (scenes.ts) and the rooms the story furnishes for them (story 2 only). */
+export const SCENES: Partial<Record<string, SceneDef>> = STORY_VERSION === 2 ? V2_SCENES : {};
+export const STORY_ROOMS: StoryRoom[] = STORY_VERSION === 2 ? V2_ROOMS : [];
+/** The voice test's scenes (story 2, `?voicetest=new` or `old`): not part of the story. */
+export const TEST_SCENES: Partial<Record<string, SceneDef>> = STORY_VERSION === 2 ? V2_TEST_SCENES : {};
 export const CUTSCENES: Partial<Record<string, CutsceneDef>> = STORY_VERSION === 2 ? V2_CUTSCENES : STORY_VERSION === 3 ? { ...V3_CUTSCENES, ...V3_DAY_CUTS } : {};
 
 /**

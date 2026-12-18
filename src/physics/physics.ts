@@ -21,6 +21,11 @@ export const GROUP = {
   INTERACT: 0x0010,
   /** Hostile NPC capsules (block movement, never bullets: hits use body-part tests). */
   NPC: 0x0020,
+  /**
+   * Low walking surfaces (Campus Quest's raised footpaths, world.ts footpathSlabs): people and the player stand on
+   * them; vehicles' wheels and bodies don't see them, so Kalki rolls over a pavement edge without a jolt.
+   */
+  WALKWAY: 0x0040,
 } as const;
 
 export function groups(member: number, filter: number): number {
@@ -83,12 +88,13 @@ export class PhysicsWorld {
     }
   }
 
-  addBox(b: StaticBox, friction = 0.7): RAPIER.Collider {
+  /** A fixed box; `member` its collision group (default: static scenery). */
+  addBox(b: StaticBox, friction = 0.7, member: number = GROUP.STATIC): RAPIER.Collider {
     const R = this.R;
     const desc = R.ColliderDesc.cuboid(b.hx, b.hy, b.hz)
       .setTranslation(b.x, b.y, b.z)
       .setFriction(friction)
-      .setCollisionGroups(groups(GROUP.STATIC, 0xffff));
+      .setCollisionGroups(groups(member, 0xffff));
     if (b.quat) desc.setRotation(b.quat);
     else if (b.rotY) desc.setRotation(yQuat(b.rotY));
     return this.world.createCollider(desc, this.staticBody);

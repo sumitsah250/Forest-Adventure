@@ -37,6 +37,39 @@ export interface CameraState {
   baseFov: number;
   /** Scope field of view in degrees. */
   scopeFov: number;
+  /** Off the ground (not in a vault or a climb), the vertical speed (m/s, + up) and how long since leaving it (s). */
+  airborne?: boolean;
+  vy?: number;
+  airTime?: number;
+  /** A vault or a climb under way (0..1). */
+  traverse?: number;
+}
+
+/** A procedural shake: how far (m of camera travel at its peak), how long (s), how fast (Hz), how it dies away. */
+export interface ShakeOptions {
+  intensity: number;
+  duration: number;
+  /** Hz; default 14 (a jolt). Lower (3-6) reads as a heavy rumble. */
+  frequency?: number;
+  /** Exponent of the fade over the duration: 1 linear, 2 (default) quick then lingering. */
+  decay?: number;
+  /** Roll and pitch per metre of shake (rad/m); default 0.5. */
+  rotation?: number;
+}
+
+interface Shake {
+  amp: number;
+  t: number;
+  dur: number;
+  freq: number;
+  decay: number;
+  rot: number;
+  seed: number;
+}
+
+/** Smooth noise in about -1..1 (three detuned sines; cheap and never repeats in a way the eye catches). */
+function wobble(x: number, seed: number): number {
+  return Math.sin(x + seed) * 0.6 + Math.sin(x * 2.31 + seed * 1.7) * 0.3 + Math.sin(x * 4.13 + seed * 2.9) * 0.15;
 }
 
 /** Round colliders up to this radius count as thin (tree trunks, posts, lamp poles, people). */
@@ -87,6 +120,14 @@ export class ThirdPersonCamera {
   private desired = new THREE.Vector3();
   private camPos = new THREE.Vector3();
   private dir = new THREE.Vector3();
+  /** Procedural shakes running (addShake), and a scale for all of them (Settings: 0 turns camera shake off). */
+  private shakes: Shake[] = [];
+  shakeScale = 1;
+  private clock = 0;
+  /** Smoothed: a long fall pulling the view back, a vault or climb framing wider. */
+  private fallBlend = 0;
+  private travBlend = 0;
+  private up = new THREE.Vector3();
 
   constructor(physics: PhysicsWorld, terrain: TerrainData) {
     this.physics = physics;
@@ -104,6 +145,43 @@ export class ThirdPersonCamera {
   /** A landing as hard as `strength` (0..1). */
   land(strength: number): void {
     this.dipV -= strength * this.landKick * 1.6;
+  }
+
+  /** Starts a procedural shake (impacts, heavy landings, explosions). Up to six run at once; the oldest gives way. */
+  addShake(o: ShakeOptions): void {
+    if (this.shakeScale <= 0 || o.intensity <= 0 || o.duration <= 0) return;
+    if (this.shakes.length >= 6) this.shakes.shift();
+    this.shakes.push({
+      amp: o.intensity, t: 0, dur: o.duration, freq: o.frequency ?? 14, decay: o.decay ?? 2, rot: o.rotation ?? 0.5,
+      seed: Math.random() * 100,
+    });
+  }
+
+  /** The running shakes' offset this frame: sideways and up (m, into `out.x`, `out.y`) and roll (`out.z`, rad). */
+  private shakeNow(dt: number, sway: number, out: THREE.Vector3): THREE.Vector3 {
+    out.set(0, 0, 0);
+    this.clock += dt;
+    for (let i = this.shakes.length - 1; i >= 0; i -= 1) {
+      const s = this.shakes[i];
+      s.t += dt;
+      if (s.t >= s.dur) {
+        this.shakes.splice(i, 1);
+        continue;
+      }
+      const env = Math.pow(1 - s.t / s.dur, s.decay) * s.amp * this.shakeScale;
+      const x = s.t * s.freq * Math.PI * 2;
+      out.x += wobble(x, s.seed) * env;
+      out.y += wobble(x, s.seed + 11) * env;
+      out.z += wobble(x * 0.8, s.seed + 23) * env * s.rot;
+    }
+    if (sway > 0) {
+      // A full sprint: a slight handheld drift (never at a walk).
+      const k = sway * 0.011 * this.shakeScale;
+      out.x += wobble(this.clock * 3.1, 5) * k;
+      out.y += wobble(this.clock * 4.6, 9) * k;
+      out.z += wobble(this.clock * 2.2, 17) * k * 0.25;
+    }
+    return out;
   }
 
   private isThin(c: RAPIER.Collider): boolean {
@@ -152,13 +230,23 @@ export class ThirdPersonCamera {
       this.pivot.x = THREE.MathUtils.damp(this.pivot.x, s.pos.x, 30, dt);
       this.pivot.z = THREE.MathUtils.damp(this.pivot.z, s.pos.z, 30, dt);
     }
-    this.pivot.y = THREE.MathUtils.damp(this.pivot.y, pivotY, pivotY < this.pivot.y - 0.8 ? 30 : 11, dt);
+    let rateY = pivotY < this.pivot.y - 0.8 ? 30 : 11;
+    if (this.smoothFollow) {
+      // A jump's rise is followed loosely (the view doesn't bob with every hop), a vault or climb steadily.
+      if (s.traverse) rateY = 7;
+      else if (s.airborne && (s.vy ?? 0) > 0) rateY = 4.5;
+    }
+    this.pivot.y = THREE.MathUtils.damp(this.pivot.y, pivotY, rateY, dt);
+    // A long fall pulls the view back to show where it ends; a vault or climb frames a little wider.
+    const falling = this.smoothFollow && !!s.airborne && (s.airTime ?? 0) > 0.35 && (s.vy ?? 0) < -2;
+    this.fallBlend = this.ready ? THREE.MathUtils.damp(this.fallBlend, falling ? 1 : 0, 3, dt) : 0;
+    this.travBlend = this.ready ? THREE.MathUtils.damp(this.travBlend, this.smoothFollow ? s.traverse ?? 0 : 0, 4, dt) : 0;
     this.sideBlend = THREE.MathUtils.damp(this.sideBlend, this.side, 8, dt);
     const scope = s.scope;
     // Sprint pulls the camera back half a metre; blended, since the camera snaps in to any shorter
     // distance (letting go of Shift jumped the view 0.5 m forward in one frame).
     this.sprintBlend = this.smoothFollow && this.ready ? THREE.MathUtils.damp(this.sprintBlend, s.sprint ? 1 : 0, 3, dt) : s.sprint ? 1 : 0;
-    const wantDist = THREE.MathUtils.lerp(THREE.MathUtils.lerp(3.3 + 0.5 * this.sprintBlend, s.aimDistance, s.aim), 0.0, scope);
+    const wantDist = THREE.MathUtils.lerp(THREE.MathUtils.lerp(3.3 + 0.5 * this.sprintBlend + 0.45 * this.fallBlend + 0.3 * this.travBlend, s.aimDistance, s.aim), 0.0, scope);
     const wantShoulder = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.55, 0.62, s.aim), 0.1, scope);
     const wantLift = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.2, 0.06, s.aim), 0.12, scope);
     // Looking down raises the camera over the shoulder; looking up brings it closer.
@@ -213,8 +301,14 @@ export class ThirdPersonCamera {
       camPos.y += (Math.random() - 0.5) * this.shake * 0.05;
       this.shake = Math.max(0, this.shake - dt * 6);
     }
+    // Procedural shakes, and a slight handheld drift at a full sprint (not while aiming).
+    const sway = this.smoothFollow ? Math.max(0, this.sprintBlend - 0.5) * 2 * (1 - s.aim) : 0;
+    const sk = this.shakeNow(Math.max(dt, 0), sway, this.up);
+    const still = 1 - scope;
+    camPos.addScaledVector(this.right, sk.x * still);
+    camPos.y += sk.y * still;
     camera.position.copy(camPos);
-    camera.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
+    camera.rotation.set(s.pitch + sk.y * 0.25 * still, s.yaw, sk.z * still, 'YXZ');
     const wantFov = THREE.MathUtils.lerp(s.baseFov * (s.sprint && s.aim < 0.1 ? 1.06 : 1) * THREE.MathUtils.lerp(1, s.aimFovScale, s.aim), s.scopeFov, scope);
     this.fov = THREE.MathUtils.clamp(THREE.MathUtils.damp(this.fov, wantFov, scope > 0.5 ? 14 : 9, Math.max(0, dt)), 5, 120);
     if (Math.abs(camera.fov - this.fov) > 0.01) {

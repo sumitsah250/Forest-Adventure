@@ -394,6 +394,12 @@ function setup(r: Room, k: Kit): C {
   const ctx: Ctx = { solids: [], hung: [], paths: new Paths(r) };
   const W = {} as Record<Side, Wall>;
   for (const s of SIDES) W[s] = makeWall(r, k, ctx, s);
+  // The windows count as hung already: mirrors, notice boards and clocks go on the wall between them.
+  for (const w of r.windows) {
+    const along = w.side === 'u0' || w.side === 'u1';
+    const [a0, a1] = [w.a, w.b].map((t) => (along ? W[w.side].local(r[w.side], t) : W[w.side].local(t, r[w.side]))[0]);
+    ctx.hung.push({ side: w.side, a0: Math.min(a0, a1), a1: Math.max(a0, a1), y0: w.y0, y1: w.y1 });
+  }
   const front = W[r.front];
   const back = W[OPP[r.front]];
   const sides = SIDES.filter((s) => s !== r.front && s !== OPP[r.front])

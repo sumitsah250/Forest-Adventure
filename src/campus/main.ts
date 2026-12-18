@@ -12,6 +12,7 @@ import { installGrade } from '../render/grade.ts';
 import { GROUP, PhysicsWorld, groups, initRapier } from '../physics/physics.ts';
 import { Atmosphere, type AtmosphereState } from '../render/atmosphere.ts';
 import { setMaxAnisotropy, setTextureCap } from '../render/textures.ts';
+import { useHiResSurfaces } from '../render/textureLibrary.ts';
 import { windUniforms } from '../render/foliageMaterial.ts';
 import { Player } from '../player/player.ts';
 import { AudioEngine, type MeleeSound } from '../audio/audio.ts';
@@ -20,6 +21,7 @@ import type { TerrainData } from '../world/terrain.ts';
 import { DATA, GATE, GATE_SITE, WORLD_HALF, centroid, pointInPoly } from './geo.ts';
 import { CampusGround, CLS } from './ground.ts';
 import { buildCampus } from './world.ts';
+import { Landscape } from './himalaya.ts';
 import { PROBE, crowd, populate, Person } from './people.ts';
 import { GATE_ROAD } from './story/routes.ts';
 import { openShareCard } from './share.ts';
@@ -46,17 +48,28 @@ import { garage as garageScreen } from './menu/garage.ts';
 import { GarageStage } from './menu/garageStage.ts';
 import { confirmBox, dip } from './menu/kit.ts';
 import { installButton } from '../pwa.ts';
+import { desktop } from '../desktop.ts';
 import { isEnabled } from '../games.ts';
 import pkg from '../../package.json';
 import { Missions, castOf, isSideIndex, type MissionResult } from './missions.ts';
 import { Extras } from './extras.ts';
-import { START_AT, UNFINISHED, ACCUSATION, ALWAYS_GOLD, BIKE_RIDER, BUG_SNIPPETS, CULPRIT, GUARD_POSTS_TAKEN, HAS_CLUES, INTERLUDES, OTHER_COLUMN, OTHER_NAMED, ENDING_SCREEN, HAS_ROVER, KALKI_LOCKED, INTRO_LINE, CAMPAIGN, FEST, SIDE_BASE, SIDE_MISSIONS, POWER_HOLD_MISSION, SHARD_RIDDLES, type Suspect, SUSPECTS, WRONG_ACCUSATION, chapterOf, type InterludeDef, CLUES, CUTSCENES, DEBUG_MODE, DEMO_MODE, FEST_BANNER, KART_HOME, MISSIONS, MISSION_COUNT, NPCS, STORY_CHOICES, STORY_VERSION, V2_TEXT, VOICES, WEATHER, chooseStory, powerLevel, type CutEvent, type ItemModel, type MissionDef, type Sky, type Where } from './story.ts';
+import { START_AT, UNFINISHED, ACCUSATION, ALWAYS_GOLD, BIKE_RIDER, BUG_SNIPPETS, CULPRIT, GUARD_POSTS_TAKEN, HAS_CLUES, INTERLUDES, OTHER_COLUMN, OTHER_NAMED, ENDING_SCREEN, HAS_ROVER, KALKI_LOCKED, INTRO_LINE, CAMPAIGN, FEST, SIDE_BASE, SIDE_MISSIONS, POWER_HOLD_MISSION, SHARD_RIDDLES, type Suspect, SUSPECTS, WRONG_ACCUSATION, chapterOf, type InterludeDef, CLUES, CUTSCENES, SCENES, STORY_ROOMS, TEST_SCENES, type SceneDef, DEBUG_MODE, DEMO_MODE, FEST_BANNER, KART_HOME, MISSIONS, MISSION_COUNT, NPCS, STORY_CHOICES, STORY_LOCK, STORY_VERSION, V2_TEXT, VOICES, WEATHER, chooseStory, powerLevel, type CutEvent, type ItemModel, type MissionDef, type Sky, type Where } from './story.ts';
 import { LocationCard, addToBoard, leaderboard, nameEntry } from './screens.ts';
 import { DebugPanel } from './debug.ts';
 import { Cutscenes } from './cutscene.ts';
+import { ScenePlayer } from './scenes.ts';
+import { SceneUi } from './sceneUi.ts';
+import { setRoomSets, type StageMark } from './interior.ts';
+import { setPhotoSource } from './interiors/storyTex.ts';
 import { Subtitles } from './dialogue.ts';
 import { Voices } from './voice.ts';
+import { VoiceClips } from './voiceClips.ts';
 import { campusFeel } from './playerFeel.ts';
+import { TimeScale } from '../core/timeScale.ts';
+import { Traversal } from '../player/traversal.ts';
+import { Dust } from './dust.ts';
+import { RaceMusic } from './raceMusic.ts';
+import { StoryMusic } from './storyMusic.ts';
 import { Portraits } from './portraits.ts';
 import { CampusScreens, DoorCut, DroneEyes, Motorbike, MudSlide, Tarp, festBanner } from './props.ts';
 import { Rover } from './rover.ts';
@@ -177,6 +190,9 @@ async function boot(): Promise<void> {
   setMaxAnisotropy(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
   // Low (phones start there): textures at most textureSize, so the tab stays inside a phone's memory.
   setTextureCap(preset.textureSize < 1024 ? preset.textureSize : 0);
+  // High on a desktop GPU: the walls and the ground at 2K, block-compressed (less GPU memory than the 1K JPEGs).
+  useHiResSurfaces(settings.quality === 'high' && preset.textureSize >= 1024 && !touchDevice && params.get('hires') !== '0'
+    && renderer.extensions.has('WEBGL_compressed_texture_s3tc') && renderer.extensions.has('WEBGL_compressed_texture_s3tc_srgb'));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(settings.fov, 1, 0.08, 1600);
   camera.rotation.order = 'YXZ';
@@ -212,7 +228,7 @@ async function boot(): Promise<void> {
   const ground = new CampusGround();
   const physics = new PhysicsWorld(R, ground as unknown as TerrainData);
 
-  const atmosphere = new Atmosphere(scene, { movingSun: true });
+  const atmosphere = new Atmosphere(scene, { movingSun: true, sky2: true });
   const copySky = (s: AtmosphereState) => {
     const a = atmosphere.state;
     a.zenith.copy(s.zenith);
@@ -230,12 +246,37 @@ async function boot(): Promise<void> {
 
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   await bikeLoad;
+  // The rooms the story furnishes for its scenes (story 2's briefings, interiors/sets.ts), before any room is furnished.
+  setRoomSets(STORY_ROOMS);
   const world = await buildCampus({
     ground, physics, preset, aniso,
     progress: (f, t) => progress(0.08 + f * 0.8, t),
   });
   scene.add(world.group);
-  scene.add(world.backdrop);
+  // The real landscape round Pokhara out to the Annapurnas (src/campus/himalaya.ts); the old painted ring of
+  // mountains stays as the fallback if its files can't be read.
+  progress(0.89, 'Raising the Annapurnas');
+  let landscape: Landscape | null = null;
+  try {
+    landscape = await Landscape.load({ renderer, sky: atmosphere.skyUniforms, quality: settings.quality, groundHeight: (x, z) => ground.heightAt(x, z), datum: ground.datum });
+    scene.add(landscape.group);
+    landscape.inFarBand(atmosphere.sky);
+    // The far projection again inside the render, from the camera actually drawn: anything that moves or zooms the
+    // camera after the frame's update (a film, a probe) still gets mountains that line up with the campus.
+    const land = landscape;
+    scene.onBeforeRender = (_r, _s, cam) => {
+      if (land.split.active && (cam as THREE.PerspectiveCamera).isPerspectiveCamera) land.project(cam as THREE.PerspectiveCamera);
+    };
+    // The cumulus is the landscape's cloud deck now; the dome keeps the high cirrus.
+    atmosphere.skyUniforms.uDeck.value = 1;
+    // The painted fields round the square (world.ts outerGround) give way to the real ground: drawn with the
+    // campus, they would cover it out to 1.5 km.
+    const outer = world.group.getObjectByName('outer-ground');
+    if (outer) outer.visible = false;
+  } catch (e) {
+    console.warn('[campus] landscape not loaded, using the painted backdrop', e);
+    scene.add(world.backdrop);
+  }
   world.bindSky(atmosphere.state.horizon, atmosphere.state.zenith);
   atmosphere.buildEnvironment(renderer, scene);
   atmosphere.apply(scene);
@@ -298,6 +339,7 @@ async function boot(): Promise<void> {
   audio.setVehicleLevel(0.55 * settings.vehicleVolume);
   audio.setVolume(settings.masterVolume);
   audio.setMix(settings.sfxVolume, settings.ambienceVolume);
+  audio.setMusic(settings.musicVolume);
   input.gamepad.lookScale = settings.padLook;
   // The menus' own sound (menu/menuAudio.ts): music, the town and the workshop, the interface's clicks.
   const menuAudio = new MenuAudio();
@@ -311,19 +353,27 @@ async function boot(): Promise<void> {
   window.addEventListener('keydown', wakeMenuAudio, { once: true, capture: true });
   // Low graphics (and phones): no frosted glass behind the menu panels.
   document.body.classList.toggle('m-lowfx', settings.quality === 'low' || touchDevice);
-  player.onStep = (e) => audio.footstep(e.surface, e.intensity, player.renderPos);
-  player.onLand = (e) => audio.footstep(e.surface, e.intensity, player.renderPos);
+  // Footsteps and landings: player.onStep / onLand, set with the body's other effects (below, "the body in the world").
   player.onBreath = (inhale, strength) => {
     if (state === 'play' && mode === 'foot') audio.breath(inhale, strength);
   };
   const ui = new CampusUI(uiRoot, world.mapCanvas);
   const sound = new CampusSound(audio);
+  // The Go-Kart Grand Prix's race score and crowd (raceMusic.ts): silent and idle outside a race.
+  const raceMusic = new RaceMusic(audio);
+  // Story 2's own score (storyMusic.ts, docs/BUILD_PLAN.md SOUND DIRECTION); stories 1 and 3 have none.
+  const storyMusic = STORY_VERSION === 2 ? new StoryMusic(audio) : null;
+  /** A mini-game of an interlude is being played (story 2's playful music). */
+  let miniOn = false;
+  const nearDrones: Drone[] = [];
   ui.onSound = (n, g) => audio.play(n, undefined, g ?? 1);
 
   // ------------------------------------------------------------------ cinematics and effects
   const cinema = new Cinema(uiRoot);
   // Dialogue cards: portraits from the 3D characters, the player's name, MITRA's mood, the radio log.
   const portraits = new Portraits(renderer);
+  // The evidence board in the story's rooms pins the cast's portraits (interiors/storyTex.ts).
+  setPhotoSource((id) => portraits.get(id));
   ui.dialogue.portrait = (id) => portraits.get(id);
   ui.dialogue.fill = (t) => t.replaceAll('{name}', profile.name || 'Student').replaceAll('{roll}', profile.roll || 'not on file');
   ui.dialogue.mitraWarm = () => STORY_VERSION === 2 && profile.story >= 10;
@@ -331,12 +381,28 @@ async function boot(): Promise<void> {
     profile.radioLog.push({ m: missions.def?.title ?? '', who, text });
     if (profile.radioLog.length > 80) profile.radioLog.splice(0, profile.radioLog.length - 80);
   };
-  // The story's lines read aloud (voice.ts), each character in a voice and accent of their own (its register from the body
-  // the game gives them), at the voices volume (Settings, Audio; 0 turns them off).
-  const voices = new Voices(() => settings.masterVolume * (settings.voiceVolume ?? 0.9), (id) => NPCS.find((n) => n.id === id)?.outfit.model);
-  ui.dialogue.speak = (s, kind, text) => voices.speak(s.id, s.name, kind, text);
-  ui.dialogue.hush = () => voices.hush();
-  document.addEventListener('visibilitychange', () => document.hidden && voices.hush());
+  // The story's lines read aloud, at the voices volume (Settings, Audio; 0 turns them off). Story 2's are recorded, each
+  // character in an ElevenLabs voice of their own (voiceClips.ts); any line without a recording, and stories 1 and 3,
+  // in the browser's voices (voice.ts: a voice and accent each, the register from the body the game gives them).
+  const voiceLevel = () => settings.masterVolume * (settings.voiceVolume ?? 0.9);
+  const voices = new Voices(voiceLevel, (id) => NPCS.find((n) => n.id === id)?.outfit.model);
+  const clips = STORY_VERSION === 2 ? new VoiceClips(audio.ctx, voiceLevel) : null;
+  const hushVoices = () => {
+    voices.hush();
+    clips?.stop();
+  };
+  ui.dialogue.speak = (s, kind, text, raw) => {
+    // Story 2: the music cuts out on Sumit's "You were supposed to be simple." (BUILD_PLAN.md, SOUND DIRECTION).
+    if (storyMusic && text === V2_TEXT.m9.sumitEnd[0]) storyMusic.cut(9);
+    hushVoices();
+    if (clips && s.id && clips.play(s.id, kind, raw)) return true;
+    return voices.speak(s.id, s.name, kind, text);
+  };
+  ui.dialogue.prepare = (s, lines) => {
+    if (clips && s.id) clips.prepare(s.id, lines);
+  };
+  ui.dialogue.hush = hushVoices;
+  document.addEventListener('visibilitychange', () => document.hidden && hushVoices());
   const subs = new Subtitles(uiRoot, ui.dialogue, (id) => VOICES[id]?.name ?? NPCS.find((n) => n.id === id)?.name ?? id);
   // Cutscene props (story 2): the fest banner on the gate, Kalki's tarp, the drones over the RIC.
   const locCard = new LocationCard(uiRoot);
@@ -360,6 +426,7 @@ async function boot(): Promise<void> {
   let spottedAt = -1e9;
   let stingerAt = -1e9;
   const spotted = () => {
+    storyMusic?.spotted();
     const now = performance.now();
     if (now - stingerAt > 4000) {
       stingerAt = now;
@@ -441,8 +508,10 @@ async function boot(): Promise<void> {
     const l = lookAt;
     lookAt = null;
     lookEl.classList.remove('on');
-    // The camera glances down at the lanyard for a moment.
-    cinema.talk(camera.position.clone(), new THREE.Vector3(l.pos.x, l.pos.y + 1.25, l.pos.z), camera);
+    // The camera glances down at the lanyard for a moment (in a scene, the scene's camera does).
+    const chest = new THREE.Vector3(l.pos.x, l.pos.y + 1.25, l.pos.z);
+    if (scenes.playing) scenes.glance(chest, 1.6);
+    else cinema.talk(camera.position.clone(), chest, camera);
     audio.play('click');
     window.setTimeout(() => l.found(), 500);
   };
@@ -462,9 +531,139 @@ async function boot(): Promise<void> {
   const fireflies = new Fireflies(touchDevice ? 60 : 110);
   scene.add(rain.lines, sparks.points, dust.points, fireflies.points, buildHumps(ground, physics));
   lightning.onThunder = () => audio.play('thunder');
-  /** Real seconds of slow motion left (big moments). */
-  let slow = 0;
-  const slowmo = (s: number) => (slow = Math.max(slow, s));
+  /**
+   * Hit-stops and slow motion (core/timeScale.ts): one factor on the frame time for physics, animation and
+   * particles alike. `slowmo(s)`: s real seconds at 30 % speed, easing back over the end.
+   */
+  const timeFx = new TimeScale();
+  timeFx.enabled = settings.slowMotion ?? true;
+  const slowmo = (s: number) => timeFx.slowMo({ seconds: s, scale: 0.3, easeIn: 0.05, easeOut: 0.25 });
+
+  // ------------------------------------------------------------------ the body in the world
+  // Vaulting and climbing (player/traversal.ts), leaning into the pace, turns and slopes (PlayerClips), and what
+  // the body does to the world: dust off dry ground (dust.ts), slaps, scuffs and thuds, jolts of the camera,
+  // people glancing round or staggering when run into.
+  const traversal = new Traversal(physics, ground as unknown as TerrainData, groups(PROBE, GROUP.STATIC));
+  player.traversal = traversal;
+  player.bodyLanguage = true;
+  player.tpc.shakeScale = settings.cameraShake ?? 1;
+  const dustFx = new Dust(touchDevice ? 120 : 220);
+  scene.add(dustFx.points);
+  // Lighter than the ground it comes off: dust in the air catches the light.
+  const DUST_SOIL = new THREE.Color('#b59b7c');
+  const DUST_PATH = new THREE.Color('#c6baa4');
+  const DUST_HARD = new THREE.Color('#d2ccc0');
+  const dustOut = { color: DUST_SOIL, k: 0 };
+  /** The dust the ground at (x, z) gives up: its colour and how much (0: none). Dry earth most, paths and the sports ground less, paving a little, grass and wet ground none. */
+  const dustAt = (x: number, z: number) => {
+    dustOut.k = 0;
+    if (wet > 0.2) return dustOut;
+    const c = ground.classAt(x, z);
+    if (c === CLS.soil) {
+      dustOut.color = DUST_SOIL;
+      dustOut.k = 1;
+    } else if (c === CLS.path || c === CLS.pitch) {
+      dustOut.color = DUST_PATH;
+      dustOut.k = c === CLS.path ? 0.8 : 0.6;
+    } else if (c === CLS.paved || c === CLS.road || c === CLS.building) {
+      dustOut.color = DUST_HARD;
+      dustOut.k = c === CLS.building ? 0.15 : 0.3;
+    }
+    return dustOut;
+  };
+  const bv = new THREE.Vector3();
+  const bv2 = new THREE.Vector3();
+  const forwardOf = (out: THREE.Vector3) => out.set(-Math.sin(player.facing), 0, -Math.cos(player.facing));
+  /** Passers-by within `r` m of `at` glance at it. */
+  const noticed = (at: THREE.Vector3, r: number, seconds = 1.5) => {
+    for (const q of people) if (!q.hidden && q.pos.distanceToSquared(at) < r * r) q.notice(at, seconds * (0.8 + Math.random() * 0.4));
+  };
+  player.onStep = (e) => {
+    audio.footstep(e.surface, e.intensity, player.renderPos);
+    // Running on dry ground: a little dust kicked back from each foot.
+    if (!player.running || player.speed < 3) return;
+    const d = dustAt(player.renderPos.x, player.renderPos.z);
+    if (d.k <= 0) return;
+    forwardOf(bv);
+    bv2.copy(player.renderPos).addScaledVector(bv, -0.12);
+    dustFx.puff('step', bv2, d.k * THREE.MathUtils.clamp((player.speed - 2.5) / 3.3, 0.3, 1), d.color, bv.multiplyScalar(-1));
+  };
+  player.onLand = (e) => {
+    audio.footstep(e.surface, e.intensity, player.renderPos);
+    const drop = player.lastDrop;
+    const d = dustAt(player.renderPos.x, player.renderPos.z);
+    if (d.k > 0) dustFx.puff('land', player.renderPos, d.k * THREE.MathUtils.clamp(drop / 2, 0.3, 1), d.color);
+    if (drop > 1.2) {
+      // A real drop (off a wall, down a level; a hop on the flat comes down 0.8 m): the knees take it, the view
+      // jolts; a big one stops time a beat.
+      const k = THREE.MathUtils.clamp((drop - 1.2) / 2.6, 0, 1);
+      audio.bodyLand(0.45 + 0.55 * k, player.renderPos);
+      player.tpc.addShake({ intensity: 0.025 + 0.05 * k, duration: 0.3 + 0.25 * k, frequency: 10, decay: 2.2 });
+      noticed(bv.copy(player.renderPos).setY(player.renderPos.y + 1), 9);
+      if (drop > 3.2) timeFx.hitStop(0.09);
+    }
+  };
+  player.onJump = () => {
+    audio.cloth(0.45, player.renderPos);
+    audio.scuff(player.surface(), 0.3, player.renderPos, 0.07);
+  };
+  player.onBump = (k) => {
+    forwardOf(bv);
+    const at = bv2.copy(player.renderPos).addScaledVector(bv, 0.42);
+    at.y += 1.2;
+    // Ran into someone: they stagger and glare. Into a wall: a thump, a jolt and a breath of plaster dust.
+    let hitPerson = false;
+    for (const q of people) {
+      if (q.hidden || q.pos.distanceToSquared(player.renderPos) > 1.1 * 1.1) continue;
+      if ((q.pos.x - player.renderPos.x) * bv.x + (q.pos.z - player.renderPos.z) * bv.z < 0.2) continue;
+      q.hit(player.renderPos.x, player.renderPos.z, 0.3 + 0.5 * k);
+      hitPerson = true;
+      break;
+    }
+    audio.bump(k, 'rock', at);
+    player.tpc.addShake({ intensity: 0.012 + 0.03 * k, duration: 0.22 + 0.1 * k, frequency: 16, decay: 2 });
+    if (!hitPerson && k > 0.4 && wet < 0.2) dustFx.puff('bump', at, k, DUST_HARD, bv.multiplyScalar(-1));
+    noticed(at, 6, 1.2);
+  };
+  traversal.events = {
+    onStart: (p) => {
+      audio.cloth(p.kind === 'climb' ? 0.8 : 0.6, player.renderPos);
+      if (p.kind === 'climb' && p.height > 1.1) audio.breath(false, 0.75);
+    },
+    onPlant: (_p, at, k) => {
+      audio.handPlant('rock', k, at);
+      if (wet < 0.2) dustFx.puff('hand', at, 0.6 * k, DUST_HARD);
+    },
+    onScrape: (_p, at) => audio.scuff('rock', 0.7, at, 0.28),
+    onEnd: (p, at, impact) => {
+      const s = player.surface();
+      audio.footstep(s, 0.5 + impact * 0.5, at);
+      window.setTimeout(() => audio.footstep(s, 0.4 + impact * 0.4, player.renderPos), 90);
+      const d = dustAt(at.x, at.z);
+      if (d.k > 0 && p.kind === 'vault') dustFx.puff('land', at, d.k * impact * 0.8, d.color);
+      if (p.kind === 'vault' && p.top - p.to.y > 1.3) audio.bodyLand(impact, at);
+      noticed(bv.copy(at).setY(at.y + 1), 7, 1.3);
+    },
+  };
+  /** Each frame on foot: a skid when pulling up hard from a run (scuff, dust thrown forward), and the dust itself. */
+  let skidCool = 0;
+  const bodyFx = (dt: number) => {
+    dustFx.light = THREE.MathUtils.clamp(0.22 + Math.max(0, atmosphere.sunDir.y) * 2.2, 0.22, 1);
+    dustFx.update(dt, camera, renderer.domElement.height);
+    skidCool = Math.max(0, skidCool - dt);
+    if (mode !== 'foot' || !player.grounded || traversal.busy || dt <= 0 || skidCool > 0) return;
+    if (player.accelFwd < -10 && player.speed > 2.4) {
+      skidCool = 0.7;
+      const k = THREE.MathUtils.clamp((player.speed - 2) / 3.5, 0.3, 1);
+      audio.scuff(player.surface(), k, player.renderPos, 0.2 + 0.1 * k);
+      const d = dustAt(player.renderPos.x, player.renderPos.z);
+      if (d.k > 0) {
+        forwardOf(bv);
+        bv2.copy(player.renderPos).addScaledVector(bv, 0.25);
+        dustFx.puff('skid', bv2, d.k * k, d.color, bv);
+      }
+    }
+  };
   let fireworks = 0;
   const fireworkAt = new THREE.Vector3();
   const FIRE = ['#ff4a5a', '#ffd24a', '#38e1ff', '#7cff8a', '#ff7ae0', '#ffffff'].map((c) => new THREE.Color(c));
@@ -474,8 +673,7 @@ async function boot(): Promise<void> {
   };
 
   // ------------------------------------------------------------------ reward moments
-  /** Real seconds of frozen time left (a hit-stop on big moments) and the camera punch (0..1). */
-  let freeze = 0;
+  /** The camera punch (0..1); big moments also hold time still a moment (timeFx.hitStop). */
   /** Tests only (window.__campus.timeScale): slows the whole game to look at a moment frame by frame. */
   let testTimeScale = 1;
   let punch = 0;
@@ -498,7 +696,7 @@ async function boot(): Promise<void> {
       sparks.emit(at, sv, i % 3 === 0 ? CYAN : i % 3 === 1 ? GOLD : WHITE, 0.45 + Math.random() * 0.4, 6);
     }
     if (kind === 'big') {
-      freeze = Math.max(freeze, 0.07);
+      timeFx.hitStop(0.07);
       punch = 1;
     } else if (kind === 'medium') punch = Math.max(punch, 0.5);
     if (coins > 0) {
@@ -762,6 +960,8 @@ async function boot(): Promise<void> {
     viewStill = view.angleTo(lastView) > 0.03 ? 0 : viewStill + dt;
     lastView.copy(view);
     if (state !== 'play' || player.aim > 0.3 || player.faceYaw !== null) return (glance = null);
+    // In a story scene, the player looks where the scene says (whoever is talking).
+    if (scenes.playing) return sceneLook;
     const at = missions.lookPoint(headAt);
     if (at) return at;
     const p = player.renderPos;
@@ -926,6 +1126,9 @@ async function boot(): Promise<void> {
     beats: (d) => beatsFor(d),
     clues: clueBook ?? undefined,
     board: () => openBoardView(),
+    storyScene: (id) => scenes.play(id, camera),
+    prestage: (id) => scenes.prestage(id),
+    title: (d, index) => missionTitle(d, index),
     doorCut: (door, p) => {
       if (!door) {
         doorCut.set(0, 0, 0, 0, null);
@@ -1022,7 +1225,7 @@ async function boot(): Promise<void> {
         const l = Math.hypot(dx, dz) || 1;
         player.push((dx / l) * 4.5, (dz / l) * 4.5);
       }
-      freeze = Math.max(freeze, 0.06);
+      timeFx.hitStop(0.06);
       shakeAmp = 0.7;
       shakeLen = shakeT = 0.35;
     },
@@ -1087,7 +1290,7 @@ async function boot(): Promise<void> {
   // People's straight moves (running from gunfire, jumping clear, a fall's slide) stop short of walls, fences and
   // trees: a ray at waist height (the terrain left out; posts too, by the probe group).
   const personRay = new physics.R.Ray({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 });
-  const personFilter = groups(PROBE, GROUP.STATIC);
+  const personFilter = groups(PROBE, GROUP.STATIC | GROUP.WALKWAY);
   Person.probe = (x, y, z, dx, dz, max) => {
     personRay.origin = { x, y: y + 0.9, z };
     personRay.dir = { x: dx, y: 0, z: dz };
@@ -1306,7 +1509,7 @@ async function boot(): Promise<void> {
       }
     },
     impact: (f, s) => {
-      freeze = Math.max(freeze, f);
+      timeFx.hitStop(f);
       shakeAmp = Math.max(shakeT > 0 ? shakeAmp : 0, s * 0.55);
       shakeLen = shakeT = 0.22;
       if (s >= 0.5) punch = Math.max(punch, 0.35);
@@ -1639,7 +1842,7 @@ async function boot(): Promise<void> {
       staticEl.classList.add('on');
       window.setTimeout(() => staticEl.classList.remove('on'), (e.over ?? 3) * 1000);
     },
-    silence: () => undefined,
+    silence: (e) => storyMusic?.silence(e.over ?? 3),
     dronesBlue: () => droneEyes.turnBlue(),
     bike: (e) => {
       if (e.arg === 'skid') {
@@ -1702,6 +1905,8 @@ async function boot(): Promise<void> {
     tarp: (e) => (e.arg === 'on' ? tarp.cover(kart.position, kart.heading) : tarp.pull()),
     headlights: (e) => kart.vehicle.setLights(!!e.value),
     gate: (e) => {
+      // Story 2's climax (C9): MITRA's motif plays in full as the gate shuts on Sumit.
+      if ((e.value ?? 0) < 0.5 && cutscenes.currentId === 'C9') storyMusic?.motif();
       gateTo = e.value ?? 0;
       gateRate = e.over ? Math.abs(gateTo - gateOpen) / e.over : Infinity;
     },
@@ -1807,6 +2012,156 @@ async function boot(): Promise<void> {
     baseFov: () => settings.fov,
   }, uiRoot);
 
+  // ------------------------------------------------------------------ story scenes
+  // Conversations in real rooms with the people in them acting (scenes.ts; story 2's SCENES). The practical light for a
+  // dark room (a lamp, a torch) is the explosions' point light, lent out: always in the scene, so lighting it compiles
+  // no shaders, and one light on the campus instead of two.
+  const sceneUi = new SceneUi(uiRoot);
+  /** ?voicetest=new | old: the voice test's conversation (story 2), to listen to the voices side by side. */
+  const VOICE_TEST = STORY_VERSION === 2 ? (/^(new|old)$/.exec(new URLSearchParams(location.search).get('voicetest') ?? '')?.[0] ?? null) : null;
+  let voiceTestDone = false;
+  const passedEl = document.createElement('div');
+  passedEl.className = 'cq-passed';
+  uiRoot.append(passedEl);
+  let sceneLook: THREE.Vector3 | null = null;
+  const scenePosts = new Set<number>();
+  const sceneSight = groups(0xffff, GROUP.STATIC);
+  const sceneDir = new THREE.Vector3();
+  const LIGHTS = { lamp: [0xffd9a0, 11], torch: [0xfff1dc, 9], screen: [0x9fdcff, 5], warm: [0xffb46e, 9] } as const;
+  /** An outdoor scene's marks: its place, and its spots round it (metres to its right and ahead, facing in degrees). */
+  const outdoorMarks = (def: SceneDef): Map<string, StageMark> | null => {
+    if (!def.at) return null;
+    const s = missions.resolve(def.at, 'scene');
+    const f = s.facing;
+    const out = new Map<string, StageMark>();
+    const put = (name: string, r: number, a: number, deg: number, h = 0) => {
+      const x = s.x - Math.cos(f) * r + Math.sin(f) * a;
+      const z = s.z + Math.sin(f) * r + Math.cos(f) * a;
+      out.set(name, { x, y: ground.heightAt(x, z) + h, z, facing: f + (deg * Math.PI) / 180 });
+    };
+    put('centre', 0, 0, 0);
+    for (const [name, [r, a, deg, h]] of Object.entries(def.spots ?? {})) put(name, r, a, deg, h ?? 0);
+    return out;
+  };
+  /** Who goes back to their post after a scene. */
+  const sceneHome = (def: SceneDef) => [...(def.after === 'home' ? def.cast.map((c) => c.id) : []), ...(def.leave ?? [])];
+  const scenes = new ScenePlayer({ ...SCENES, ...TEST_SCENES }, {
+    marks: (def) => (def.room ? world.interiors.marks(def.room.building, def.room.room, def.room.floor ?? 0, def.room.near) : outdoorMarks(def)),
+    ensureRoom: (def) => {
+      if (def.room) world.interiors.ensureBuilding(def.room.building, def.room.room, def.room.floor ?? 0, def.room.near);
+    },
+    inside: (def, p) => def.room
+      ? world.interiors.inRoom(def.room.building, def.room.room, p.x, p.y - 1.2, p.z, def.room.floor ?? 0, 0.22, def.room.near)
+      : p.y > ground.heightAt(p.x, p.z) + 0.6 && !DATA.buildings.some((b) => pointInPoly(p.x, p.z, b.pts)),
+    clear: (a, b) => {
+      sceneDir.copy(b).sub(a);
+      const len = sceneDir.length();
+      if (len < 0.05) return true;
+      missions.postHandles(scenePosts);
+      return !physics.world.castRay(new physics.R.Ray(a, sceneDir.divideScalar(len)), len, true, undefined, sceneSight, undefined, undefined, (c) => !scenePosts.has(c.handle));
+    },
+    person: (id) => missions.actor(id),
+    place: (id, m, sit) => missions.stageNpc(id, m.x, m.z, m.facing, sit ? m : null),
+    walk: (id, m, sit, speed) => missions.walkNpc(id, m.x, m.z, speed).then(() => missions.stageNpc(id, m.x, m.z, m.facing, sit ? m : null)),
+    player: {
+      pos: () => (mode === 'kart' ? kart.position : player.renderPos),
+      place: (m) => {
+        if (mode === 'kart') exitKart();
+        // The player faces (-sin, -cos) of their yaw: half a turn from a mark's facing.
+        player.teleport(m.x, m.y + 0.05, m.z, m.facing + Math.PI);
+      },
+      look: (at) => (sceneLook = at),
+    },
+    say: (who, kind, text, overlap) => {
+      // Story 2: the music cuts out on Sumit's "You were supposed to be simple." (BUILD_PLAN.md, SOUND DIRECTION).
+      if (storyMusic && text === V2_TEXT.m9.sumitEnd[0]) storyMusic.cut(9);
+      // Cutting in: the line before plays on under this one.
+      if (overlap) voices.hush();
+      else hushVoices();
+      return clips?.say(who, kind, text, { overlap }) ?? null;
+    },
+    prepare: (lines) => {
+      if (!clips) return;
+      for (const l of lines) clips.prepare(l.who, [l.text]);
+    },
+    level: () => clips?.level() ?? 0,
+    speak: (who, kind, text) => void voices.speak(who, VOICES[who]?.name ?? NPCS.find((n) => n.id === who)?.name ?? who, kind, text),
+    hush: hushVoices,
+    fill: (t) => ui.dialogue.fill(t),
+    subtitle: (who, text) => subs.show(who, text),
+    caption: (t) => sceneUi.caption(t),
+    letterbox: (on) => cinema.setBars(on),
+    begin: () => touch?.setVisible(false),
+    end: () => {
+      touch?.setVisible(state === 'play');
+      const def = scenes.lastDef;
+      if (def) for (const id of sceneHome(def)) missions.homeNpc(id);
+      // The gameplay camera behind the player again (the scene's last view blends into it).
+      player.tpc.reset();
+      if (state === 'play' && !ui.modal) lockOrPrompt();
+    },
+    event: (name, value, arg, over) => {
+      const run = cutEvents[name];
+      if (run) run({ at: 0, do: name, value, arg, over }, null);
+      else console.warn(`Campus Quest: unknown scene event "${name}"`);
+    },
+    sound: (n) => audio.play(n),
+    clue: (id) => clueBook?.find(id, 'gold'),
+    lookCloser: (p, onFound) => {
+      lookAt = { pos: p.pos, found: onFound };
+      lookEl.classList.add('on');
+      return () => {
+        lookAt = null;
+        lookEl.classList.remove('on');
+      };
+    },
+    read: (title, lines) => {
+      audio.play('paper');
+      return ui.dialog(title, 'document', lines);
+    },
+    board: () => openBoardView(),
+    inspect: (prompt, options) => sceneUi.inspect(prompt, options, V2_TEXT.sc.menuDone),
+    light: (kind, at) => {
+      const l = explosions.light;
+      const [color, power] = LIGHTS[kind];
+      const keep = { color: l.color.getHex(), distance: l.distance };
+      explosions.held = true;
+      l.color.setHex(color);
+      l.distance = 9;
+      l.position.copy(at);
+      l.intensity = power;
+      return () => {
+        l.intensity = 0;
+        l.color.setHex(keep.color);
+        l.distance = keep.distance;
+        explosions.held = false;
+      };
+    },
+    introduce: (id) => introduce(id, null, true),
+    baseFov: () => settings.fov,
+  }, uiRoot);
+  // The story rooms' doors open for the player and for whoever a scene is moving.
+  const doorOpeners: { x: number; z: number }[] = [];
+  world.interiors.openers = () => {
+    doorOpeners.length = 0;
+    doorOpeners.push(player.renderPos);
+    for (const p of missions.people) if (!p.hidden && p.vel.lengthSq() > 0.01) doorOpeners.push(p.pos);
+    return doorOpeners;
+  };
+  world.interiors.onDoor = (open, x, y, z) => audio.play(open ? 'doorOpen' : 'doorClose', new THREE.Vector3(x, y, z));
+
+  /** A mission's title card after its briefing: the mission, its time and its line, over a slow push on the player. */
+  const missionTitle = async (d: MissionDef, index: number): Promise<void> => {
+    const head = new THREE.Vector3(player.renderPos.x, player.renderPos.y + 1.5, player.renderPos.z);
+    const from = camera.position.clone();
+    const to = from.clone().lerp(head, 0.12);
+    audio.play('sting');
+    document.body.classList.add('cq-cinematic');
+    const label = V2_TEXT.sc.titleKicker.replace('{n}', String(index + 1));
+    await cinema.play([{ from, to, look: head, lookTo: head, dur: 3.4, fov: settings.fov - 3 }], { kicker: escHtml(d.clock ? `${label} · ${d.clock}` : label), title: escHtml(d.title), sub: escHtml(d.brief) }, settings.fov);
+    document.body.classList.remove('cq-cinematic');
+  };
+
   const totalStars = () => `${starsTotal(profile)} / ${MISSIONS.length * 3}`;
 
   const afterMission = async (r: MissionResult) => {
@@ -1853,6 +2208,15 @@ async function boot(): Promise<void> {
     announceBadges();
     saveProfile(profile);
     const next = nextIndex >= 0 && !last ? MISSIONS[nextIndex] : null;
+    // Story 2: "Mission passed" over the victory orbit before the results (the outro scene has already played).
+    if (STORY_VERSION === 2 && !r.replay) {
+      passedEl.innerHTML = `<b>${escHtml(V2_TEXT.sc.passed)}</b><span>${escHtml(r.mission.title)} · ${'★'.repeat(r.stars)}${'☆'.repeat(Math.max(0, 3 - r.stars))}</span>`;
+      passedEl.classList.remove('on');
+      void passedEl.offsetWidth;
+      passedEl.classList.add('on');
+      audio.play('chord');
+      await new Promise((res) => window.setTimeout(res, 2600));
+    }
     const choice = await ui.missionComplete({
       title: r.mission.title, number: r.index + 1, stars: r.stars, prevStars: r.prevStars, seconds: r.seconds, par: r.mission.par,
       heartsLeft: r.heartsLeft, coins: r.coins, xp: r.xp,
@@ -1987,10 +2351,13 @@ async function boot(): Promise<void> {
     touch?.enterImmersive();
     play();
     await playDayTransitions(index, replay);
+    // A mission that opens with a scene: the player goes there themselves (a briefing in its room), or the scene
+    // puts them where the story starts (the prologue). No jump to the objective.
+    const walkIn = MISSIONS[index]?.steps.slice(step).find((s) => s.kind !== 'cutscene' && s.kind !== 'radio')?.kind === 'scene';
     await missions.begin(index, step, replay);
     const t = missions.targets(kart.position).main;
     // Stealth steps: start outside the drones' patrol, not in it.
-    if (t) placeNear(t.x, t.z, missions.stepDef?.kind === 'stealth' ? 30 : 9);
+    if (t && !walkIn) placeNear(t.x, t.z, missions.stepDef?.kind === 'stealth' ? 30 : 9);
   };
 
   const newStory = async () => {
@@ -2055,6 +2422,9 @@ async function boot(): Promise<void> {
     player.baseFov = s.fov;
     previewSettings(s);
     input.gamepad.lookScale = s.padLook;
+    player.tpc.shakeScale = s.cameraShake ?? 1;
+    timeFx.enabled = s.slowMotion ?? true;
+    if (!timeFx.enabled) timeFx.clear();
     const scale = s.graphics.renderScale ?? PRESETS[s.quality].pixelRatio;
     if (scale !== preset.pixelRatio && !forced) {
       preset.pixelRatio = scale;
@@ -2066,6 +2436,7 @@ async function boot(): Promise<void> {
   const previewSettings = (s: Settings) => {
     audio.setVolume(s.masterVolume);
     audio.setMix(s.sfxVolume, s.ambienceVolume);
+    audio.setMusic(s.musicVolume);
     audio.setVehicleLevel(0.55 * s.vehicleVolume);
     menuLevels(s);
     previewBright = s === settings ? null : s.brightness;
@@ -2275,14 +2646,21 @@ async function boot(): Promise<void> {
       onSettings: () => openSettings(back('settings')),
       onControls: () => openControls(back('controls')),
       onCredits: () => creditsScreen(ui, sfx, back('credits')),
+      // The desktop app closes; in a browser, back to the Sumix Games home.
+      exitSub: desktop ? 'Close the game' : undefined,
       onExit: async () => {
-        const ok = await confirmBox(ui, sfx, { title: 'Exit Campus Quest?', body: 'Your progress is saved. You go back to the Sumix Games home screen.', confirm: 'Exit' });
-        if (ok === true) location.assign('./');
+        const ok = desktop
+          ? await confirmBox(ui, sfx, { title: 'Quit Campus Quest?', body: 'Your progress is saved.', confirm: 'Quit' })
+          : await confirmBox(ui, sfx, { title: 'Exit Campus Quest?', body: 'Your progress is saved. You go back to the Sumix Games home screen.', confirm: 'Exit' });
+        if (ok !== true) return;
+        if (desktop) desktop.quit();
+        else location.assign('./');
       },
       player: HAS_CLUES
         ? { line: `${profile.name || 'Student'}${profile.roll ? ` · ${profile.roll}` : ''}`, onEdit: () => void askName(false).then(() => showMainMenu()) }
         : null,
-      stories: DEMO_MODE ? null : STORY_CHOICES.map((c) => ({
+      // No picker in the demo, nor in a one-story build (the Windows release plays story 2 only).
+      stories: DEMO_MODE || STORY_LOCK ? null : STORY_CHOICES.map((c) => ({
         v: c.v, name: c.name, on: c.v === STORY_VERSION,
         pick: async () => {
           const ok = await confirmBox(ui, sfx, { title: `Play ${c.name}?`, body: 'The game restarts into that story. Each story keeps its own progress; coins, upgrades and paint are shared.', confirm: 'Switch story' });
@@ -2516,11 +2894,16 @@ async function boot(): Promise<void> {
     let ok = true;
     // Mini-games are optional: every one can be skipped (decision 44).
     if (d.game !== 'garage') offerSkip(V2_TEXT.easy.skipMini);
-    if (d.game === 'garage') await new Promise<void>((res) => openGarage(res));
-    else if (d.game === 'hack') ok = await runPuzzle(ui, { type: 'simon', title: d.title, clue: d.clue, length: 5 }, '');
-    else {
-      const game = miniFor(d);
-      if (game) ok = (await runMini(ui, d.title, d.clue, '', game)).ok;
+    miniOn = true;
+    try {
+      if (d.game === 'garage') await new Promise<void>((res) => openGarage(res));
+      else if (d.game === 'hack') ok = await runPuzzle(ui, { type: 'simon', title: d.title, clue: d.clue, length: 5 }, '');
+      else {
+        const game = miniFor(d);
+        if (game) ok = (await runMini(ui, d.title, d.clue, '', game)).ok;
+      }
+    } finally {
+      miniOn = false;
     }
     // Coins for the first win of each game, and for each day's Bug Hunt.
     const firstWin = ok && (profile.played[d.id] ?? 0) < 2 && d.game !== 'bughunt';
@@ -2563,7 +2946,7 @@ async function boot(): Promise<void> {
    * step with no clock and nothing chasing: driving, chasing, sneaking and timed steps keep the player.
    */
   const sideOk = (): boolean => {
-    if (race.active || cutscenes.playing || ui.modal) return false;
+    if (race.active || cutscenes.playing || scenes.playing || ui.modal) return false;
     if (!missions.def || missions.isSide) return true;
     // Fest day is one emergency after another: its missions never wait for a challenge.
     if ((chapterOf(missions.def.id)?.day ?? 0) >= 7) return false;
@@ -2658,15 +3041,19 @@ async function boot(): Promise<void> {
   // ------------------------------------------------------------------ campus screens (story 2)
   /** A cutscene can switch the screens before the story does (C3). */
   let screensForced: 'intruder' | 'reopened' | 'hero' | 'off' | null = null;
+  // Each beside its building's door, not in front of it (the Administration Block's stood on its steps, across the
+  // doorway), the cafeteria's past the end of its shelter (it stood in front of the CAFETERIA sign); then moved along
+  // its line where anything is in its way (the Power House's was in a tree).
   const screens = STORY_VERSION === 2
     ? new CampusScreens(([
         { building: 'Research and Innovation Centre (RIC)', beside: -6 },
-        { point: 'Administration Block' },
-        { point: 'Cafeteria', outside: 'wall', beside: -4 },
+        { point: 'Administration Block', beside: -5.5 },
+        { point: 'Cafeteria', outside: 'wall', beside: -7.6 },
         { building: 'Power House', beside: -5 },
       ] as Where[]).map((w) => {
         const s = missions.resolve(w, 'screen');
-        return { x: s.x, y: ground.heightAt(s.x, s.z), z: s.z, facing: s.facing };
+        const [x, z] = world.boardSpot(s.x, s.z, s.facing, 2.6) ?? [s.x, s.z];
+        return { x, y: ground.heightAt(x, z), z, facing: s.facing };
       }))
     : null;
   if (screens) scene.add(screens.group);
@@ -2680,9 +3067,9 @@ async function boot(): Promise<void> {
   };
 
   const openPause = () => {
-    if (state !== 'play' || ui.modal || cutscenes.playing) return;
+    if (state !== 'play' || ui.modal || cutscenes.playing || scenes.playing) return;
     state = 'pause';
-    voices.hush();
+    hushVoices();
     // P (or a pad's Menu button) pauses with the mouse still captured: let it go, so the menu can be
     // clicked (Esc releases it by itself, and is how this menu resumes).
     input.exitPointerLock();
@@ -2792,7 +3179,7 @@ async function boot(): Promise<void> {
   updateScreens();
   {
     const warm = new THREE.Group();
-    const kinds: ItemModel[] = ['book', 'cube', 'breaker', 'usb', 'toolbox', 'gnss', 'torch', 'sandbag', 'evidence', 'module', 'part', 'panel', 'relay'];
+    const kinds: ItemModel[] = ['book', 'cube', 'breaker', 'usb', 'toolbox', 'gnss', 'torch', 'sandbag', 'evidence', 'module', 'part', 'panel', 'relay', 'fuse'];
     warm.add(...(await Promise.all(kinds.map((k) => itemModel(k)))), coinModel(), shardModel());
     const drone = new Drone(3);
     warm.add(drone.obj, drone.light, new CheckRing(0, 0, 0, 0).obj);
@@ -2903,12 +3290,12 @@ async function boot(): Promise<void> {
           saveProfile(profile);
         },
         weather: (w) => (debugWeather = w === 'auto' ? null : w),
-        sky: (s) => setSky(s === 'auto' ? SKIES[missions.def?.sky ?? 'dusk'] : SKIES[s], true),
+        sky: (s) => setSky(s === 'auto' ? SKIES[missions.def?.sky ?? 'dusk'] : (s as string) === 'afternoon' ? AFTERNOON : SKIES[s] ?? AFTERNOON, true),
         skipCutscene: () => cutscenes.skip(),
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, missionCount: MISSIONS.length, tscale, wheel, guns, grenades, cover, explosions, explode, get kartDamage() { return kartDamage; }, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, rover, dressing, get campaign() { return profile.campaign; }, syncCampaign: () => syncCampaign(profile), startMission: (i: number, s = 0, r = false) => startMission(i, s, r), continueStory: () => continueStory(), festLife, festBoard, festCrowd, get power() { return powerTo; }, sideOk: () => sideOk(), startSide: (i: number) => startSide(i), leaveSide: () => leaveSide(), openFestMenu: () => openFestMenu(play), tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, storyLock: STORY_LOCK, missionCount: MISSIONS.length, tscale, wheel, guns, grenades, cover, explosions, explode, get kartDamage() { return kartDamage; }, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, scenes, rover, dressing, get campaign() { return profile.campaign; }, syncCampaign: () => syncCampaign(profile), startMission: (i: number, s = 0, r = false) => startMission(i, s, r), continueStory: () => continueStory(), festLife, festBoard, festCrowd, voices, clips, get power() { return powerTo; }, sideOk: () => sideOk(), startSide: (i: number) => startSide(i), leaveSide: () => leaveSide(), openFestMenu: () => openFestMenu(play), tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, storyMusic, raceMusic, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, get landscape() { return landscape; }, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
 
   let last = performance.now();
   let acc = 0;
@@ -3073,10 +3460,8 @@ async function boot(): Promise<void> {
     } else adapt(now - last, now);
     const rdt = THREE.MathUtils.clamp((now - last) / 1000, 0, 0.1);
     last = now;
-    // Slow motion for big moments (eases back in over its last part); a hit-stop freezes time briefly.
-    slow = Math.max(0, slow - rdt);
-    freeze = Math.max(0, freeze - rdt);
-    const dt = freeze > 0 ? 0 : rdt * (slow > 0 ? THREE.MathUtils.lerp(1, 0.3, Math.min(1, slow / 0.25)) : 1) * cutscenes.timeScale * race.timeScale * (wheel.open ? 0.25 : 1) * testTimeScale;
+    // Slow motion for big moments (eases in and back out); a hit-stop holds time still briefly.
+    const dt = rdt * timeFx.step(rdt) * cutscenes.timeScale * race.timeScale * (wheel.open ? 0.25 : 1) * testTimeScale;
     // Racing while a race is on (it seats the player in a kart); back on foot when it ends (it puts them beside the finish).
     if (race.active && race.playerKart) mode = 'race';
     else if (mode === 'race') mode = 'foot';
@@ -3085,7 +3470,7 @@ async function boot(): Promise<void> {
     if (wasModal && !ui.modal) input.endFrame();
     if (cinema.playingShots && state === 'play' && (input.pressed('interact') || input.pressed('jump'))) cinema.skip();
     // A cutscene locks input: nothing below reads the controls while one plays.
-    const playing = state === 'play' && !ui.modal && !cinema.playingShots && !cutscenes.playing;
+    const playing = state === 'play' && !ui.modal && !cinema.playingShots && !cutscenes.playing && !scenes.playing;
     if (ui.modal && !wasModal && state === 'play') input.exitPointerLock();
     if (!ui.modal && wasModal && state === 'play') lockOrPrompt();
     wasModal = ui.modal;
@@ -3249,6 +3634,7 @@ async function boot(): Promise<void> {
     grenades.updateHud(playing && mode === 'foot');
     explosions.update(adt, camera);
     blood.update(adt);
+    bodyFx(adt);
 
     if (state !== 'title' && titleDip.style.opacity !== '0') titleDip.style.opacity = '0';
     if (state === 'title') {
@@ -3271,6 +3657,13 @@ async function boot(): Promise<void> {
     // Cinematic cameras (intros, conversations, victory orbit) take over when running.
     cinema.update(rdt, camera);
     cutscenes.update(rdt, camera);
+    scenes.update(rdt, camera);
+    // The voice test (?voicetest=new or old): once the game is in play, its conversation plays (again on each reload).
+    if (VOICE_TEST && state === 'play' && !voiceTestDone && !scenes.playing && !cutscenes.playing && !ui.modal && !cinema.playingShots) {
+      voiceTestDone = true;
+      missions.stop();
+      void scenes.play(`test-voices-${VOICE_TEST}`, camera);
+    }
     // The main gate's leaves swing toward where a cutscene (or the story) wants them.
     if (gateOpen !== gateTo) {
       const step = rdt * gateRate;
@@ -3278,7 +3671,7 @@ async function boot(): Promise<void> {
       world.gate.setOpen(gateOpen);
     }
     debug?.frame(now);
-    document.body.classList.toggle('cq-cinematic', cinema.active || cutscenes.playing);
+    document.body.classList.toggle('cq-cinematic', cinema.active || cutscenes.playing || scenes.playing);
     tarp.update(rdt);
     mud.update(rdt);
     bike.update(dt, camera);
@@ -3399,7 +3792,8 @@ async function boot(): Promise<void> {
       const want = m >= 16 * 60 && m < 22 * 60 ? 1 : 0;
       evening += THREE.MathUtils.clamp(want - evening, -rdt / 3, rdt / 3);
     }
-    world.setLights(state === 'title' ? 0 : powerShown, Math.max(dark, glowMin), evening);
+    // A story scene indoors with the power on: the rooms' lamps are on (people are in that room, whatever the hour).
+    world.setLights(state === 'title' ? 0 : powerShown, Math.max(dark, glowMin), scenes.playing && scenes.get(scenes.currentId ?? '')?.room ? 1 : evening);
     // Sound follows the same night: birds by day, crickets, frogs and dogs after dark.
     audio.dusk = dark;
     audio.wet = wet;
@@ -3556,9 +3950,30 @@ async function boot(): Promise<void> {
     }
     const ph = kart.vehicle.phys;
     // Messages, puzzles and cutscenes: the engine and the background noise step back.
-    audio.duck(!!ui.modal || cutscenes.playing);
+    audio.duck(!!ui.modal || cutscenes.playing || scenes.playing);
     // The rivals' engines while a race is on (they fade out after it).
     sound.updateRivals(race.rivalSounds(camera.position), rdt);
+    raceMusic.update(race.active ? race.mood() : null, rdt);
+    if (storyMusic) {
+      // What story 2 is doing, for its score: the act, the step, drones close by, a chase, lines and cutscenes.
+      const sd = missions.stepDef;
+      let near = Infinity;
+      for (const d of missions.meleeDrones(nearDrones)) near = Math.min(near, d.obj.position.distanceTo(player.renderPos));
+      storyMusic.update({
+        playing: state === 'play',
+        mission: missions.def && !missions.isSide ? missions.index : -1,
+        waiting: !missions.def && !!missions.roamGoal,
+        step: sd?.kind ?? null,
+        chase: !!sd && (sd.kind === 'chase' || (sd.kind === 'drive' && !!sd.pursuer)),
+        drone: near,
+        alarm: missions.alarm,
+        cutscene: cutscenes.playing ? cutscenes.currentId : scenes.playing ? 'scene' : null,
+        talking: (ui.modal && !miniOn) || subs.showing,
+        interlude: miniOn,
+        minutes: missions.def ? profile.minutes : null,
+        yield: race.active,
+      }, rdt);
+    }
     // One engine voice: Kalki's, or the player's race buggy while racing (the same engine).
     const rk = mode === 'race' ? race.playerKart : null;
     if (rk) {
@@ -3577,6 +3992,11 @@ async function boot(): Promise<void> {
     }
     world.update(time, camera);
     atmosphere.update(dt, focus(), camera);
+    // A cloud's shadow over the player dims the campus's sun (the landscape draws the shadows on the hills).
+    if (landscape) {
+      const f = focus();
+      atmosphere.setCloudLight(landscape.sunThroughClouds(f.x, f.y, f.z, atmosphere.sunDir, rdt));
+    }
     windUniforms.uTime.value = time + titleT;
     windUniforms.uGust.value = 0.45 + 0.35 * Math.sin(time * 0.21) * Math.sin(time * 0.077 + 1.3);
     windUniforms.uSunTrans.value.copy(atmosphere.sun.color).multiplyScalar(atmosphere.sun.intensity * 0.4);
@@ -3602,6 +4022,15 @@ async function boot(): Promise<void> {
       garageStage.exposure = previewBright ?? settings.brightness;
       garageStage.update(rdt);
       garageStage.render();
+    } else if (landscape) {
+      // The campus in the near part of the depth buffer, the landscape and sky behind it (see himalaya.ts).
+      landscape.update(camera, rdt, atmosphere.state.fogDensity, atmosphere.state.cover, atmosphere.state.sunIntensity * atmosphere.sunHandover, atmosphere.state.envIntensity);
+      landscape.split.begin();
+      try {
+        renderer.render(scene, camera);
+      } finally {
+        landscape.split.end();
+      }
     } else renderer.render(scene, camera);
     if (shakeT > 0 || shakeOff.x !== 0) {
       camera.position.sub(shakeOff);

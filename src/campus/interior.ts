@@ -27,6 +27,7 @@ import { DATA, glowSeed, pointInPoly, polyArea, type BuildingData, type Pt } fro
 import type { CampusGround } from './ground.ts';
 import { Batch, CEILING_TILE, FLOOR_REPEAT, allInteriorMaterials, litIndoors, palette, seeded, type Kit, type Mat, type Room, type Side } from './interiors/kit.ts';
 import { furnishRoom, selfLit } from './interiors/furnish.ts';
+import { storyMaterial } from './interiors/storyTex.ts';
 import { PROP_FRONT, PropSet, hasProp, placeAt, type PropPlacement } from './propModels.ts';
 import type { Layout, Program, RoomSpec } from './interiors/program.ts';
 
@@ -54,6 +55,53 @@ const DOOR_CLEAR = 1.0;
 
 type Collider = ReturnType<PhysicsWorld['addBox']>;
 
+// ==================================================================== story rooms
+
+/**
+ * A room a story furnishes its own way (interiors/sets.ts): the building's name as the plan has it (its mapped name,
+ * or its program's display name for an unnamed one), the room's generated name and floor, the template (`kind`, `sub`)
+ * and the name on its door sign. Story rooms also get door leaves that swing open for whoever walks up to them.
+ */
+export interface RoomSet { building: string; room: string; floor?: number; kind: string; sub?: string; label?: string; near?: [number, number] }
+
+let ROOM_SETS: RoomSet[] = [];
+
+/** The story's rooms (main sets them before any contents are built; an empty list for stories without any). */
+export function setRoomSets(list: RoomSet[]): void {
+  ROOM_SETS = list;
+}
+
+/**
+ * The story's set for a room (by its building's and its own name and floor; `near`, when the set gives one, picks
+ * between rooms of the same names: several unnamed hostels are each "Boys Hostel" with a "Common Room").
+ */
+const setFor = (building: string, room: string, floor: number, x: number, z: number): RoomSet | undefined =>
+  ROOM_SETS.find((s) => s.building === building && s.room === room && (s.floor ?? 0) === floor && (!s.near || Math.hypot(s.near[0] - x, s.near[1] - z) < 4));
+
+/** The room of that name and floor in a plan (the one within 4 m of `near` when given). */
+function roomOf(p: InteriorPlan, name: string, floor: number, near?: [number, number]): PRoom | undefined {
+  return p.rooms.find((q) => q.spec.name === name && q.floor === floor && (!near || Math.hypot(roomMid(p, q)[0] - near[0], roomMid(p, q)[1] - near[1]) < 4));
+}
+
+/** A room's middle in world coordinates (what `near` is measured to). */
+function roomMid(p: { F: { w: (u: number, v: number) => [number, number] } }, r: { rect: Rect }): [number, number] {
+  return p.F.w((r.rect.u0 + r.rect.u1) / 2, (r.rect.v0 + r.rect.v1) / 2);
+}
+
+/** A named spot in a story room (Kit.mark): world position (y on the floor, plus the mark's own height) and facing. */
+export interface StageMark { x: number; y: number; z: number; facing: number }
+
+/** Marks by room ("building|room|floor"), kept when a building's contents are dropped (they come back the same). */
+const MARKS = new Map<string, Map<string, StageMark>>();
+const roomKey = (building: string, room: string, floor: number, x: number, z: number) => `${building}|${room}|${floor}|${Math.round(x)},${Math.round(z)}`;
+
+/** One door leaf of a story room: a pivot at its hinge, its angle easing toward open or shut. */
+interface Leaf { pivot: THREE.Object3D; base: number; x: number; z: number; y: number; nx: number; nz: number; ang: number; want: number; sgn: number }
+
+const POSTER_GEO = new THREE.PlaneGeometry(1, 1);
+/** The palette's materials by name (furnishers' boxes are checked against it). */
+const PALETTE_KEYS: Record<string, unknown> = new Proxy({}, { has: (_t, k) => typeof k === 'string' && k in palette() });
+
 export interface RoofInfo {
   pitched: boolean;
   gable?: boolean;
@@ -74,9 +122,20 @@ export interface PlanOpts {
   upperDoors?: { x: number; z: number; floor: number; w?: number }[];
   /** Where the main door really is (world x, z): the possible doorway nearest it wins. */
   door?: Pt;
+  /** How high the ground floor stands over the building's platform (m; default 0.45). */
+  plinth?: number;
 }
 
-export interface DoorSpot { x: number; z: number; y: number; facing: number; doorX: number; doorZ: number }
+export interface DoorSpot {
+  x: number;
+  z: number;
+  y: number;
+  facing: number;
+  doorX: number;
+  doorZ: number;
+  /** A room's own street door (the cafeteria's): its signboard text. */
+  label?: string;
+}
 
 export interface EnterableBuild {
   floor: number;
@@ -85,7 +144,12 @@ export interface EnterableBuild {
   entrance: DoorSpot;
   /** Other outside doors (a long corridor's far end). */
   extra: DoorSpot[];
+  /** Every opening in the outside walls as built, ends on the wall line (world x, z) and height band: for dressing a facade round them. */
+  openings: { windows: WallOpening[]; doors: WallOpening[]; storeyH: number };
 }
+
+/** An opening in an outside wall: its two ends on the wall line (world x, z), its sill and head (world y). */
+export interface WallOpening { a: Pt; b: Pt; y0: number; y1: number }
 
 interface Frame {
   w: (u: number, v: number) => [number, number];
@@ -111,7 +175,7 @@ interface PRoom {
 interface IDoor { floor: number; axis: 'u' | 'v'; line: number; a: number; b: number; room: number; other: number }
 
 /** A doorway in the outside wall: on the ground floor (front and back doors) or onto a bridge (`floor` > 0). */
-interface XDoor { edge: number; t: number; w: number; h: number; lu: number; lv: number; probe: [number, number]; floor: number }
+interface XDoor { edge: number; t: number; w: number; h: number; lu: number; lv: number; probe: [number, number]; floor: number; label?: string }
 
 export interface InteriorPlan {
   b: BuildingData;
@@ -230,7 +294,7 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
     const op = o ? ground.padLevel(o) : undefined;
     if (op !== undefined) pad = Math.max(pad, op);
   }
-  const F0 = pad + 0.45;
+  const F0 = pad + (o.plinth ?? 0.45);
   const top = F0 + levels * H;
   const y0 = Math.min(gmin, pad) - 0.6;
 
@@ -341,6 +405,8 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
   // ---------------------------------------------------------------- rooms named by mapped points
   const alias = new Map<string, string>();
   const poiKey = new Map<string, RoomSpec>();
+  /** Where each mapped point is (plan u, v), by its room's key. */
+  const poiAt = new Map<string, [number, number]>();
   if (layout === 'corridor') {
     for (const p of prog.pois) {
       const [pu, pv] = F.l(p.x, p.z);
@@ -360,6 +426,7 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
       }
       if (!key) continue;
       poiKey.set(key, p.spec);
+      poiAt.set(key, [pu, pv]);
       if (p.spec.big) {
         const [side, seg] = key.split(':').map(Number);
         for (const n of [seg + 1, seg - 1]) {
@@ -470,6 +537,37 @@ export function planEnterable(b: BuildingData, ground: CampusGround, prog: Progr
       .filter((d) => d.id === 0 && !inStair(d.x.probe[0], d.x.probe[1]) && Math.hypot(d.x.lu - main.x.lu, d.x.lv - main.x.lv) > 15 && d.x.edge !== main.x.edge && d.score < main.score + 25)
       .sort((p, q) => p.score - q.score)[0];
     if (back) xdoors.push(back.x);
+  }
+  // A mapped room with a street door of its own (the cafeteria, walked into from its tables outside): a doorway that
+  // opens straight into it, near its point, with open ground in front (room for the tables and their shelter, not a
+  // notch between two wings), unless a door already opens into it.
+  /** How much of the ground in front of a doorway (up to 9 m out, 6 m to either side) is the building's own. */
+  const hemmed = (d: XDoor) => {
+    const p = lpts[d.edge];
+    const q = lpts[(d.edge + 1) % lpts.length];
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    const du = (q[0] - p[0]) / len;
+    const dv = (q[1] - p[1]) / len;
+    let outU = dv;
+    let outV = -du;
+    if (pointInPoly(d.lu + outU * 0.4, d.lv + outV * 0.4, lpts)) {
+      outU = -outU;
+      outV = -outV;
+    }
+    let n = 0;
+    for (const out of [3, 6, 9]) for (const lat of [-6, -3, 0, 3, 6]) if (pointInPoly(d.lu + outU * out + du * lat, d.lv + outV * out + dv * lat, lpts)) n += 1;
+    return n;
+  };
+  for (const [key, spec] of poiKey) {
+    const at = poiAt.get(key);
+    if (!spec.door || !at) continue;
+    const intoIt = (c: (typeof cands)[number]) => !!c.key && (alias.get(c.key) ?? c.key) === key;
+    if (xdoors.some((x) => cands.some((c) => c.x === x && intoIt(c)))) continue;
+    const own = cands
+      .filter((c) => intoIt(c) && !inStair(c.x.probe[0], c.x.probe[1]) && !xdoors.some((x) => x.edge === c.x.edge && Math.hypot(x.lu - c.x.lu, x.lv - c.x.lv) < c.x.w + 1))
+      .map((c) => ({ c, cost: Math.hypot(c.x.lu - at[0], c.x.lv - at[1]) + 4 * hemmed(c.x) }))
+      .sort((p, q) => p.cost - q.cost)[0]?.c;
+    if (own) xdoors.push({ ...own.x, label: spec.door });
   }
 
   // ---------------------------------------------------------------- per-floor ids
@@ -859,6 +957,107 @@ const PLINTH = new THREE.Color('#8c877c');
  */
 export interface ShellBuilders { facade: GeoBuilder; see: GeoBuilder; plain: GeoBuilder; inSee: GeoBuilder; inSolid: GeoBuilder }
 
+/**
+ * The pieces of outline edge i (len long): [t0, t1, bottom, top?]. A doorway leaves a gap up to its head; the
+ * strip over it to the next floor is its own piece, so the floors above get real windows. A doorway onto a
+ * bridge stands on its floor: the storeys under it are a piece of their own.
+ */
+function edgePieces(p: InteriorPlan, i: number, len: number): [number, number, number, number?][] {
+  const { F0, H, levels } = p;
+  const pieces: [number, number, number, number?][] = [];
+  let at = 0;
+  for (const d of p.xdoors.filter((x) => x.edge === i).sort((x, y) => x.t - y.t)) {
+    const t0 = Math.max(at, d.t - d.w / 2 / len);
+    const t1 = Math.min(1, d.t + d.w / 2 / len);
+    const yd = F0 + d.floor * H;
+    pieces.push([at, t0, F0]);
+    if (d.floor > 0) pieces.push([t0, t1, F0, yd]);
+    pieces.push([t0, t1, yd + d.h, yd + H]);
+    if (d.floor + 1 < levels) pieces.push([t0, t1, yd + H]);
+    at = t1;
+  }
+  pieces.push([at, 1, F0]);
+  return pieces;
+}
+
+/** Whether a wall piece starting at `bottom` has windows (an edge 1.5 m or longer, a piece from a storey's floor). */
+const glazedPiece = (p: InteriorPlan, len: number, bottom: number): boolean =>
+  len >= 1.5 && Math.abs((bottom - p.F0) / p.H - Math.round((bottom - p.F0) / p.H)) < 1e-6;
+
+/**
+ * The window openings in a glazed piece (t0..t1 along its edge, bottom..hi), one per bay and storey: [ta, tb]
+ * along the edge, ya..yb in height, and whether a doorway cuts each end.
+ */
+function pieceWindows(p: InteriorPlan, len: number, bays: number, t0: number, t1: number, bottom: number, hi: number) {
+  const { F0, H, levels } = p;
+  const out: { ta: number; tb: number; ya: number; yb: number; cutA: boolean; cutB: boolean }[] = [];
+  for (let f = Math.round((bottom - F0) / H); f < levels; f += 1) {
+    const ya = F0 + (f + WIN_V0) * H;
+    const yb = F0 + (f + WIN_V1) * H;
+    if (yb > hi + 0.01) continue;
+    for (let k = 0; k < bays; k += 1) {
+      const wa = (k + WIN_U0) / bays;
+      const wb = (k + WIN_U1) / bays;
+      const ta = Math.max(wa, t0);
+      const tb = Math.min(wb, t1);
+      if ((tb - ta) * len < 0.12) continue;
+      out.push({ ta, tb, ya, yb, cutA: wa < t0, cutB: wb > t1 });
+    }
+  }
+  return out;
+}
+
+/** Every window opening of the building (as buildShell cuts them): its two ends (world x, z) and its height band. */
+function windowsOf(p: InteriorPlan): { a: Pt; b: Pt; y0: number; y1: number }[] {
+  const { pts, top } = p;
+  const out: { a: Pt; b: Pt; y0: number; y1: number }[] = [];
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i];
+    const q = pts[(i + 1) % pts.length];
+    const dx = q[0] - a[0];
+    const dz = q[1] - a[1];
+    const len = Math.hypot(dx, dz);
+    if (len < 0.05) continue;
+    const bays = Math.max(1, Math.round(len / p.bay));
+    for (const [t0, t1, bottom, pieceTop] of edgePieces(p, i, len)) {
+      const hi = pieceTop ?? top;
+      if (t1 - t0 < 1e-3 || hi - bottom < 0.01 || !glazedPiece(p, len, bottom)) continue;
+      for (const w of pieceWindows(p, len, bays, t0, t1, bottom, hi)) {
+        out.push({ a: [a[0] + dx * w.ta, a[1] + dz * w.ta], b: [a[0] + dx * w.tb, a[1] + dz * w.tb], y0: w.ya, y1: w.yb });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The windows in a room's walls: those lying along one of its sides (the rect stands 0.1 m in from the walls'
+ * inner faces, so a window's line is about EXT + 0.1 out from it), clipped to the side, heights from its floor.
+ */
+function roomWindows(rect: Rect, F: Frame, windows: { a: Pt; b: Pt; y0: number; y1: number }[], base: number, height: number): Room['windows'] {
+  const out: Room['windows'] = [];
+  for (const w of windows) {
+    const y0 = w.y0 - base;
+    const y1 = w.y1 - base;
+    if (y1 <= 0.05 || y0 >= height - 0.05) continue;
+    const [ua, va] = F.l(w.a[0], w.a[1]);
+    const [ub, vb] = F.l(w.b[0], w.b[1]);
+    const near = (d: number) => d > -0.2 && d < EXT + 0.5;
+    if (Math.abs(ua - ub) < 0.05) {
+      const side: Side | null = near(rect.u0 - ua) ? 'u0' : near(ua - rect.u1) ? 'u1' : null;
+      const a = Math.max(rect.v0, Math.min(va, vb));
+      const b = Math.min(rect.v1, Math.max(va, vb));
+      if (side && b - a > 0.05) out.push({ side, a, b, y0: Math.max(0, y0), y1: Math.min(height, y1) });
+    } else if (Math.abs(va - vb) < 0.05) {
+      const side: Side | null = near(rect.v0 - va) ? 'v0' : near(va - rect.v1) ? 'v1' : null;
+      const a = Math.max(rect.u0, Math.min(ua, ub));
+      const b = Math.min(rect.u1, Math.max(ua, ub));
+      if (side && b - a > 0.05) out.push({ side, a, b, y0: Math.max(0, y0), y1: Math.min(height, y1) });
+    }
+  }
+  return out;
+}
+
 export function buildShell(
   p: InteriorPlan, ground: CampusGround, physics: PhysicsWorld,
   B: ShellBuilders, shell: Batch, wall: THREE.Color,
@@ -878,28 +1077,11 @@ export function buildShell(
     const n = new THREE.Vector3(nx, 0, nz);
     const inward = new THREE.Vector3(-nx, 0, -nz);
     const bays = Math.max(1, Math.round(len / p.bay));
-    // Pieces along the edge: [t0, t1, bottom, top?]. A doorway leaves a gap up to its head; the
-    // strip over it to the next floor is its own piece, so the floors above get real windows. A
-    // doorway onto a bridge stands on its floor: the storeys under it are a piece of their own.
-    const pieces: [number, number, number, number?][] = [];
-    let at = 0;
-    for (const d of p.xdoors.filter((x) => x.edge === i).sort((x, y) => x.t - y.t)) {
-      const t0 = Math.max(at, d.t - d.w / 2 / len);
-      const t1 = Math.min(1, d.t + d.w / 2 / len);
-      const yd = F0 + d.floor * H;
-      pieces.push([at, t0, F0]);
-      if (d.floor > 0) pieces.push([t0, t1, F0, yd]);
-      pieces.push([t0, t1, yd + d.h, yd + H]);
-      if (d.floor + 1 < levels) pieces.push([t0, t1, yd + H]);
-      at = t1;
-    }
-    pieces.push([at, 1, F0]);
-    const glazed = len >= 1.5;
-    for (const [t0, t1, bottom, pieceTop] of pieces) {
+    for (const [t0, t1, bottom, pieceTop] of edgePieces(p, i, len)) {
       if (t1 - t0 < 1e-3) continue;
       const hi = pieceTop ?? top;
       if (hi - bottom < 0.01) continue;
-      const W = glazed && Math.abs((bottom - F0) / H - Math.round((bottom - F0) / H)) < 1e-6 ? B.see : B.facade;
+      const W = glazedPiece(p, len, bottom) ? B.see : B.facade;
       const P0: Pt = [a[0] + dx * t0, a[1] + dz * t0];
       const P1: Pt = [a[0] + dx * t1, a[1] + dz * t1];
       const u0 = t0 * bays;
@@ -919,37 +1101,25 @@ export function buildShell(
         // through the wall, and a stone sill. A window cut by a doorway loses that reveal.
         const ry2 = Math.atan2(-dz, dx);
         const pos = (t: number, out: number): [number, number] => [a[0] + dx * t + nx * out, a[1] + dz * t + nz * out];
-        for (let f = Math.round((bottom - F0) / H); f < levels; f += 1) {
-          const ya = F0 + (f + WIN_V0) * H;
-          const yb = F0 + (f + WIN_V1) * H;
-          if (yb > hi + 0.01) continue;
-          for (let k = 0; k < bays; k += 1) {
-            const wa = (k + WIN_U0) / bays;
-            const wb = (k + WIN_U1) / bays;
-            const ta = Math.max(wa, t0);
-            const tb = Math.min(wb, t1);
-            if ((tb - ta) * len < 0.12) continue;
-            const cutA = wa < t0;
-            const cutB = wb > t1;
-            const wl = (tb - ta) * len;
-            let [x, z] = pos((ta + tb) / 2, -0.07);
-            shell.box('glass', wl, yb - ya, 0.012, x, (ya + yb) / 2, z, ry2);
-            const span = (e: number): [number, number] => {
-              const s0 = ta - (cutA ? 0 : e / len);
-              const s1 = tb + (cutB ? 0 : e / len);
-              return [(s0 + s1) / 2, (s1 - s0) * len];
-            };
-            let [tm, w] = span(0.05);
-            [x, z] = pos(tm, -EXT / 2);
-            shell.box('reveal', w, 0.05, EXT - 0.02, x, yb + 0.025, z, ry2);
-            [tm, w] = span(0.08);
-            [x, z] = pos(tm, (0.1 - EXT) / 2);
-            shell.box('sill', w, 0.06, EXT + 0.1, x, ya - 0.03, z, ry2);
-            for (const [t, cut, dir] of [[ta, cutA, -1], [tb, cutB, 1]] as [number, boolean, number][]) {
-              if (cut) continue;
-              [x, z] = pos(t + (dir * 0.025) / len, -EXT / 2);
-              shell.box('reveal', 0.05, yb - ya, EXT - 0.02, x, (ya + yb) / 2, z, ry2);
-            }
+        for (const { ta, tb, ya, yb, cutA, cutB } of pieceWindows(p, len, bays, t0, t1, bottom, hi)) {
+          const wl = (tb - ta) * len;
+          let [x, z] = pos((ta + tb) / 2, -0.07);
+          shell.box('glass', wl, yb - ya, 0.012, x, (ya + yb) / 2, z, ry2);
+          const span = (e: number): [number, number] => {
+            const s0 = ta - (cutA ? 0 : e / len);
+            const s1 = tb + (cutB ? 0 : e / len);
+            return [(s0 + s1) / 2, (s1 - s0) * len];
+          };
+          let [tm, w] = span(0.05);
+          [x, z] = pos(tm, -EXT / 2);
+          shell.box('reveal', w, 0.05, EXT - 0.02, x, yb + 0.025, z, ry2);
+          [tm, w] = span(0.08);
+          [x, z] = pos(tm, (0.1 - EXT) / 2);
+          shell.box('sill', w, 0.06, EXT + 0.1, x, ya - 0.03, z, ry2);
+          for (const [t, cut, dir] of [[ta, cutA, -1], [tb, cutB, 1]] as [number, boolean, number][]) {
+            if (cut) continue;
+            [x, z] = pos(t + (dir * 0.025) / len, -EXT / 2);
+            shell.box('reveal', 0.05, yb - ya, EXT - 0.02, x, (ya + yb) / 2, z, ry2);
           }
         }
       }
@@ -1113,9 +1283,20 @@ export function buildShell(
     const nx = (p1[1] - p0[1]) / len;
     const nz = -(p1[0] - p0[0]) / len;
     const [dwx, dwz] = F.w(d.lu, d.lv);
-    return { x: dwx + nx * out, z: dwz + nz * out, y: ground.heightAt(dwx + nx * out, dwz + nz * out), facing: Math.atan2(nx, nz), doorX: dwx, doorZ: dwz };
+    return { x: dwx + nx * out, z: dwz + nz * out, y: ground.heightAt(dwx + nx * out, dwz + nz * out), facing: Math.atan2(nx, nz), doorX: dwx, doorZ: dwz, label: d.label };
   };
-  return { floor: F0, top, entrance: spot(p.xdoors[0], 2.6), extra: p.xdoors.slice(1).filter((d) => d.floor === 0).map((d) => spot(d, 2.4)) };
+  const doors = p.xdoors.map((d): WallOpening => {
+    const p0 = pts[d.edge];
+    const p1 = pts[(d.edge + 1) % pts.length];
+    const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    const at = (t: number): Pt => [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
+    const yd = F0 + d.floor * H;
+    return { a: at(d.t - d.w / 2 / len), b: at(d.t + d.w / 2 / len), y0: yd, y1: yd + d.h };
+  });
+  return {
+    floor: F0, top, entrance: spot(p.xdoors[0], 2.6), extra: p.xdoors.slice(1).filter((d) => d.floor === 0).map((d) => spot(d, 2.4)),
+    openings: { windows: windowsOf(p), doors, storeyH: H },
+  };
 }
 
 // ==================================================================== contents (streamed)
@@ -1123,7 +1304,7 @@ export function buildShell(
 /** Indoor models drawn in full within this many metres on the viewer's storey (light versions beyond). */
 const NEAR_PROPS = 16;
 
-interface Built { group: THREE.Group; colliders: Collider[]; disposables: { dispose(): void }[]; props: PropSet | null }
+interface Built { group: THREE.Group; colliders: Collider[]; disposables: { dispose(): void }[]; props: PropSet | null; leaves: Leaf[] }
 
 /** Builds a building's contents in one go (after a teleport, when they're needed now). */
 function buildContents(p: InteriorPlan, physics: PhysicsWorld, parent: THREE.Group): Built {
@@ -1251,55 +1432,108 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
   }
 
   // ---------------------------------------------------------------- stairs
+  // A dog-leg stair as they are built in Nepal, in a house or a campus block: two flights side by side and a half
+  // landing, each flight cast on a sloping RCC waist slab (plastered white underneath) with its steps on top, the
+  // two parted by a narrow well with a mild-steel baluster railing and a wooden handrail along each flight's inner
+  // edge, round the landing's turn. (It had floating step blocks, saw-toothed underneath, and a full-height wall
+  // down the middle.)
   const S = p.stair;
   if (S) {
     const sMid = (S.sU0 + S.sU1) / 2;
     const corridorSideLow = S.side > 0; // the corridor is at the stair's low-u side
-    const arrive: [number, number] = corridorSideLow ? [S.sU0, sMid] : [sMid, S.sU1];
-    const climb: [number, number] = corridorSideLow ? [sMid, S.sU1] : [S.sU0, sMid];
+    /** The well between the flights (m). */
+    const GAP = 0.16;
+    const arrive: [number, number] = corridorSideLow ? [S.sU0 + 0.05, sMid - GAP / 2] : [sMid + GAP / 2, S.sU1 - 0.05];
+    const climb: [number, number] = corridorSideLow ? [sMid + GAP / 2, S.sU1 - 0.05] : [S.sU0 + 0.05, sMid - GAP / 2];
+    // Each flight's inner edge (by the well), where its railing stands.
+    const climbIn = corridorSideLow ? climb[0] + 0.03 : climb[1] - 0.03;
+    const arriveIn = corridorSideLow ? arrive[1] - 0.03 : arrive[0] + 0.03;
     const rise = H / 2 / S.steps;
-    const ramp = (u: number, width: number, v0: number, yb: number, dir: number) => {
-      const beta = Math.atan2(H / 2, S.flightRun);
-      const hyp = Math.hypot(H / 2, S.flightRun);
-      const hy = 0.1;
+    const beta = Math.atan2(H / 2, S.flightRun);
+    const hyp = Math.hypot(H / 2, S.flightRun);
+    /** A box lying along a flight: centred `off` m below its root line (through the steps' inner corners), `dir` +1 up +v. */
+    const along = (u: number, w: number, thick: number, v0: number, yb: number, dir: number, off: number, mat: Mat, solid: boolean) => {
       const vm = v0 + (dir * S.flightRun) / 2;
       const ym = yb + H / 4;
-      const cv = vm + dir * Math.sin(beta) * hy;
-      const cy = ym - Math.cos(beta) * hy;
+      const cv = vm + dir * Math.sin(beta) * off;
+      const cy = ym - Math.cos(beta) * off;
       const [x, z] = F.w(u, cv);
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-dir * beta, ry, 0, 'YXZ'));
-      colliders.push(physics.addBox({ x, y: cy, z, hx: width / 2, hy, hz: hyp / 2, quat: { x: q.x, y: q.y, z: q.z, w: q.w } }));
+      batch.box(mat, w, thick, hyp, x, cy, z, ry, 0, -dir * beta);
+      if (solid) {
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(-dir * beta, ry, 0, 'YXZ'));
+        colliders.push(physics.addBox({ x, y: cy, z, hx: w / 2, hy: thick / 2, hz: hyp / 2, quat: { x: q.x, y: q.y, z: q.z, w: q.w } }));
+      }
+    };
+    /** One flight: its steps (one rise each, sitting on the slab), the slab, the walkable ramp, the railing. */
+    const flight = (span: [number, number], inner: number, v0: number, yb: number, dir: number) => {
+      const u = (span[0] + span[1]) / 2;
+      const w = span[1] - span[0];
+      for (let k = 0; k < S.steps; k += 1) {
+        const t = yb + (k + 1) * rise;
+        L(u, v0 + dir * (k + 0.5) * TREAD, t - rise / 2, w, rise, TREAD + 0.012, 'stair', false);
+      }
+      // The waist slab (its top on the root line, 17 cm thick: the steps' back corners sit inside it; 2 cm narrower
+      // than the steps, so their ends are not drawn over its sides), and the smooth ramp the feet walk on.
+      along(u, w - 0.02, 0.17, v0, yb, dir, 0.085, 'ceiling', false);
+      along(u, w, 0.2, v0, yb, dir, 0.1, 'none', true);
+      // The railing: balusters two to a tread, the handrail 0.9 m over the nosings, a collider so nobody steps
+      // across the well.
+      const RAIL = 0.9;
+      for (let k = 0; k < S.steps; k += 1) {
+        const t = yb + (k + 1) * rise;
+        for (const q of [0.25, 0.75]) {
+          const vv = v0 + dir * (k + q) * TREAD;
+          const top = yb + rise + (k + q) * rise + RAIL;
+          L(inner, vv, (t + top) / 2, 0.02, top - t, 0.02, 'rail', false);
+        }
+      }
+      // (Offsets square to the slope: a height g over the root line is g·cos β off it.)
+      along(inner, 0.06, 0.05, v0, yb, dir, -(RAIL + rise) * Math.cos(beta), 'darkwood', false);
+      along(inner, 0.06, RAIL * Math.cos(beta), v0, yb, dir, -(RAIL / 2 + rise) * Math.cos(beta), 'none', true);
+    };
+    /** A level railing round the well's opening, from (u0, v0) to (u1, v1) (one of them constant), floor at y. */
+    const balustrade = (u0: number, v0: number, u1: number, v1: number, y: number) => {
+      const len = Math.hypot(u1 - u0, v1 - v0);
+      const alongU = Math.abs(u1 - u0) > Math.abs(v1 - v0);
+      const um = (u0 + u1) / 2;
+      const vm = (v0 + v1) / 2;
+      // Handrail, a bottom rail, balusters every 12 cm, and the solid stop (invisible).
+      L(um, vm, y + 0.95, alongU ? len : 0.06, 0.05, alongU ? 0.06 : len, 'darkwood', false);
+      L(um, vm, y + 0.1, alongU ? len : 0.03, 0.03, alongU ? 0.03 : len, 'rail', false);
+      const n = Math.max(1, Math.round(len / 0.12));
+      for (let i = 0; i <= n; i += 1) {
+        const a = i / n;
+        L(u0 + (u1 - u0) * a, v0 + (v1 - v0) * a, y + 0.47, 0.02, 0.94, 0.02, 'rail', false);
+      }
+      L(um, vm, y + 0.5, alongU ? len : 0.06, 1.0, alongU ? 0.06 : len, 'none', true);
     };
     for (let f = 0; f < levels - 1; f += 1) {
       const base = F0 + f * H;
       const landY = base + H / 2;
-      for (let k = 0; k < S.steps; k += 1) {
-        const t = base + (k + 1) * rise;
-        const bot = Math.max(base, t - 0.35);
-        L((climb[0] + climb[1]) / 2, S.vS + (k + 0.5) * TREAD, (bot + t) / 2, climb[1] - climb[0] - 0.1, t - bot, TREAD + 0.01, 'stair', false);
-      }
-      ramp((climb[0] + climb[1]) / 2, climb[1] - climb[0] - 0.1, S.vS, base, 1);
+      flight(climb, climbIn, S.vS, base, 1);
       L(sMid, S.vS + S.flightRun + 0.7, landY - 0.12, S.sU1 - S.sU0 - 0.1, 0.24, 1.4, 'stair');
-      for (let k = 0; k < S.steps; k += 1) {
-        const t = landY + (k + 1) * rise;
-        const bot = Math.max(landY - 0.2, t - 0.35);
-        L((arrive[0] + arrive[1]) / 2, S.vS + S.flightRun - (k + 0.5) * TREAD, (bot + t) / 2, arrive[1] - arrive[0] - 0.1, t - bot, TREAD + 0.01, 'stair', false);
-      }
-      ramp((arrive[0] + arrive[1]) / 2, arrive[1] - arrive[0] - 0.1, S.vS + S.flightRun, landY, -1);
-      L(sMid, S.vS + S.flightRun / 2, base + H / 2, 0.12, H - 0.2, S.flightRun + 0.1, 'wall', true, 0, 0.1);
+      flight(arrive, arriveIn, S.vS + S.flightRun, landY, -1);
+      // Round the landing's turn: the handrail across the well's end, a baluster at each side.
+      const vt = S.vS + S.flightRun + 0.04;
+      L(sMid, vt, landY + 0.9 + rise, Math.abs(climbIn - arriveIn) + 0.06, 0.05, 0.06, 'darkwood', false);
+      for (const uu of [climbIn, arriveIn]) L(uu, vt, landY + (0.9 + rise) / 2, 0.025, 0.9 + rise, 0.025, 'rail', false);
     }
+    // Round the opening in each upper floor: the corridor's side, the far end, and on the top floor the head of the
+    // flight that would climb on (there is no floor above it). Railings, as on the flights.
     for (let f = 1; f < levels; f += 1) {
       const y = F0 + f * H;
       const edgeU = corridorSideLow ? S.sU0 : S.sU1;
-      L(edgeU, (S.vS + S.holeV1) / 2, y + 0.5, 0.06, 1.0, S.holeV1 - S.vS, 'rail');
-      L(sMid, S.holeV1, y + 0.5, S.sU1 - S.sU0, 1.0, 0.06, 'rail');
-      if (f === levels - 1) L((climb[0] + climb[1]) / 2, S.vS, y + 0.5, climb[1] - climb[0], 1.0, 0.06, 'rail');
+      balustrade(edgeU, S.vS, edgeU, S.holeV1, y);
+      balustrade(S.sU0, S.holeV1, S.sU1, S.holeV1, y);
+      if (f === levels - 1) balustrade(climb[0], S.vS, climb[1], S.vS, y);
     }
     yield;
   }
 
   // ---------------------------------------------------------------- rooms
   let n = 0;
+  // (So nothing is hung over a window: boards, mirrors and the like keep to the walls between them.)
+  const windows = windowsOf(p);
   for (const r of p.rooms) {
     const base = F0 + r.floor * H;
     const ceil = ceilOf(r.floor);
@@ -1317,15 +1551,25 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
       if (doorBlocked(u0, v0, u1, v1)) return false;
       return !reserved.some((q) => u0 < q.u1 - 0.02 && u1 > q.u0 + 0.02 && v0 < q.v1 - 0.02 && v1 > q.v0 + 0.02);
     };
+    const [rmx, rmz] = roomMid(p, r);
+    const set = setFor(p.name, r.spec.name, r.floor, rmx, rmz);
+    const marks = set ? new Map<string, StageMark>() : null;
+    if (marks) MARKS.set(roomKey(p.name, r.spec.name, r.floor, rmx, rmz), marks);
     const room: Room = {
-      name: r.spec.name, kind: r.spec.kind, sub: r.spec.sub, building: p.prog.display,
+      name: set?.label ?? r.spec.name, kind: set?.kind ?? r.spec.kind, sub: set?.sub ?? r.spec.sub, building: p.prog.display,
       ...rect, height: ceil - base, openRoof: p.openRoof && r.floor === levels - 1, floor: r.floor,
       doors: r.doors.map((d) => ({ u: d.u, v: d.v, side: sideOf(rect, d) })), front: r.front,
+      windows: roomWindows(rect, F, windows, base, ceil - base),
       free: (u, v, rr = 0.3) => fits(u, v, rr * 2, rr * 2),
       fits, rand,
     };
     const kit: Kit = {
       box(mat, u, v, y, w, h, d, o) {
+        // A furnisher's slip (a material the palette has no entry for) costs one box, not the whole building.
+        if (!(mat in PALETTE_KEYS)) {
+          console.warn(`Campus Quest: furnishing ${p.name} / ${r.spec.name}: unknown material "${mat}"`);
+          return;
+        }
         const rot = o?.rot ?? 0;
         L(u, v, base + y + h / 2, w, h, d, mat, !!o?.solid, rot);
         if (o?.solid) {
@@ -1343,6 +1587,10 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
         return true;
       },
       cyl(mat, u, v, y, rr, h, o) {
+        if (!(mat in PALETTE_KEYS)) {
+          console.warn(`Campus Quest: furnishing ${p.name} / ${r.spec.name}: unknown material "${mat}"`);
+          return;
+        }
         const axis = o?.axis ?? 'y';
         const [x, z] = F.w(u, v);
         const cy = axis === 'y' ? base + y + h / 2 : base + y;
@@ -1355,9 +1603,53 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
         }
       },
     };
+    if (marks) {
+      kit.mark = (name, u, v, y, rot) => {
+        const [x, z] = F.w(u, v);
+        marks.set(name, { x, y: base + y, z, facing: ry + rot });
+      };
+      kit.poster = (tex, u, v, y, w, h, rot, flat) => {
+        const mat = storyMaterial(tex);
+        if (!mat) return;
+        const m = new THREE.Mesh(POSTER_GEO, mat);
+        const [x, z] = F.w(u, v);
+        m.position.set(x, base + y, z);
+        m.scale.set(w, h, 1);
+        // Upright: its face toward rot. Flat: face up, the picture's top toward rot.
+        if (flat) m.rotation.set(-Math.PI / 2, ry + rot + Math.PI, 0, 'YXZ');
+        else m.rotation.set(0, ry + rot, 0);
+        m.name = `story-${tex}`;
+        m.receiveShadow = true;
+        group.add(m);
+      };
+      // Every story room: inside and outside its doorway, and its middle.
+      const mu = (rect.u0 + rect.u1) / 2;
+      const mv = (rect.v0 + rect.v1) / 2;
+      const [cx, cz] = F.w(mu, mv);
+      marks.set('centre', { x: cx, y: base, z: cz, facing: 0 });
+      const d0 = r.doors[0];
+      if (d0) {
+        const du = mu - d0.u;
+        const dv = mv - d0.v;
+        const l = Math.hypot(du, dv) || 1;
+        const [wx, wz] = F.w(d0.u, d0.v);
+        // Straight through the doorway, square to its wall (not toward the room's middle).
+        const side = sideOf(rect, d0);
+        const n: [number, number] = side === 'u0' ? [1, 0] : side === 'u1' ? [-1, 0] : side === 'v0' ? [0, 1] : side === 'v1' ? [0, -1] : [du / l, dv / l];
+        const [nx, nz] = F.dir(n[0], n[1]);
+        // A step inside: 1 m in from the doorway, and always on the room's clear floor (a big room's doors can sit
+        // off its clear rectangle).
+        const iu = Math.max(rect.u0 + 0.6, Math.min(rect.u1 - 0.6, d0.u + n[0] * 1.0));
+        const iv = Math.max(rect.v0 + 0.6, Math.min(rect.v1 - 0.6, d0.v + n[1] * 1.0));
+        const [ix, iz] = F.w(iu, iv);
+        marks.set('door:in', { x: ix, y: base, z: iz, facing: Math.atan2(nx, nz) });
+        marks.set('door:out', { x: wx - nx * 1.2, y: base, z: wz - nz * 1.2, facing: Math.atan2(nx, nz) });
+        marks.set('doorLook', { x: wx, y: base + 1.5, z: wz, facing: Math.atan2(-nx, -nz) });
+      }
+    }
     furnishRoom(room, kit);
     // Lights, unless the furnisher hangs its own.
-    if (!selfLit(r.spec.kind)) {
+    if (!selfLit(room.kind)) {
       const W = rect.u1 - rect.u0;
       const D = rect.v1 - rect.v0;
       const nu2 = Math.max(1, Math.round(W / 3.2));
@@ -1432,7 +1724,7 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
     const off = INT / 2 + 0.012;
     const [x, z] = F.w(r.sign.u + r.sign.nu * off, r.sign.v + r.sign.nv * off);
     const [dx, dz] = F.dir(r.sign.nu, r.sign.nv);
-    signs.push({ lines: [r.spec.name], floor: false, at: new THREE.Vector3(x, base + DOOR_H + 0.3, z), n: new THREE.Vector3(dx, 0, dz), w: 1.7, h: 0.3 });
+    signs.push({ lines: [setFor(p.name, r.spec.name, r.floor, ...roomMid(p, r))?.label ?? r.spec.name], floor: false, at: new THREE.Vector3(x, base + DOOR_H + 0.3, z), n: new THREE.Vector3(dx, 0, dz), w: 1.7, h: 0.3 });
   }
   if (S && p.corridor) {
     const cu = (p.corridor[0] + p.corridor[1]) / 2;
@@ -1514,8 +1806,47 @@ function* buildContentsSteps(p: InteriorPlan, physics: PhysicsWorld, parent: THR
     group.add(ps.group);
     disposables.push(ps);
   }
+  // Door leaves for the story's rooms: each internal doorway of the room, hinged at one end, shut until someone comes.
+  const leaves: Leaf[] = [];
+  const woodMats = palette();
+  for (const r of p.rooms) {
+    if (!setFor(p.name, r.spec.name, r.floor, ...roomMid(p, r))) continue;
+    const base = F0 + r.floor * H;
+    for (const d of p.doors) {
+      if (d.floor !== r.floor || (d.room !== r.id && d.other !== r.id)) continue;
+      const w = (d.b - d.a) * CELL;
+      if (w < 0.7 || w > 1.6) continue;
+      // Hinge at the door's `a` end; the leaf lies along the wall when shut.
+      const [hu, hv] = d.axis === 'v' ? [d.line * CELL, d.a * CELL] : [d.a * CELL, d.line * CELL];
+      const [cu, cv] = d.axis === 'v' ? [d.line * CELL, (d.a + d.b) / 2 * CELL] : [(d.a + d.b) / 2 * CELL, d.line * CELL];
+      const [hx, hz] = F.w(hu, hv);
+      const [cx, cz] = F.w(cu, cv);
+      const [ax, az] = F.dir(d.axis === 'v' ? 0 : 1, d.axis === 'v' ? 1 : 0);
+      const [nx, nz] = F.dir(d.axis === 'v' ? 1 : 0, d.axis === 'v' ? 0 : 1);
+      const pivot = new THREE.Group();
+      pivot.position.set(hx, base, hz);
+      const along = Math.atan2(ax, az);
+      // The leaf's mesh runs from the hinge along +x of the pivot: yaw so that +x points along the doorway.
+      const baseYaw = along - Math.PI / 2;
+      pivot.rotation.y = baseYaw;
+      const lw = w - 0.06;
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(lw, DOOR_H - 0.04, 0.04), woodMats.wood);
+      leaf.position.set(lw / 2 + 0.03, (DOOR_H - 0.04) / 2, 0);
+      leaf.castShadow = false;
+      leaf.receiveShadow = true;
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, 0.1), woodMats.chrome);
+      handle.position.set(lw - 0.08, 1.0, 0);
+      leaf.add(handle);
+      pivot.add(leaf);
+      group.add(pivot);
+      disposables.push(leaf.geometry, handle.geometry);
+      // A positive turn swings the leaf's free end toward (az, -ax): which side of the wall that is.
+      const sgn = az * nx - ax * nz > 0 ? 1 : -1;
+      leaves.push({ pivot, base: baseYaw, x: cx, z: cz, y: base, nx, nz, ang: 0, want: 0, sgn });
+    }
+  }
   parent.add(group);
-  return { group, colliders, disposables, props: ps };
+  return { group, colliders, disposables, props: ps, leaves };
 }
 
 const FLOOR_NAMES = ['Ground Floor', 'First Floor', 'Second Floor', 'Third Floor', 'Fourth Floor', 'Fifth Floor'];
@@ -1579,7 +1910,41 @@ export class InteriorStreamer {
   private job: { p: InteriorPlan; it: Generator<void, Built, void> } | null = null;
 
   /** Builds the nearest unbuilt building within NEAR (a few ms of it per call) and drops those beyond FAR. */
+  /** Who opens the story rooms' doors (main: the player and the people in a scene), and the sound of one moving. */
+  openers: () => readonly { x: number; z: number }[] = () => [];
+  onDoor: ((open: boolean, x: number, y: number, z: number) => void) | null = null;
+
+  /** Swings the story rooms' door leaves: open (away from whoever comes) when someone is within 1.7 m, shut after. */
+  private doors(b: Built, dt: number): void {
+    if (!b.leaves.length) return;
+    const who = this.openers();
+    for (const l of b.leaves) {
+      let want = 0;
+      for (const o of who) {
+        const dx = o.x - l.x;
+        const dz = o.z - l.z;
+        if (dx * dx + dz * dz > 1.7 * 1.7) continue;
+        // Swing away from them: they are on the +n side, the leaf opens toward -n.
+        want = (dx * l.nx + dz * l.nz > 0 ? -1.45 : 1.45) * l.sgn;
+        break;
+      }
+      if (want !== l.want) {
+        if ((want === 0) !== (l.want === 0)) this.onDoor?.(want !== 0, l.x, l.y + 1, l.z);
+        l.want = want;
+      }
+      const d = l.want - l.ang;
+      if (Math.abs(d) < 1e-3) continue;
+      l.ang += Math.sign(d) * Math.min(Math.abs(d), dt * 3.2);
+      l.pivot.rotation.y = l.base + l.ang;
+    }
+  }
+
+  private lastT = performance.now();
+
   update(at: THREE.Vector3): void {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.lastT) / 1000);
+    this.lastT = now;
     let best: InteriorPlan | null = null;
     let bd = Infinity;
     for (const p of this.plans) {
@@ -1588,7 +1953,10 @@ export class InteriorStreamer {
       if (built && d > FAR) this.drop(p, built);
       else if (built) {
         built.group.visible = d < VIEW;
-        if (built.group.visible) built.props?.update(at);
+        if (built.group.visible) {
+          built.props?.update(at);
+          this.doors(built, dt);
+        }
       }
       else if (!built && p !== this.job?.p && d < NEAR && d < bd) {
         bd = d;
@@ -1627,6 +1995,70 @@ export class InteriorStreamer {
       if (this.live.has(p)) continue;
       if (Math.hypot(at.x - p.cx, at.z - p.cz) - p.radius < r) this.live.set(p, buildContents(p, this.physics, this.group));
     }
+  }
+
+  /** A story room's plan facts (no contents needed): its middle and floor, its size, its doorways. */
+  room(building: string, name: string, floor = 0, near?: [number, number]): { x: number; z: number; y: number; w: number; d: number; doors: { x: number; z: number }[]; plan: InteriorPlan } | null {
+    const p = this.planOf(building, name, floor, near);
+    const r = p ? roomOf(p, name, floor, near) : undefined;
+    if (!p || !r) return null;
+    const [x, z] = p.F.w((r.rect.u0 + r.rect.u1) / 2, (r.rect.v0 + r.rect.v1) / 2);
+    return {
+      x, z, y: p.F0 + r.floor * p.H, w: r.rect.u1 - r.rect.u0, d: r.rect.v1 - r.rect.v0,
+      doors: r.doors.map((d) => {
+        const [dx, dz] = p.F.w(d.u, d.v);
+        return { x: dx, z: dz };
+      }),
+      plan: p,
+    };
+  }
+
+  /** True when (x, z) at height y is inside that room (its clear rectangle, `margin` m in from it, on its floor). */
+  inRoom(building: string, name: string, x: number, y: number, z: number, floor = 0, margin = -0.1, near?: [number, number]): boolean {
+    const p = this.planOf(building, name, floor, near);
+    const r = p ? roomOf(p, name, floor, near) : undefined;
+    if (!p || !r) return false;
+    const [u, v] = p.F.l(x, z);
+    const fy = p.F0 + r.floor * p.H;
+    return u > r.rect.u0 + margin && u < r.rect.u1 - margin && v > r.rect.v0 + margin && v < r.rect.v1 - margin && Math.abs(y - fy) < 1.6;
+  }
+
+  /** A story room's marks, building its contents now if they have never been built. Null for a room that is not a story room. */
+  marks(building: string, name: string, floor = 0, near?: [number, number]): Map<string, StageMark> | null {
+    const p = this.planOf(building, name, floor, near);
+    const r = p ? roomOf(p, name, floor, near) : undefined;
+    if (!p || !r) return null;
+    const key = roomKey(building, name, floor, ...roomMid(p, r));
+    let m = MARKS.get(key);
+    if (!m) {
+      this.buildNow(p);
+      m = MARKS.get(key);
+    }
+    return m ?? null;
+  }
+
+  /** Builds one building's contents now (a story room's marks are wanted, or a scene is about to play there). */
+  buildNow(p: InteriorPlan): void {
+    if (this.live.has(p)) return;
+    if (this.job?.p === p) {
+      while (!this.step()) {
+        // Finish it.
+      }
+      return;
+    }
+    this.live.set(p, buildContents(p, this.physics, this.group));
+  }
+
+  /** Builds a building's contents now, by name. */
+  ensureBuilding(building: string, room?: string, floor = 0, near?: [number, number]): void {
+    const p = room ? this.planOf(building, room, floor, near) : this.plans.find((q) => q.name === building);
+    if (p) this.buildNow(p);
+  }
+
+  /** The building of that name that has that room (several unnamed buildings share a display name). */
+  private planOf(building: string, room: string, floor: number, near?: [number, number]): InteriorPlan | undefined {
+    return this.plans.find((q) => q.name === building && q.rooms.some((r) => r.spec.name === room && r.floor === floor
+      && (!near || Math.hypot(roomMid(q, r)[0] - near[0], roomMid(q, r)[1] - near[1]) < 4)));
   }
 
   private drop(p: InteriorPlan, b: Built): void {

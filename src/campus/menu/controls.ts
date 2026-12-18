@@ -28,8 +28,8 @@ function categories(): { name: string; groups: Group[] }[] {
           { keys: ['MouseMove'], label: 'Look around' },
         ] },
         { title: 'Actions', binds: [
-          { keys: kb('sprint'), label: 'Run', note: 'A jog that builds into a sprint; you tire after a while', hold: true },
-          { keys: kb('jump'), label: 'Jump' },
+          { keys: kb('sprint'), label: 'Run', note: 'A jog that builds into a sprint; you tire after a while. Run into a bench or a low wall to vault it', hold: true },
+          { keys: kb('jump'), label: 'Jump · climb', note: 'At a ledge up to chest height: climb onto it; at a low wall: vault over' },
           { keys: kb('crouch'), label: 'Crouch', hold: true },
           { keys: kb('interact'), label: 'Interact', note: 'Talk, use, pick up, get into Kalki' },
           { keys: ['KeyK'], label: 'Call Kalki', note: 'Kalki drives itself to you' },
@@ -93,7 +93,7 @@ function categories(): { name: string; groups: Group[] }[] {
 const PAD_ROWS: { id: string; label: string; note: string }[] = [
   { id: 'LS', label: 'Left stick', note: 'Walk or drive · press it to run' },
   { id: 'RS', label: 'Right stick', note: 'Look around' },
-  { id: 'A', label: 'A', note: 'Jump · handbrake and drift · confirm' },
+  { id: 'A', label: 'A', note: 'Jump, climb and vault · handbrake and drift · confirm' },
   { id: 'B', label: 'B', note: 'Crouch · back in menus' },
   { id: 'X', label: 'X', note: 'Talk, use, get in and out of Kalki' },
   { id: 'Y', label: 'Y', note: 'Campus map' },
@@ -104,7 +104,7 @@ const PAD_ROWS: { id: string; label: string; note: string }[] = [
   { id: 'MENU', label: 'Menu', note: 'Pause' },
   { id: 'DP', label: 'D-pad', note: 'Move through menus and pan the map' },
 ];
-const PAD_SHORT: Record<string, string> = { LS: 'Move · run', RS: 'Look', A: 'Jump · confirm', B: 'Crouch · back', X: 'Interact', Y: 'Map', RT: 'Throttle · swing', LT: 'Brake', RB: 'Swing', LB: 'Camera', MENU: 'Pause', DP: 'Menus', VIEW: '' };
+const PAD_SHORT: Record<string, string> = { LS: 'Move · run', RS: 'Look', A: 'Jump · climb · confirm', B: 'Crouch · back', X: 'Interact', Y: 'Map', RT: 'Throttle · swing', LT: 'Brake', RB: 'Swing', LB: 'Camera', MENU: 'Pause', DP: 'Menus', VIEW: '' };
 
 export function controls(host: MenuHost, sfx: Sfx, onBack: () => void, o: { gamepad: boolean } = { gamepad: true }): void {
   const ov = host.open('m-ov');

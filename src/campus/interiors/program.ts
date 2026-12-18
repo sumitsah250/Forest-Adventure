@@ -11,6 +11,11 @@ export interface RoomSpec {
   sub?: string;
   /** Wants two room slots merged into one (auditorium, cafeteria). */
   big?: boolean;
+  /**
+   * A mapped room with a street door of its own, besides the building's main door (the cafeteria: you walk in from
+   * its tables outside, under its signboard): the sign's text.
+   */
+  door?: string;
 }
 
 export type Layout = 'corridor' | 'hall' | 'single';
@@ -40,11 +45,13 @@ export interface Program {
 
 export type Use =
   | 'academic' | 'admin' | 'hostel' | 'quarters' | 'library' | 'workshop' | 'lab' | 'store' | 'power' | 'garage'
-  | 'shop' | 'union' | 'farm' | 'toilet' | 'guard' | 'changing' | 'utility' | 'complex' | 'block';
+  | 'shop' | 'union' | 'farm' | 'toilet' | 'guard' | 'changing' | 'utility' | 'complex' | 'block'
+  // The houses round the main gate (buildingOverrides.ts BUILDINGS_AT): a family house, and one with shops below.
+  | 'house' | 'shophouse';
 
 const KIND_OF_POI: [RegExp, RoomSpec][] = [
   [/auditorium/i, { name: 'WRC Auditorium', kind: 'auditorium', big: true }],
-  [/cafeteria|canteen/i, { name: 'Cafeteria', kind: 'canteen', big: true }],
+  [/cafeteria|canteen/i, { name: 'Cafeteria', kind: 'canteen', big: true, door: 'Cafeteria' }],
   [/ness/i, { name: 'NESS WRC', kind: 'union' }],
   [/msc hostel/i, { name: 'MSC Hostel', kind: 'dorm' }],
   [/exam/i, { name: 'Exam Section', kind: 'counter' }],
@@ -237,6 +244,22 @@ export function programFor(b: BuildingData, forced?: Use): Program | null {
           return { ...cycle[k % cycle.length] };
         }),
       };
+    case 'house':
+    case 'shophouse': {
+      // A Nepali family house by the road: the living room, kitchen, bedrooms and bathroom off a narrow passage on
+      // each floor (a dog-leg stair between them when it has more than one). A shophouse lets its ground floor as
+      // two shops first.
+      const home: RoomSpec[] = [spec('Living Room', 'living'), spec('Kitchen', 'kitchen'), spec('Bedroom', 'bedroom'), spec('Bathroom', 'washroom'), spec('Bedroom', 'bedroom')];
+      // Too small for a passage and rooms (the blue house: the drone saw only 27 m² of it): one room on the ground floor.
+      if (area(b) < 45) return { ...base, layout: 'single', display: n || 'House', signs: false, doorW: 1.0, doorH: 2.1, backDoor: false, hall: { name: 'Living Room', kind: 'living' } };
+      return {
+        ...base, display: n || 'House', roomLen: 3.8, corridor: 1.4, signs: false, doorW: 1.1, doorH: 2.1, backDoor: false,
+        rooms: (f, count) => {
+          const list = use === 'shophouse' && f === 0 ? [spec('Shop', 'shop'), spec('Shop', 'shop'), ...home] : home;
+          return Array.from({ length: count }, (_, k) => ({ ...list[k % list.length] }));
+        },
+      };
+    }
     case 'workshop': {
       const sub = WORKSHOP_SUB.find(([re]) => re.test(n))?.[1] ?? 'generic';
       return {

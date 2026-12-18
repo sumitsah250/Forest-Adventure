@@ -8,7 +8,7 @@
 // atlas of the spot decals with its own roughness and relief.
 
 import * as THREE from 'three';
-import { DATA, WORLD_HALF, segDist, type LineData, type Pt } from './geo.ts';
+import { DATA, GATE_ROAD, WORLD_HALF, segDist, type LineData, type Pt } from './geo.ts';
 import type { CampusGround } from './ground.ts';
 import { isAsphalt } from './paint.ts';
 import { mulberry32, type Rng } from '../world/rng.ts';
@@ -145,19 +145,20 @@ class Builder {
     this.lift = lift;
   }
 
-  private vert(x: number, z: number, u: number, v: number, r: number, a: number): number {
+  private vert(x: number, z: number, u: number, v: number, r: number, a: number, rgb?: readonly [number, number, number]): number {
     this.pos.push(x, this.ground.heightAt(x, z) + this.lift, z);
     this.uv.push(u, v);
-    this.col.push(r, r, r, a);
+    if (rgb) this.col.push(r * rgb[0], r * rgb[1], r * rgb[2], a);
+    else this.col.push(r, r, r, a);
     return this.pos.length / 3 - 1;
   }
 
   /**
    * A strip along `path` from d0 to d1, its middle `off` metres left of the road's line, `hw` either side; texture u
-   * is metres / `rep`, v runs v0 → v1 across. Tone `r` and alpha a0 → a1 across. It breaks where a bend is too tight
-   * for its offset (the inside edge would fold over).
+   * is metres / `rep`, v runs v0 → v1 across. Tone `r` and alpha a0 → a1 across, and a paint colour (`rgb`, white
+   * without it). It breaks where a bend is too tight for its offset (the inside edge would fold over).
    */
-  strip(path: Path, d0: number, d1: number, off: number, hw: number, rep: number, v0: number, v1: number, r: number, a0: number, a1: number, step = 1.5): void {
+  strip(path: Path, d0: number, d1: number, off: number, hw: number, rep: number, v0: number, v1: number, r: number, a0: number, a1: number, step = 1.5, rgb?: readonly [number, number, number]): void {
     const n = Math.max(1, Math.ceil((d1 - d0) / step));
     let prev: [number, number] | null = null;
     let last: { dx: number; dz: number } | null = null;
@@ -173,8 +174,8 @@ class Builder {
       const nx = -p.dz;
       const nz = p.dx;
       const u = d / rep;
-      const a = this.vert(p.x + nx * (off - hw), p.z + nz * (off - hw), u, v0, r, a0);
-      const b = this.vert(p.x + nx * (off + hw), p.z + nz * (off + hw), u, v1, r, a1);
+      const a = this.vert(p.x + nx * (off - hw), p.z + nz * (off - hw), u, v0, r, a0, rgb);
+      const b = this.vert(p.x + nx * (off + hw), p.z + nz * (off + hw), u, v1, r, a1, rgb);
       // Wound to face up (a is the strip's left edge, b its right, walking along the road).
       if (prev) this.idx.push(prev[0], prev[1], a, prev[1], b, a);
       prev = [a, b];
@@ -646,11 +647,30 @@ export function roadDecals(ground: CampusGround, o: RoadDecalOptions): RoadDecal
       }
     }
 
+    // The road in through the main gate has no centre line, and solid yellow lines along both edges (as
+    // photographed), 25 cm in, broken where a side road or path joins.
+    const gateRoad = l === GATE_ROAD;
+    if (gateRoad) {
+      const YELLOW = [1.0, 0.74, 0.12] as const;
+      for (const side of [-1, 1]) {
+        const off = side * (half - 0.25);
+        let start = -1;
+        for (let d = 0; d <= path.len; d += 1.5) {
+          const good = ok(d, off, 0.4);
+          if (good && start < 0) start = d;
+          if ((!good || d + 1.5 > path.len) && start >= 0) {
+            const end = good ? path.len : d - 0.75;
+            if (end - start > 2) lines.strip(path, start, end, off, 0.06, PAINT_REPEAT, 0, 1, 1, 0.85, 0.85, 1.5, YELLOW);
+            start = -1;
+          }
+        }
+      }
+    }
     // The centre line, dashed (3 m dash, 5 m gap; 2 and 4 on the narrow service roads), each dash worn its own amount.
     const narrow = l.w < 5.5;
     const [dash, gap] = narrow ? [2, 4] : [3, 5];
     const lw = narrow ? 0.1 : 0.12;
-    for (let d = 1.5; d + dash < path.len - 1; d += dash + gap) {
+    for (let d = 1.5; !gateRoad && d + dash < path.len - 1; d += dash + gap) {
       if (!ok(d, 0, 1.2) || !ok(d + dash / 2, 0, 1.2) || !ok(d + dash, 0, 1.2)) continue;
       lines.strip(path, d, d + dash, 0, lw / 2, PAINT_REPEAT, 0, 1, 1, 0.55 + 0.42 * rng(), 0.55 + 0.42 * rng(), 1);
     }

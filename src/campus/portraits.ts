@@ -1,6 +1,6 @@
 // Portraits for the dialogue cards (and later the evidence board): a head-and-shoulders picture
-// of each character, rendered once from the same 3D model that stands in the world. No art
-// files, and a portrait always matches the character.
+// of each character, rendered once from the same 3D model that stands in the world, so a
+// portrait always matches the character. Sumit's is a photo instead (PHOTOS below).
 //
 // Made behind the loading screen (main.ts), kept as small images. If anything fails the
 // dialogue card falls back to initials.
@@ -13,6 +13,15 @@ import { dressExtras } from './props.ts';
 const SIZE = 256;
 const OUT = 96;
 
+/**
+ * Characters shown by a photo instead of their model (public/assets/campus/portraits, 256 x 256): Sumit, whose
+ * portrait is the user's own photo (the user's choice, 2026-12-10). On the dialogue cards, the introduction card
+ * and the evidence board alike.
+ */
+const PHOTOS: Record<string, string> = {
+  sumit: `${import.meta.env?.BASE_URL ?? '/'}assets/campus/portraits/sumit.webp`,
+};
+
 export class Portraits {
   private urls = new Map<string, string | null>();
   /** Full-size (256 x 256) pictures kept for the campus screens. */
@@ -23,9 +32,9 @@ export class Portraits {
     this.renderer = renderer;
   }
 
-  /** The portrait made for a cast id, or null. */
+  /** The portrait for a cast id (a photo if there is one, else the one made from the model), or null. */
   get(id: string): string | null {
-    return this.urls.get(id) ?? null;
+    return PHOTOS[id] ?? this.urls.get(id) ?? null;
   }
 
   /** The 256 x 256 picture of a character made with `keep: true`, or null. */

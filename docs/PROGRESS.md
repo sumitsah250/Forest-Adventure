@@ -46,8 +46,36 @@ Work is on the `story-v2` branch, one commit per phase.
 - **Shard riddles**: each memory shard opens one of the old story's 7 riddles; find the place for 60 coins.
 - Debug panel interlude jumps; `check:story` validates interludes and snippets and reports 0 stubs.
 
+### Phase 8 (part): the score (2026-12-09)
+- **Story 2's music** (`src/campus/storyMusic.ts`, to BUILD_PLAN.md's SOUND DIRECTION; story 2 only, stories 1 and 3 have none):
+  - Synthesised, original, on the music bus (Settings → Audio → Music).
+  - Title / C1: a low drone, distant thunder and MITRA's four-note motif on a bansuri-like flute.
+  - Act 1 (M1-M3): a tense synth pulse at 115 BPM over a madal hand-drum loop.
+  - Act 2 (M4-M7): slow storm pads at 90 BPM, plucked notes while investigating.
+  - Act 3 (M8-M10): builds back up; the M10 chase is the fullest mix, MITRA's motif plays in full as the gate shuts (C9).
+  - Interludes are playful; the ending is warm, with the motif in a major key and birds.
+  - Layers over every act, about 1.5 s crossfades: stealth (a searching drone within 15 m), spotted (a stinger, then percussion), chase.
+  - Silence: the `silence` cutscene event (after C5) leaves only the rain; the music cuts out on Sumit's "You were supposed to be simple." (C7, M9).
+  - Ducking: 40 % under any line on screen and during cutscenes.
+  - The sunrise clock ticks under 10 minutes to spare, with a heartbeat under 5.
+- `node scripts/story2-audio-check.mjs`: records each act, the spotted stinger, the ending and the cut (WAVs in `test-results/`), and checks stories 1 and 3 stay silent.
+- Shared changes (backward compatible): `Cutscenes.currentId`, `Subtitles.showing`, a music bus in `audio.ts`.
+
+### Placement fixes and real materials (2026-12-10)
+- **The cafeteria**:
+  - Its shelter's roof is Poly Haven's corrugated iron (painted blue on top, bare underneath), raised to clear the CAFETERIA sign; its edge used to cut across the sign.
+  - Its MITRA screen stands past the shelter's end. It had lost its `beside` offset and stood in front of the sign, with Krishna Dai under it.
+  - Inside: Poly Haven tables (`wooden_table_02`), monobloc chairs, painted benches (`painted_wooden_bench`), steel water jugs (`metal_jug`) and chiya flasks (`plastic_thermos`) replace the drawn boxes.
+  - A chalk menu board (Mat `menu`) and today's specials chalked on the A-frame outside.
+- **Nothing hangs over a window** in any building: a Room now carries its windows (`Room.windows`, from the same window maths as the shell, `interior.ts` `windowsOf`).
+  - Wall things keep off them: study.ts `Frame.spot`/`glassFree`, living.ts' hung list.
+  - A room's main board (classroom chalkboard, whiteboards, projector screens, lab boards) goes between windows when one of 60 % of its width or more fits there, and over them only when none does.
+  - The canteen's menu board used to hang across a window.
+- **MITRA's screens** go through `world.boardSpot`: out of buildings and doorways, nothing solid in their volume, no tree crown over them, slid along their line until clear. The Administration Block's stood on its entrance steps across the doorway; it now has `beside: -5.5`.
+- **Trees keep out of walk-in buildings**: no trunk inside or against a wall, and nothing below the roof reaching more than 0.3 m through a wall. Big island trees' low limbs came through A block's lobby and G Block's ceiling. Of 2200 trees, 117 are not planted and 80 are smaller; the load logs the counts.
+
 ## Left
-- Phase 8: sound direction and music (including the music cut in C7), MITRA's voice, par times, performance presets, strings export.
+- Phase 8: the rest of the sound direction (positional drone hum and scan pings, the temple bell, the clue sparkle loop, evidence-board pin and string sounds), MITRA's voice on/off setting, par times, strings export. (Voices, five volume sliders and performance presets exist already.)
 - Phase 9: graphics, mobile, Kalki, menu (see BUILD_PLAN.md).
 
 ## How to test
@@ -61,4 +89,4 @@ Work is on the `story-v2` branch, one commit per phase.
 - Phase 7 by hand: debug panel → Interlude → any mini-game; or pause → Mini-games. For the long wait, jump to M9 and finish it.
 
 ## Next step
-Phase 8: save the SOUND DIRECTION section of BUILD_PLAN.md as docs/SOUND.md, then add the five audio buses with volume sliders (music, ambience, sfx, voice, ui) in src/audio/audio.ts and the settings screen.
+Phase 8's remaining sounds: the drones' positional hum and scanning ping (audible from 40 m, loud within 10 m), the clue sparkle loop with gold and silver chimes, and the evidence board's pin, string and verdict sounds.

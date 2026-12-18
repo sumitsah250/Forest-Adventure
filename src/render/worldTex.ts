@@ -13,6 +13,7 @@
 
 import * as THREE from 'three';
 import type { PbrSet } from './textures.ts';
+import { hctxFormat, type Hctx } from './hctx.ts';
 
 /** A PBR set plus the mean linear luminance and colour of its colour map (for detail and colour layers). */
 export interface Surface {
@@ -23,6 +24,11 @@ export interface Surface {
 
 /** Mean linear luminance and colour of a set's colour map, measured on a small copy of the image. */
 export function surfaceOf(set: PbrSet): Surface {
+  // A block-compressed map can't be drawn back: its build measured the mean.
+  if (set.mean) {
+    const rgb = set.mean.map((v) => Math.max(0.01, v)) as [number, number, number];
+    return { set, mean: Math.max(0.02, 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]), rgb };
+  }
   const img = set.map.image as CanvasImageSource & { width: number; height: number };
   let mean = 0.35;
   let rgb: [number, number, number] = [0.35, 0.35, 0.35];
@@ -113,8 +119,8 @@ export interface WorldTexOptions {
 }
 
 interface Pack {
-  colour: THREE.DataArrayTexture;
-  normal: THREE.DataArrayTexture | null;
+  colour: THREE.DataArrayTexture | THREE.CompressedArrayTexture;
+  normal: THREE.DataArrayTexture | THREE.CompressedArrayTexture | null;
 }
 
 const packs = new Map<string, Pack>();
@@ -140,9 +146,19 @@ function surfaceId(s: Surface): number {
  * as an image texture is uploaded, so slices and maps line up.
  */
 function pack(surfaces: Surface[], size: number, normals: boolean, aniso?: number): Pack {
-  const key = `${surfaces.map(surfaceId).join(',')}|${size}|${normals ? 1 : 0}|${aniso ?? ''}`;
+  // Every surface brought its block-compressed slices at this size (textureLibrary.ts, the High preset's 2K
+  // ground): the arrays are made from them as they are. Otherwise the JPEGs are packed, at most 1024 px (2048 px
+  // uncompressed would be 300 MB of GPU memory for the ground alone).
+  const ready = surfaces.every((s) => s.set.pack && s.set.pack.size === size && (!normals || s.set.pack.normal));
+  if (!ready) size = Math.min(size, 1024);
+  const key = `${surfaces.map(surfaceId).join(',')}|${size}|${normals ? 1 : 0}|${aniso ?? ''}|${ready ? 'bc' : ''}`;
   const hit = packs.get(key);
   if (hit) return hit;
+  if (ready) {
+    const p = { colour: packCompressed(surfaces, (s) => s.set.pack!.colour, size, true, aniso), normal: normals ? packCompressed(surfaces, (s) => s.set.pack!.normal, size, false, aniso) : null };
+    packs.set(key, p);
+    return p;
+  }
   const n = surfaces.length;
   const colour = new Uint8Array(size * size * 4 * n);
   const normal = normals ? new Uint8Array(size * size * 4 * n) : null;
@@ -194,6 +210,30 @@ function pack(surfaces: Surface[], size: number, normals: boolean, aniso?: numbe
   const p = { colour: make(colour, true), normal: normal ? make(normal, false) : null };
   packs.set(key, p);
   return p;
+}
+
+/** A block-compressed texture array: each level holds every surface's slice of that level, in order. */
+function packCompressed(surfaces: Surface[], pick: (s: Surface) => Hctx, size: number, srgb: boolean, aniso?: number): THREE.CompressedArrayTexture {
+  const first = pick(surfaces[0]);
+  const mips = first.mips.map((m, l) => {
+    const parts = surfaces.map((s) => pick(s).mips[l].data);
+    const data = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+    let o = 0;
+    for (const part of parts) {
+      data.set(part, o);
+      o += part.length;
+    }
+    return { data, width: m.width, height: m.height };
+  });
+  const t = new THREE.CompressedArrayTexture(mips, size, size, surfaces.length, hctxFormat(first.format));
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = false;
+  t.anisotropy = aniso ?? surfaces[0].set.map.anisotropy;
+  t.needsUpdate = true;
+  return t;
 }
 
 const COMMON_FRAG = /* glsl */ `

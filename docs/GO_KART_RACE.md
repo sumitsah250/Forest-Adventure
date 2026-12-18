@@ -65,11 +65,40 @@ its colour; the race panel shows your last lap's time.
 | `src/campus/main.ts` | `startRace` (Kalki stowed and brought back, rewards), the `race` mode in the loop, prompt, pause menu, map marker, the dashboard |
 | `src/campus/missions.ts` | The `race` mission step |
 | `src/character/person.ts` | `cheer()` for the crowds |
-| `src/audio/audio.ts` | `airHorn`, `horn`, `crash` |
+| `src/audio/audio.ts` | `airHorn`, `horn`, `crash`; the music bus the score plays on |
+| `src/campus/raceMusic.ts` | The race score and the crowd's murmur (`RaceMusic`, fed by `Race.mood()` every frame): see "The race's music" below |
 | `scripts/race-test.mjs` | `npm run test:race`: a whole race on autopilot, then the ending's race step |
+| `scripts/race-audio-check.mjs` | One race on autopilot with the sound recorded: the score's loudness in each part of the race, and `test-results/race-score.wav` and `race-mix.wav` to listen to |
 
 The tyres, the concrete barriers and the oil drums are the Poly Haven models (`old_tyre`, `concrete_road_barrier`,
 `Barrel_01`, built by `scripts/build-props.mjs`); without them the course falls back to drawn stand-ins.
+
+## The race's music
+
+A moody, driving electronic score in D minor at 124 BPM, synthesised as it plays (`src/campus/raceMusic.ts`;
+nothing downloaded), on the game's audio context so it pauses with the game, at the Music setting's level.
+
+| Part of the race | What plays |
+| --- | --- |
+| Grid (the intro sweep) | A low pad and a heartbeat pulse |
+| Countdown | Hats ticking in, a riser timed to peak on the green light; an impact (kick, crash, sub drop) on GO |
+| Racing | Four-on-the-floor kick, a galloping bass that ducks under it, snare, sixteenth hats, the pad; the bass and pad open up with the player's speed and more with boost; an arpeggio when the player is in the top two or boosting |
+| Final lap | A snare roll into it, a darker progression (Dm, Bb, Gm, A) with a lead line, crashes |
+| Finish | A stinger: a major chord for a win, a minor one with a falling sub otherwise; then a slow outro under the replay and results |
+| Jump close-ups, big crashes (the race's slow motion) and spinning out | The whole score sinks under a low-pass |
+
+Under it, the crowd: a murmur of voices from the nearest group of spectators (louder as the player nears them),
+cheers rising out of it, a wave of them at the finish; the roar as the player passes each group stays on top. It is
+on the ambience bus.
+
+| You hear | Change (raceMusic.ts) |
+| --- | --- |
+| The score too loud / quiet against the engines | `level` (0.55; the Music setting scales it too) |
+| Too fast / slow | `BPM` |
+| Different harmony | `C` (chords) and `PROG` (one chord a bar, per part of the race) |
+| A layer too loud / missing in some part of the race | `MIX` (per part, 0..1 each layer) |
+| The speed doesn't open the sound up enough | The `bassFilter` and `padFilter` targets in `update()` |
+| The crowd too loud / too busy | The crowd `level` and `cheerIn` intervals in `crowdUpdate()` |
 
 ## Tuning
 

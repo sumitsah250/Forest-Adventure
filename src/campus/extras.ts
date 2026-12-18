@@ -9,13 +9,14 @@ import * as THREE from 'three';
 import { DATA, pointInPoly, centroid, type Pt } from './geo.ts';
 import type { CampusGround } from './ground.ts';
 import { CheckRing, animateItem, passModel, shardModel } from './actors.ts';
-import { TRIAL_MEDALS, TRIAL_ROUTE } from './story.ts';
+import { TRIAL_COURSE, TRIAL_MEDALS } from './story.ts';
 import { resample } from './missions.ts';
 import { has, saveProfile, type Profile } from './profile.ts';
 import type { CampusUI } from './ui.ts';
 import type { GoalEvent } from './meta.ts';
 
-const GHOST_KEY = 'campus-trial-ghost-v1';
+// v2: the course now ends at the hostel gate (a v1 ghost ran on in among the hostels).
+const GHOST_KEY = 'campus-trial-ghost-v2';
 /** Seconds between recorded ghost samples (position + rotation). */
 const GHOST_DT = 0.1;
 
@@ -70,7 +71,7 @@ export interface TrialCourseDef {
 
 /** The original Kalki Time Trial on the ring road (stories 1 and 2 unlock it with 'trial'). */
 const RING_TRIAL: TrialCourseDef = {
-  id: 'ring', name: 'Kalki Time Trial', route: TRIAL_ROUTE, medals: TRIAL_MEDALS, ghostKey: GHOST_KEY, unlock: 'trial',
+  id: 'ring', name: 'Kalki Time Trial', route: TRIAL_COURSE, medals: TRIAL_MEDALS, ghostKey: GHOST_KEY, unlock: 'trial',
   best: (p) => p.trialBest,
   setBest: (p, t) => {
     p.trialBest = t;

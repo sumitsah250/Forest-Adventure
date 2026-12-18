@@ -111,7 +111,7 @@ export function studentOutfit(i: number): Outfit {
 export function walkSurface(ground: CampusGround, physics: PhysicsWorld): { heightAt(x: number, z: number): number } {
   const R = physics.R;
   const ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
-  const filter = groups(PROBE, GROUP.STATIC);
+  const filter = groups(PROBE, GROUP.STATIC | GROUP.WALKWAY);
   const REACH = 2.6;
   return {
     heightAt(x: number, z: number): number {

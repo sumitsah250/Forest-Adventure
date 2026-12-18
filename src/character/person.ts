@@ -61,7 +61,34 @@ const ARMS = {
   talk: handsPair(0.2, 0.93, 0.36, [-0.2, 0.35, 1], [0.3, 1, 0]),
   // Cheering: both fists up over the head.
   cheer: handsPair(0.3, 1.92, 0.14, [0.15, 1, 0.15], [0, 0, 1]),
+  // Acting in a story scene (Person.direct), each written for the left hand (the right is its mirror):
+  // pointing ahead, arms folded, a hand on the hip, typing at a desk, holding a paper up to read, a radio at the
+  // ear, a hand at the chin, and a palm turned up as they explain.
+  point: handsPair(0.24, 1.42, 0.55, [0.05, 0.12, 1], [0, 1, 0]),
+  crossed: handsPair(-0.1, 1.2, 0.22, [-1, 0.05, 0.05], [0, 1, 0]),
+  hips: handsPair(0.26, 1.0, -0.02, [-0.4, -0.7, -0.3], [0, 0, -1]),
+  type: handsPair(0.16, 0.8, 0.45, [0, -0.25, 1], [-1, 0, 0]),
+  hold: handsPair(0.13, 1.12, 0.32, [-0.35, 0.45, 0.8], [0, 1, 0]),
+  phone: handsPair(0.1, 1.6, 0.06, [-0.2, 1, 0.1], [0, 0, 1]),
+  think: handsPair(0.04, 1.45, 0.2, [-0.2, 1, 0.2], [0, 0, 1]),
+  open: handsPair(0.3, 1.05, 0.38, [0.3, 0.2, 1], [0, 1, 0]),
 };
+
+/** What a hand does in a story scene (Person.direct). */
+export type Gesture = 'hang' | 'talk' | 'point' | 'crossed' | 'hips' | 'type' | 'hold' | 'phone' | 'think' | 'open';
+
+/**
+ * Stage directions for a story scene (campus/scenes.ts): where they look, which way they face, what each hand
+ * does, and how much they are talking (0..1: nods and hand beats; the scene drives it from the voice's loudness).
+ * Anything left out keeps their own behaviour; `direct(null)` gives them back to it.
+ */
+export interface Direction {
+  look?: THREE.Vector3 | null;
+  face?: number | null;
+  left?: Gesture;
+  right?: Gesture;
+  talking?: number;
+}
 type ArmPose = keyof typeof ARMS;
 
 export class Person {
@@ -197,6 +224,9 @@ export class Person {
   private stumble = new THREE.Vector3();
   private glareT = 0;
   private glare = new THREE.Vector3();
+  /** Something caught their eye (notice()): seconds left looking and where. */
+  private noticeT = 0;
+  private noticeAt = new THREE.Vector3();
 
   /** Knocked down: seconds in (-1: on their feet), why, how hard, how long they lie there. */
   private downT = -1;
@@ -247,6 +277,79 @@ export class Person {
     this.seat = { at: new THREE.Vector3(x, y, z), facing };
     this.sitK = 1;
     this.anim.reset(this.seat.at, facing);
+  }
+
+  /** A story scene's directions (null: their own behaviour), and the time they have been followed (for the beats). */
+  private stage: Direction | null = null;
+  private stageT = 0;
+  private stageLook = new THREE.Vector3();
+  /** Hands easing between poses: 0 hanging, 1 the gesture, per hand. */
+  private stageK = [0, 0];
+  private stageFrom: [Gesture, Gesture] = ['hang', 'hang'];
+
+  /** Follow a scene's directions (see Direction), or with null go back to their own behaviour. */
+  direct(d: Direction | null): void {
+    if (!d) {
+      this.stage = null;
+      return;
+    }
+    if (!this.stage) this.stageT = 0;
+    this.stage = { ...this.stage, ...d };
+  }
+
+  /** Being directed by a scene. */
+  get directed(): boolean {
+    return this.stage !== null;
+  }
+
+  /** Sitting on a seat (sit()). */
+  get seated(): boolean {
+    return this.seat !== null;
+  }
+
+  /** Both wrists for a scene: each hand from hanging toward its gesture, with talking beats on a free hand. */
+  private stageHands(dt: number): HandTargets {
+    const st = this.stage!;
+    const want: [Gesture, Gesture] = [st.left ?? 'hang', st.right ?? 'hang'];
+    const talk = THREE.MathUtils.clamp(st.talking ?? 0, 0, 1);
+    for (let i = 0; i < 2; i += 1) {
+      if (want[i] !== this.stageFrom[i]) {
+        // A new gesture: through hanging, so the hand never crosses the body in a straight line.
+        this.stageK[i] = Math.max(0, this.stageK[i] - dt * 4);
+        if (this.stageK[i] <= 0) this.stageFrom[i] = want[i];
+      } else this.stageK[i] = Math.min(1, this.stageK[i] + dt * 2.6);
+    }
+    const hand = (side: 0 | 1, out: { pos: THREE.Vector3; dir: THREE.Vector3; thumb: THREE.Vector3 }) => {
+      const g = this.stageFrom[side];
+      const H = ARMS.hang;
+      let P = ARMS[g === 'hang' ? 'hang' : g];
+      let k = smooth(this.stageK[side]);
+      // Talking: a free hand (hanging or loosely "talk") beats between hanging and an open palm.
+      if ((g === 'hang' || g === 'talk') && talk > 0.05) {
+        P = ARMS.open;
+        const beat = 0.5 + 0.5 * Math.sin(this.stageT * 2.3 + side * 2.1);
+        k = Math.max(k * (g === 'talk' ? 1 : 0), talk * (0.35 + 0.5 * beat) * (side ? 1 : 0.7));
+      }
+      out.pos.lerpVectors(H[0], P[0], k);
+      out.dir.lerpVectors(H[1], P[1], k).normalize();
+      out.thumb.lerpVectors(H[2], P[2], k).normalize();
+      if (side === 1) {
+        out.pos.x = -out.pos.x;
+        out.dir.x = -out.dir.x;
+        out.thumb.x = -out.thumb.x;
+      }
+    };
+    hand(0, this.hands.left!);
+    hand(1, this.hands.right!);
+    return this.hands;
+  }
+
+  /** Where a directed person looks: their target, nodding a little as they talk. */
+  private stageLookAt(): THREE.Vector3 | null {
+    const st = this.stage!;
+    if (!st.look) return null;
+    const talk = st.talking ?? 0;
+    return this.stageLook.copy(st.look).setY(st.look.y + Math.sin(this.stageT * 6.5) * 0.04 * talk);
   }
 
   /** Their head, where someone talking to them looks. */
@@ -372,6 +475,17 @@ export class Person {
     const k = 1 - Math.exp(-6 * dt);
     this.avoid.x += (wx - this.avoid.x) * k;
     this.avoid.z += (wz - this.avoid.z) * k;
+  }
+
+  /**
+   * Something caught their eye at `at` (world: someone vaulting a bench nearby, a hard landing, a thump against a
+   * wall): the head turns to it for `seconds`, a little late, as people's do. Walkers keep walking; nothing changes
+   * while they are down, dodging or fleeing.
+   */
+  notice(at: THREE.Vector3, seconds = 1.5): void {
+    if (this.hidden || this.downT >= 0 || this.dodgeT >= 0) return;
+    this.noticeAt.copy(at);
+    this.noticeT = Math.max(this.noticeT, seconds);
   }
 
   /**
@@ -665,6 +779,13 @@ export class Person {
         const want = Math.atan2(vel.x, vel.z);
         this.facing += angleDiff(this.facing, want) * (1 - Math.exp(-8 * dt));
       }
+    } else if (this.stage && !this.route) {
+      // A story scene: their mark's facing (or toward who they look at), their eyes where the scene says.
+      this.stageT += dt;
+      const st = this.stage;
+      const want = st.face ?? (st.look ? Math.atan2(st.look.x - this.pos.x, st.look.z - this.pos.z) : this.facing);
+      this.facing += angleDiff(this.facing, want) * (1 - Math.exp(-5 * dt));
+      lookAt = this.stageLookAt();
     } else if (!this.route && player && player.distanceToSquared(this.pos) < 7 * 7) {
       // Turn to face the player when they come close.
       lookAt = this.look.set(player.x, player.y + 1.55, player.z);
@@ -682,11 +803,17 @@ export class Person {
       }
       if (this.hasGlance) lookAt = this.glance;
     }
+    if (this.noticeT > 0) {
+      // A glance at whatever caught their eye; walkers keep walking, the head turns as they pass.
+      this.noticeT -= dt;
+      if (this.glareT <= 0) lookAt = this.noticeAt;
+    }
     const at = this.drawnPos;
     at.y = this.offset.lengthSq() + this.avoid.lengthSq() > 0 ? this.ground.heightAt(at.x, at.z) : this.pos.y;
     // Cheering (standing still): fists pumping over the head, a bounce at the knees, eyes on the racer.
     let hands: HandTargets | null = null;
     let crouch = this.flinch * 0.25;
+    if (this.stage && !this.route && this.glareT <= 0 && !this.returning && !this.cheering) hands = this.stageHands(dt);
     if (this.cheering && !this.route && this.glareT <= 0 && !this.returning) {
       this.cheerT -= dt;
       this.cheerPh += dt;
@@ -884,6 +1011,10 @@ export class Person {
     if (this.glareT > 0) {
       this.glareT -= dt;
       lookAt = this.glare;
+    } else if (this.stage?.look) {
+      this.stageT += dt;
+      lookAt = this.stageLookAt()!;
+      this.talkT = (this.stage.talking ?? 0) > 0.05 ? 0.4 : 0;
     } else if (player && player.distanceToSquared(this.pos) < 6 * 6) {
       lookAt = this.look.set(player.x, player.y + 1.55, player.z);
     } else {
@@ -925,6 +1056,17 @@ export class Person {
     l.pos.copy(r.pos).lerp(T[0], this.talkK);
     l.dir.copy(r.dir).lerp(T[1], this.talkK).normalize();
     l.thumb.copy(r.thumb).lerp(T[2], this.talkK).normalize();
+    // Typing at a desk (a scene's direction): both hands forward onto the keys.
+    if (this.stage && (this.stage.left === 'type' || this.stage.right === 'type')) {
+      const Y = ARMS.type;
+      const q = k * 0.9;
+      l.pos.lerp(Y[0], q);
+      l.dir.lerp(Y[1], q).normalize();
+      l.thumb.lerp(Y[2], q).normalize();
+      r.pos.lerp(Y[0], q);
+      r.dir.lerp(Y[1], q).normalize();
+      r.thumb.lerp(Y[2], q).normalize();
+    }
     r.pos.x = -r.pos.x;
     r.dir.x = -r.dir.x;
     r.thumb.x = -r.thumb.x;

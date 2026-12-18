@@ -1,17 +1,24 @@
 {
   "name": "hollow-creek",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "A realistic forest mystery and exploration game built with three.js and Rapier.",
+  "author": "Sumix Developers",
   "type": "module",
+  "main": "electron/main.mjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "desktop": "vite build && electron .",
+    "dist:win": "node scripts/build-desktop.mjs",
+    "dist:mac": "node scripts/build-mac.mjs",
+    "test:desktop": "node scripts/desktop-test.mjs",
     "test:sim": "node tests/sim.test.ts",
     "test:kalki": "node tests/kalki-sim.ts",
     "test:player": "node tests/player-sim.ts",
+    "test:traversal": "node tests/traversal-sim.ts",
     "test:browser": "node scripts/browser-test.mjs",
     "test:campus": "node scripts/campus-test.mjs play",
     "test:scan": "node scripts/scan-check.mjs",
@@ -19,21 +26,82 @@
     "test:campaign": "node scripts/campaign-test.mjs",
     "test:smoke": "node scripts/smoke-test.mjs",
     "test:race": "node scripts/race-test.mjs",
+    "voices": "node scripts/voice-lines.mjs",
+    "test:voices": "node scripts/voice-check.mjs",
+    "test:cast": "node scripts/cast-check.mjs && node scripts/cast-check.mjs --story 3",
     "campus:data": "node scripts/build-campus-data.mjs",
     "campus:scan": "node --max-old-space-size=8192 scripts/build-campus-scan.mjs",
     "trees": "node --max-old-space-size=6144 scripts/build-trees.mjs",
     "icons": "node scripts/build-icons.mjs",
     "trailer": "node scripts/capture-trailer.mjs"
   },
-  "dependencies": {
-    "@dimforge/rapier3d-compat": "0.21.0",
-    "three": "0.186.1"
-  },
   "devDependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
     "@types/three": "0.186.0",
+    "electron": "45.6.2",
+    "electron-builder": "26.18.0",
     "playwright-core": "1.64.0",
     "sharp": "^0.34.4",
+    "three": "0.186.1",
     "typescript": "7.0.2",
     "vite": "8.3.4"
+  },
+  "build": {
+    "appId": "com.sumixdevelopers.campusquest",
+    "productName": "Campus Quest",
+    "copyright": "Copyright © 2026 Sumix Developers",
+    "extraMetadata": {
+      "description": "Campus Quest: an open-world adventure at IOE Paschimanchal Campus, Pokhara"
+    },
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraFiles": [
+      {
+        "from": "build/README.txt",
+        "to": "README.txt"
+      }
+    ],
+    "asar": true,
+    "electronDist": "node_modules/electron/dist",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "executableName": "CampusAdventure",
+      "requestedExecutionLevel": "asInvoker"
+    },
+    "nsis": {
+      "artifactName": "CampusAdventure-Setup.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Campus Quest",
+      "uninstallDisplayName": "Campus Quest",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp",
+      "include": "build/installer.nsh"
+    }
   }
 }

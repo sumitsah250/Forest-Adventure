@@ -1,0 +1,2628 @@
+[
+ {
+  "n": 1,
+  "who": "mitra",
+  "from": "v2-lights-out",
+  "path": [
+   "T.m1.mitraStart[0]"
+  ],
+  "old": "Power failure logged at 6:52 PM. Lockdown rule applied: protect the exam.",
+  "text": "Power failure logged at 6:52 PM. Lockdown rule applied: protect the exam.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 2,
+  "who": "mitra",
+  "from": "v2-lights-out",
+  "path": [
+   "T.m1.mitraStart[1]"
+  ],
+  "old": "Intruder identified: {name}, roll {roll}. Please remain where you are.",
+  "text": "Intruder identified: {name}, roll {roll}. Please remain where you are.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 3,
+  "who": "asha",
+  "from": "v2-lights-out",
+  "path": [
+   "T.m1.ashaRun[0]"
+  ],
+  "old": "That was not you, I know it. Get behind the RIC and stay out of the drone lights!",
+  "text": "That wasn't you, I know it wasn't. Get behind the RIC, and stay out of the drone lights!",
+  "direct": "[breathless] That wasn't you… I know it wasn't. [urgent] Get behind the RIC, and stay out of the drone lights!",
+  "rec": true,
+  "cost": 135,
+  "batch": 1
+ },
+ {
+  "n": 4,
+  "who": "mitra",
+  "from": "v2-lights-out",
+  "path": [
+   "T.m1.mitraEnd[0]"
+  ],
+  "old": "Main gate sealed. The breach report on {name} goes to the Campus Chief at 6:00 AM.",
+  "text": "Main gate sealed. The breach report on {name} goes to the Campus Chief at 6:00 AM.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 5,
+  "who": "mitra",
+  "from": "v2-lights-out",
+  "path": [
+   "T.m1.mitraEnd[1]"
+  ],
+  "old": "You have one night. I suggest sleep.",
+  "text": "You have one night. Personally… I suggest sleep.",
+  "direct": "[calm] You have one night. [short pause] Personally… I suggest sleep.",
+  "rec": true,
+  "cost": 69,
+  "batch": 1
+ },
+ {
+  "n": 6,
+  "who": "asha",
+  "from": "v2-lights-out",
+  "path": [
+   "T.m1.ashaEnd[0]"
+  ],
+  "old": "Every gate is shut, and at six the exam paper leaks under your login.",
+  "text": "Every gate's shut. And at six, the exam paper leaks… under your login.",
+  "direct": "[tense] Every gate's shut. And at six, the exam paper leaks… under YOUR login.",
+  "rec": true,
+  "cost": 100,
+  "batch": 1
+ },
+ {
+  "n": 7,
+  "who": "asha",
+  "from": "v2-lights-out",
+  "path": [
+   "T.m1.ashaEnd[1]"
+  ],
+  "old": "So we find who really did this. Tonight.",
+  "text": "So we find out who really did this. Tonight.",
+  "direct": "[determined] So we find out who really did this. [pause] Tonight.",
+  "rec": true,
+  "cost": 87,
+  "batch": 1
+ },
+ {
+  "n": 8,
+  "who": "sumit",
+  "from": "v2-backup-power",
+  "path": [
+   "T.m3.sumitRadio[0]"
+  ],
+  "old": "Sumit dai here. A drone is cutting through that door, so be quick.",
+  "text": "Sumit dai here. There's a drone cutting through that door… so be quick, yeah?",
+  "direct": "[calm] Sumit dai here. [urgent] There's a drone cutting through that door… so be quick, yeah?",
+  "rec": true,
+  "cost": 115,
+  "batch": 1
+ },
+ {
+  "n": 9,
+  "who": "sumit",
+  "from": "v2-backup-power",
+  "path": [
+   "T.m3.sumitRadio[1]"
+  ],
+  "old": "These locks came down at 6:55 sharp. Bad luck for all of us.",
+  "text": "These locks came down at 6:55 sharp. Bad luck for all of us, huh?",
+  "direct": "[casually] These locks came down at 6:55 sharp. [chuckles] Bad luck for all of us, huh?",
+  "rec": true,
+  "cost": 109,
+  "batch": 1
+ },
+ {
+  "n": 10,
+  "who": "asha",
+  "from": "v2-landslide",
+  "path": [
+   "T.m5.ashaEnd[1]"
+  ],
+  "old": "He dropped his sandbag and ran. Grey hoodie and all.",
+  "text": "He just dropped his sandbag and ran. Grey hoodie and all.",
+  "direct": "[disbelief] He just dropped his sandbag and ran. [sarcastic] Grey hoodie and all.",
+  "rec": true,
+  "cost": 103,
+  "batch": 1
+ },
+ {
+  "n": 11,
+  "who": "sumit",
+  "from": "v2-signal",
+  "path": [
+   "T.m7.sumitStart[0]"
+  ],
+  "old": "Sumit dai here. Asha is not answering, so you get me, lucky you.",
+  "text": "Sumit dai here. Asha's not answering… so you get me, lucky you.",
+  "direct": "[cheerfully] Sumit dai here. Asha's not answering… so you get me. [chuckles] Lucky you.",
+  "rec": true,
+  "cost": 109,
+  "batch": 1
+ },
+ {
+  "n": 12,
+  "who": "sumit",
+  "from": "v2-signal",
+  "path": [
+   "T.m7.sumitStart[1]"
+  ],
+  "old": "MITRA talks to its drones through a hidden relay. I designed it that way.",
+  "text": "MITRA talks to its drones through a hidden relay. I, uh… designed it that way.",
+  "direct": "MITRA talks to its drones through a hidden relay. [awkwardly] I, uh… designed it that way.",
+  "rec": true,
+  "cost": 112,
+  "batch": 1
+ },
+ {
+  "n": 13,
+  "who": "sumit",
+  "from": "v2-signal",
+  "path": [
+   "T.m7.sumitStart[2]"
+  ],
+  "old": "Two bearings and we have it.",
+  "text": "Two bearings, and we've got it.",
+  "direct": "[confident] Two bearings, and we've got it.",
+  "rec": true,
+  "cost": 65,
+  "batch": 1
+ },
+ {
+  "n": 14,
+  "who": "sumit",
+  "from": "v2-signal",
+  "path": [
+   "T.m7.sumitCross[0]"
+  ],
+  "old": "The lines cross at the Saraswati Temple. Four drones, I count four.",
+  "text": "The lines cross at the Saraswati Temple. Four drones… yeah, I count four.",
+  "direct": "The lines cross at the Saraswati Temple. [focused] Four drones… yeah, I count four.",
+  "rec": true,
+  "cost": 105,
+  "batch": 1
+ },
+ {
+  "n": 15,
+  "who": "sumit",
+  "from": "v2-signal",
+  "path": [
+   "T.m7.sumitCross[1]"
+  ],
+  "old": "Stay out of the lights. I would come myself, but, you know, my knee.",
+  "text": "Stay out of the lights. I'd come myself, but… you know, my knee.",
+  "direct": "Stay out of the lights. [sheepishly] I'd come myself, but… you know, my knee.",
+  "rec": true,
+  "cost": 99,
+  "batch": 1
+ },
+ {
+  "n": 16,
+  "who": "mitra",
+  "from": "v2-signal",
+  "path": [
+   "T.m7.mitraEnd[0]"
+  ],
+  "old": "Relay offline. I… remember an order.",
+  "text": "Relay offline. I… I remember an order.",
+  "direct": "[hesitant] Relay offline. [pause] I… I remember an order.",
+  "rec": true,
+  "cost": 57,
+  "batch": 1
+ },
+ {
+  "n": 17,
+  "who": "mitra",
+  "from": "v2-signal",
+  "path": [
+   "T.m7.mitraEnd[1]"
+  ],
+  "old": "Time 6:55 PM, account agurung. Terminal EXAM-CONSOLE-01.",
+  "text": "Time 6:55 PM, account agurung. Terminal EXAM-CONSOLE-01.",
+  "direct": "[slowly] Time 6:55 PM, account agurung. [short pause] Terminal EXAM-CONSOLE-01.",
+  "rec": true,
+  "cost": 86,
+  "batch": 1
+ },
+ {
+  "n": 18,
+  "who": "sumit",
+  "from": "v2-signal",
+  "path": [
+   "T.m7.sumitEnd[0]"
+  ],
+  "old": "Did it say something? Never mind, it is confused.",
+  "text": "Wait, did it say something? Never mind… it's confused.",
+  "direct": "[nervous] Wait, did it say something? [dismissively] Never mind… it's confused.",
+  "rec": true,
+  "cost": 101,
+  "batch": 1
+ },
+ {
+  "n": 19,
+  "who": "sumit",
+  "from": "v2-signal",
+  "path": [
+   "T.m7.sumitEnd[1]"
+  ],
+  "old": "Bring that relay to me. I will keep it safe.",
+  "text": "Bring that relay to me. I'll keep it safe, don't worry.",
+  "direct": "[smoothly] Bring that relay to me. I'll keep it safe, don't worry.",
+  "rec": true,
+  "cost": 88,
+  "batch": 1
+ },
+ {
+  "n": 20,
+  "who": "mitra",
+  "from": "v2-runaway",
+  "path": [
+   "T.m8.mitraStart[0]"
+  ],
+  "old": "A courier unit is leaving with my backup key. I did not order that.",
+  "text": "A courier unit is leaving with my backup key. I did not order that.",
+  "direct": "[surprised] A courier unit is leaving with my backup key. [pause] I did not order that.",
+  "rec": true,
+  "cost": 87,
+  "batch": 1
+ },
+ {
+  "n": 21,
+  "who": "mitra",
+  "from": "v2-runaway",
+  "path": [
+   "T.m8.mitraStart[1]"
+  ],
+  "old": "I do not know who did. This is new for me.",
+  "text": "I do not know who did. This is… new, for me.",
+  "direct": "[nervous] I do not know who did. [pause] This is… new, for me.",
+  "rec": true,
+  "cost": 62,
+  "batch": 1
+ },
+ {
+  "n": 22,
+  "who": "asha",
+  "from": "v2-runaway",
+  "path": [
+   "T.sc.ashaHostel"
+  ],
+  "old": "I am in the boys' hostel common room, with Mama. Sorry I went quiet.",
+  "text": "I'm in the boys' hostel common room, with Mama. Sorry… I went quiet on you.",
+  "direct": "[softly] I'm in the boys' hostel common room, with Mama. [guilty] Sorry… I went quiet on you.",
+  "rec": true,
+  "cost": 115,
+  "batch": 1
+ },
+ {
+  "n": 23,
+  "who": "asha",
+  "from": "v2-runaway",
+  "path": [
+   "T.m8.ashaEnd[1]"
+  ],
+  "old": "I was in the RIC until 7:02. Someone else used my account.",
+  "text": "I was in the RIC until 7:02. Someone else used my account… not me.",
+  "direct": "[firmly] I was in the RIC until 7:02. Someone else used my account… not me.",
+  "rec": true,
+  "cost": 100,
+  "batch": 1
+ },
+ {
+  "n": 24,
+  "who": "mitra",
+  "from": "v2-sunrise",
+  "path": [
+   "T.m10.mitraHint[0]"
+  ],
+  "old": "Layer one is down. The second is a handshake, so repeat what you see.",
+  "text": "Layer one is down. The second is a handshake: repeat exactly what you see.",
+  "direct": "[focused] Layer one is down. The second is a handshake… repeat exactly what you see.",
+  "rec": true,
+  "cost": 84,
+  "batch": 1
+ },
+ {
+  "n": 25,
+  "who": "asha",
+  "from": "v2-sunrise",
+  "path": [
+   "T.m10.ashaModules[0]"
+  ],
+  "old": "The firewall is down! Three of MITRA's core modules are still out there.",
+  "text": "The firewall's down! But three of MITRA's core modules are still out there.",
+  "direct": "[excited] The firewall's down! [urgent] But three of MITRA's core modules are still out there.",
+  "rec": true,
+  "cost": 116,
+  "batch": 1
+ },
+ {
+  "n": 26,
+  "who": "asha",
+  "from": "v2-sunrise",
+  "path": [
+   "T.m10.ashaModules[1]"
+  ],
+  "old": "Power House, Electrical Lab, Machining Workshop. Take Kalki!",
+  "text": "Power House, Electrical Lab, Machining Workshop… take Kalki!",
+  "direct": "[quickly] Power House, Electrical Lab, Machining Workshop… take Kalki!",
+  "rec": true,
+  "cost": 92,
+  "batch": 1
+ },
+ {
+  "n": 27,
+  "who": "asha",
+  "from": "v2-sunrise",
+  "path": [
+   "T.m10.ashaBike[0]"
+  ],
+  "old": "Sumit is on his motorbike with the red pen drive!",
+  "text": "It's Sumit! He's on his motorbike with the red pen drive!",
+  "direct": "[shouting] It's Sumit! He's on his motorbike with the red pen drive!",
+  "rec": true,
+  "cost": 90,
+  "batch": 1
+ },
+ {
+  "n": 28,
+  "who": "asha",
+  "from": "v2-sunrise",
+  "path": [
+   "T.m10.ashaBike[1]"
+  ],
+  "old": "He is going round the ring road for the main gate. Catch him!",
+  "text": "He's taking the ring road to the main gate. Go, catch him!",
+  "direct": "[urgent] He's taking the ring road to the main gate. Go, catch him!",
+  "rec": true,
+  "cost": 89,
+  "batch": 1
+ },
+ {
+  "n": 29,
+  "who": "mitra",
+  "from": "v2-sunrise",
+  "path": [
+   "T.m10.mitraRemember[0]"
+  ],
+  "old": "Good morning, {name}. I will remember tonight, and who stood by me.",
+  "text": "Good morning, {name}. I will remember tonight… and who stood by me.",
+  "direct": "[warmly] Good morning. [pause] I will remember tonight… and who stood by me.",
+  "rec": true,
+  "cost": 76,
+  "batch": 1
+ },
+ {
+  "n": 30,
+  "who": "mitra",
+  "from": "v2-sunrise",
+  "path": [
+   "T.m10.mitraRemember[1]",
+   "T.m10.mitraForget[1]"
+  ],
+  "old": "Exam paper sealed. Gates opening.",
+  "text": "Exam paper sealed. Gates opening.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 31,
+  "who": "mitra",
+  "from": "v2-sunrise",
+  "path": [
+   "T.m10.mitraForget[0]"
+  ],
+  "old": "Good morning. I do not know you, {name}, but my logs say I owe you thanks.",
+  "text": "Good morning. I do not know you, {name}… but my logs say I owe you thanks.",
+  "direct": "[curious] Good morning. I do not know you… [softly] but my logs say I owe you thanks.",
+  "rec": true,
+  "cost": 85,
+  "batch": 1
+ },
+ {
+  "n": 32,
+  "who": "asha",
+  "from": "v2-fest",
+  "path": [
+   "T.ending.ashaRace[0]"
+  ],
+  "old": "One more thing, hero. The Automobile Club's go-kart race opens the fest, and they kept a kart for you.",
+  "text": "Oh, one more thing, hero. The Automobile Club's go-kart race opens the fest… and they saved a kart for you.",
+  "direct": "[playfully] Oh, one more thing, hero. [excited] The Automobile Club's go-kart race opens the fest… and they saved a kart for you.",
+  "rec": true,
+  "cost": 151,
+  "batch": 1
+ },
+ {
+  "n": 33,
+  "who": "asha",
+  "from": "v2-fest",
+  "path": [
+   "T.ending.ashaRace[1]"
+  ],
+  "old": "Sign up at their desk by the start line, on the main road by the fountain. Two laps of the whole campus!",
+  "text": "Sign up at their desk by the start line, on the main road by the fountain. Two laps of the whole campus!",
+  "direct": "Sign up at their desk by the start line, on the main road by the fountain. [excited] Two laps of the whole campus!",
+  "rec": true,
+  "cost": 136,
+  "batch": 1
+ },
+ {
+  "n": 34,
+  "who": "asha",
+  "from": "v2-fest",
+  "path": [
+   "T.ending.ashaRace[2]"
+  ],
+  "old": "Jay says he will win. Prove him wrong!",
+  "text": "Jay says he's going to win. Please… prove him wrong!",
+  "direct": "[laughs] Jay says he's going to win. [playfully] Please… prove him wrong!",
+  "rec": true,
+  "cost": 95,
+  "batch": 1
+ },
+ {
+  "n": 35,
+  "who": "mitra",
+  "from": "v2-fest",
+  "path": [
+   "T.ending.mitra[0]"
+  ],
+  "old": "The fest is open. Try the chiya.",
+  "text": "The fest is open. And please… try the chiya.",
+  "direct": "[happy] The fest is open. [warmly] And please… try the chiya.",
+  "rec": true,
+  "cost": 61,
+  "batch": 1
+ },
+ {
+  "n": 36,
+  "who": "mitra",
+  "from": "m1-volunteer",
+  "path": [
+   "T.sc.mitraPass"
+  ],
+  "old": "Volunteer pass accepted. Exam Section, 6:40 PM.",
+  "text": "Volunteer pass accepted. Exam Section, 6:40 PM.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 37,
+  "who": "asha",
+  "from": "m1-kalki",
+  "path": [
+   "T.m1.ashaMeet[0]"
+  ],
+  "old": "I run MITRA for the Exam Section, and it has never lied before. Someone fed it your name.",
+  "text": "I run MITRA for the Exam Section, and it's never lied before. Someone fed it your name.",
+  "direct": "[serious] I run MITRA for the Exam Section, and it's never lied before. [pause] Someone fed it your name.",
+  "rec": true,
+  "cost": 127,
+  "batch": 1
+ },
+ {
+  "n": 38,
+  "who": "asha",
+  "from": "m1-kalki",
+  "path": [
+   "T.m1.ashaMeet[1]"
+  ],
+  "old": "I have wheels. Do not laugh.",
+  "text": "I've got wheels. Don't laugh.",
+  "direct": "[embarrassed] I've got wheels. [laughs] Don't laugh.",
+  "rec": true,
+  "cost": 74,
+  "batch": 1
+ },
+ {
+  "n": 39,
+  "who": "dhungana",
+  "from": "m2-workshop",
+  "path": [
+   "T.m2.dhungana1[0]"
+  ],
+  "old": "Kalki is out during a lockdown? Then she had better run well.",
+  "text": "Kalki's out, in a lockdown? Then she'd better run well.",
+  "direct": "[gruffly] Kalki's out, in a lockdown? [short pause] Then she'd better run well.",
+  "rec": true,
+  "cost": 101,
+  "batch": 2
+ },
+ {
+  "n": 40,
+  "who": "dhungana",
+  "from": "m2-workshop",
+  "path": [
+   "T.m2.dhungana1[1]"
+  ],
+  "old": "She is low on fuel. Prime the pump with three clean strokes.",
+  "text": "She's low on fuel. Prime the pump… three clean strokes.",
+  "direct": "[matter of fact] She's low on fuel. Prime the pump… three clean strokes.",
+  "rec": true,
+  "cost": 94,
+  "batch": 2
+ },
+ {
+  "n": 41,
+  "who": "dhungana",
+  "from": "m2-pumped",
+  "path": [
+   "T.m2.dhungana2[0]"
+  ],
+  "old": "A full tank, and she sounds healthy.",
+  "text": "Full tank. And listen to her… she sounds healthy.",
+  "direct": "[pleased] Full tank. And listen to her… she sounds healthy.",
+  "rec": true,
+  "cost": 81,
+  "batch": 2
+ },
+ {
+  "n": 42,
+  "who": "dhungana",
+  "from": "m2-pumped",
+  "path": [
+   "T.m2.dhungana2[1]"
+  ],
+  "old": "Drones are closing the Power House road. Drive carefully, but drive now.",
+  "text": "The drones are closing the Power House road. Drive carefully… but drive now.",
+  "direct": "[serious] The drones are closing the Power House road. Drive carefully… but drive NOW.",
+  "rec": true,
+  "cost": 108,
+  "batch": 2
+ },
+ {
+  "n": 43,
+  "who": "sumit",
+  "from": "m2-sumit",
+  "path": [
+   "T.m2.sumit[0]"
+  ],
+  "old": "I am Sumit. I built MITRA, back when I studied here.",
+  "text": "Hey, I'm Sumit. I, uh, built MITRA, back when I studied here.",
+  "direct": "[friendly] Hey, I'm Sumit. I, uh… built MITRA, back when I studied here.",
+  "rec": true,
+  "cost": 94,
+  "batch": 1
+ },
+ {
+  "n": 44,
+  "who": "sumit",
+  "from": "m2-sumit",
+  "path": [
+   "T.m2.sumit[1]"
+  ],
+  "old": "Call me Sumit dai. My own AI locked me in, can you believe it?",
+  "text": "Call me Sumit dai. My own AI locked me in… can you believe it?",
+  "direct": "Call me Sumit dai. [laughs] My own AI locked me in… can you believe it?",
+  "rec": true,
+  "cost": 95,
+  "batch": 1
+ },
+ {
+  "n": 45,
+  "who": "sumit",
+  "from": "m2-sumit",
+  "path": [
+   "T.m2.sumit[2]"
+  ],
+  "old": "So let me help. I know every cable on this campus.",
+  "text": "So, let me help. I know every cable on this campus.",
+  "direct": "[confident] So, let me help. I know every cable on this campus.",
+  "rec": true,
+  "cost": 85,
+  "batch": 1
+ },
+ {
+  "n": 46,
+  "who": "sumit",
+  "from": "m2-sumit",
+  "path": [
+   "T.m2.sumit[3]"
+  ],
+  "old": "Take radio channel 4. It has less static, usually.",
+  "text": "Take radio channel 4. Less static… usually.",
+  "direct": "Take radio channel 4. [chuckles] Less static… usually.",
+  "rec": true,
+  "cost": 76,
+  "batch": 1
+ },
+ {
+  "n": 47,
+  "who": "bhattarai",
+  "from": "m3-plan",
+  "path": [
+   "T.m3.bhattarai1[0]"
+  ],
+  "old": "Good, you came. The backup bus needs one spare fuse.",
+  "text": "Good, you came. Listen, the backup bus needs one spare fuse.",
+  "direct": "[relieved] Good, you came. [briskly] Listen, the backup bus needs one spare fuse.",
+  "rec": true,
+  "cost": 103,
+  "batch": 2
+ },
+ {
+  "n": 48,
+  "who": "sumit",
+  "from": "m3-plan",
+  "path": [
+   "T.sc.sumitFuse"
+  ],
+  "old": "The backup bus takes a sixty-three amp fuse. Ceramic, not glass; the glass ones pop.",
+  "text": "The backup bus takes a sixty-three amp fuse. Ceramic, not glass… the glass ones pop.",
+  "direct": "[knowingly] The backup bus takes a sixty-three amp fuse. Ceramic, not glass… the glass ones pop.",
+  "rec": true,
+  "cost": 118,
+  "batch": 1
+ },
+ {
+  "n": 49,
+  "who": "bhattarai",
+  "from": "m3-plan",
+  "path": [
+   "T.m3.bhattarai1[1]"
+  ],
+  "old": "It is at the Electrical Lab door. Bring it and we will have light.",
+  "text": "There's one at the Electrical Lab door. Bring it, and we'll have light.",
+  "direct": "There's one at the Electrical Lab door. Bring it, and we'll have light.",
+  "rec": true,
+  "cost": 93,
+  "batch": 2
+ },
+ {
+  "n": 50,
+  "who": "bhattarai",
+  "from": "m3-breakers",
+  "path": [
+   "T.m3.bhattarai2[0]"
+  ],
+  "old": "Well done. Now set the breakers to exactly 19.",
+  "text": "Well done. Now the breakers… set them to exactly 19.",
+  "direct": "[pleased] Well done. Now the breakers… set them to exactly 19.",
+  "rec": true,
+  "cost": 84,
+  "batch": 2
+ },
+ {
+  "n": 51,
+  "who": "bhattarai",
+  "from": "m3-screens",
+  "path": [
+   "T.m3.bhattarai3[0]"
+  ],
+  "old": "The lights are back, thanks to you.",
+  "text": "There… the lights are back. Thanks to you.",
+  "direct": "[relieved] There… the lights are back. Thanks to you.",
+  "rec": true,
+  "cost": 75,
+  "batch": 2
+ },
+ {
+  "n": 52,
+  "who": "mitra",
+  "from": "m3-screens",
+  "path": [
+   "T.m3.mitraEnd[0]"
+  ],
+  "old": "Power restored. Displaying the intruder on all screens.",
+  "text": "Power restored. Displaying the intruder on all screens.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 53,
+  "who": "mitra",
+  "from": "m3-screens",
+  "path": [
+   "T.m3.mitraEnd[1]"
+  ],
+  "old": "I was told to protect the exam. From you.",
+  "text": "I was told to protect the exam. From you.",
+  "direct": "[calm] I was told to protect the exam. [pause] From you.",
+  "rec": true,
+  "cost": 56,
+  "batch": 1
+ },
+ {
+  "n": 54,
+  "who": "bhattarai",
+  "from": "m3-screens",
+  "path": [
+   "T.m3.bhattarai3[1]"
+  ],
+  "old": "Kalki charged while we worked. Hold SHIFT for a boost.",
+  "text": "Kalki charged up while we worked. Hold SHIFT when you need a boost.",
+  "direct": "[warmly] Kalki charged up while we worked. Hold shift when you need a boost.",
+  "rec": true,
+  "cost": 98,
+  "batch": 2
+ },
+ {
+  "n": 55,
+  "who": "krishna",
+  "from": "m4-cafe",
+  "path": [
+   "T.sc.krishnaChiya"
+  ],
+  "old": "Sit. Chiya first, then what I saw.",
+  "text": "Sit, sit. Chiya first… then I'll tell you what I saw.",
+  "direct": "[warmly] Sit, sit. Chiya first… then I'll tell you what I saw.",
+  "rec": true,
+  "cost": 84,
+  "note": "recorded already?",
+  "batch": 1
+ },
+ {
+  "n": 56,
+  "who": "krishna",
+  "from": "m4-cafe",
+  "path": [
+   "T.m4.krishna1[0]"
+  ],
+  "old": "I saw someone leave the server room at 6:55. Grey fest hoodie, red pen drive.",
+  "text": "Around 6:55, someone came out of the server room. Grey fest hoodie… and a red pen drive.",
+  "direct": "[softly] Around 6:55, someone came out of the server room. [short pause] Grey fest hoodie… and a red pen drive.",
+  "rec": true,
+  "cost": 133,
+  "note": "recorded already?",
+  "batch": 1
+ },
+ {
+  "n": 57,
+  "who": "krishna",
+  "from": "m4-cafe",
+  "path": [
+   "T.m4.krishna1[1]"
+  ],
+  "old": "They dropped things by the Auditorium and the hostel. The rain will wash them away!",
+  "text": "They dropped a few things, by the Auditorium and the hostel. Go now, before the rain washes them away!",
+  "direct": "[worried] They dropped a few things, by the Auditorium and the hostel. [urgent] Go now, before the rain washes them away!",
+  "rec": true,
+  "cost": 143,
+  "batch": 1
+ },
+ {
+  "n": 58,
+  "who": "krishna",
+  "from": "m4-cafe2",
+  "path": [
+   "T.m4.krishna2[0]"
+  ],
+  "old": "A yellow strap? Students wear blue; only visitors get yellow.",
+  "text": "A yellow strap? Hmm… students wear blue, only visitors get yellow.",
+  "direct": "[curious] A yellow strap? [thoughtfully] Hmm… students wear blue. Only visitors get yellow.",
+  "rec": true,
+  "cost": 113,
+  "batch": 1
+ },
+ {
+  "n": 59,
+  "who": "krishna",
+  "from": "m4-cafe2",
+  "path": [
+   "T.m4.krishna2[1]"
+  ],
+  "old": "And half the campus owns that grey hoodie. Be careful who you blame.",
+  "text": "And half the campus owns that grey hoodie. So… be careful who you blame.",
+  "direct": "[gently] And half the campus owns that grey hoodie. [warning] So… be careful who you blame.",
+  "rec": true,
+  "cost": 113,
+  "batch": 1
+ },
+ {
+  "n": 60,
+  "who": "asha",
+  "from": "m4-board",
+  "path": [
+   "T.m4.ashaBoard[0]"
+  ],
+  "old": "Three people were here late: Jay, me, and Sumit dai.",
+  "text": "Three of us were here late. Jay… me… and Sumit dai.",
+  "direct": "[thoughtfully] Three of us were here late. Jay… me… and Sumit dai.",
+  "rec": true,
+  "cost": 88,
+  "batch": 1
+ },
+ {
+  "n": 61,
+  "who": "asha",
+  "from": "m4-board",
+  "path": [
+   "T.m4.ashaBoard[1]"
+  ],
+  "old": "I pinned all three on a board. Yes, I put myself on it.",
+  "text": "So all three go on the board. And yes… I put myself up there too.",
+  "direct": "So all three go on the board. [sighs] And yes… I put myself up there too.",
+  "rec": true,
+  "cost": 95,
+  "batch": 1
+ },
+ {
+  "n": 62,
+  "who": "asha",
+  "from": "m4-board",
+  "path": [
+   "T.m4.ashaEnd[0]"
+  ],
+  "old": "The bank above the ground is sliding! Chhetri sir needs hands at the parapet.",
+  "text": "The bank above the ground is sliding! Chhetri sir needs hands at the parapet, now.",
+  "direct": "[alarmed] The bank above the ground is sliding! Chhetri sir needs hands at the parapet, now.",
+  "rec": true,
+  "cost": 114,
+  "batch": 1
+ },
+ {
+  "n": 63,
+  "who": "chhetri",
+  "from": "m5-office",
+  "path": [
+   "T.m5.chhetri1[0]"
+  ],
+  "old": "Thank you for coming in this rain. The bank is moving and we need a sandbag wall.",
+  "text": "Thank you for coming out in this rain. The bank is moving… we need a sandbag wall.",
+  "direct": "[gratefully] Thank you for coming out in this rain. [worried] The bank is moving… we need a sandbag wall.",
+  "rec": true,
+  "cost": 127,
+  "batch": 2
+ },
+ {
+  "n": 64,
+  "who": "chhetri",
+  "from": "m5-office",
+  "path": [
+   "T.m5.chhetri1[1]"
+  ],
+  "old": "First my dumpy level, please. It was left at the Tennis Court.",
+  "text": "But first, my dumpy level, please. Someone left it at the Tennis Court.",
+  "direct": "[politely] But first, my dumpy level, please. Someone left it at the Tennis Court.",
+  "rec": true,
+  "cost": 104,
+  "batch": 2
+ },
+ {
+  "n": 65,
+  "who": "raju",
+  "from": "m5-store",
+  "path": [
+   "T.m5.raju1[0]"
+  ],
+  "old": "Sandbags, in this storm? I have two back papers, what is one more disaster.",
+  "text": "Sandbags, in this storm? Bro, I already have two back papers… what's one more disaster, right?",
+  "direct": "[disbelief] Sandbags, in this storm? [laughs] Bro, I already have two back papers… what's one more disaster, right?",
+  "rec": true,
+  "cost": 137,
+  "batch": 1
+ },
+ {
+  "n": 66,
+  "who": "raju",
+  "from": "m5-store",
+  "path": [
+   "T.m5.raju1[1]"
+  ],
+  "old": "Four piles by the workshops. I will load, you drive.",
+  "text": "Four piles by the workshops. I'll load, you drive… deal?",
+  "direct": "[cheerfully] Four piles by the workshops. I'll load, you drive… deal?",
+  "rec": true,
+  "cost": 91,
+  "batch": 1
+ },
+ {
+  "n": 67,
+  "who": "chhetri",
+  "from": "m5-parapet",
+  "path": [
+   "T.m5.chhetriRadio[0]"
+  ],
+  "old": "The wall holds. Fine work, both of you.",
+  "text": "The wall is holding. Fine work, both of you.",
+  "direct": "[relieved] The wall is holding. [warmly] Fine work, both of you.",
+  "rec": true,
+  "cost": 86,
+  "batch": 2
+ },
+ {
+  "n": 68,
+  "who": "asha",
+  "from": "m5-parapet",
+  "path": [
+   "T.sc.ashaAsksJay"
+  ],
+  "old": "Jay, quick question. Where were you at 6:55, near the server room?",
+  "text": "Jay, quick question… where were you at 6:55? Near the server room, maybe?",
+  "direct": "[casually] Jay, quick question… [pointedly] where were you at 6:55? Near the server room, maybe?",
+  "rec": true,
+  "cost": 118,
+  "batch": 1
+ },
+ {
+  "n": 69,
+  "who": "khanal",
+  "from": "m6-library",
+  "path": [
+   "T.m6.khanal1[0]"
+  ],
+  "old": "The catalogue is wiped, but paper does not forget. My register is locked in the desk.",
+  "text": "The catalogue is wiped… but paper doesn't forget. My register is locked in the desk.",
+  "direct": "[quietly] The catalogue is wiped… but paper doesn't forget. My register is locked in the desk.",
+  "rec": true,
+  "cost": 116,
+  "batch": 2
+ },
+ {
+  "n": 70,
+  "who": "khanal",
+  "from": "m6-library",
+  "path": [
+   "T.m6.khanal1[1]"
+  ],
+  "old": "Three borrowed books hold the code. Could you bring them back, please?",
+  "text": "Three borrowed books hold the code. Could you bring them back for me, please?",
+  "direct": "[gently] Three borrowed books hold the code. Could you bring them back for me, please?",
+  "rec": true,
+  "cost": 108,
+  "batch": 2
+ },
+ {
+  "n": 71,
+  "who": "khanal",
+  "from": "m6-desk",
+  "path": [
+   "T.m6.khanal2[0]"
+  ],
+  "old": "All three, and dry. Thank you.",
+  "text": "All three… and dry! Thank you.",
+  "direct": "[pleasantly surprised] All three… and dry! [warmly] Thank you.",
+  "rec": true,
+  "cost": 84,
+  "batch": 2
+ },
+ {
+  "n": 72,
+  "who": "khanal",
+  "from": "m6-desk",
+  "path": [
+   "T.m6.khanal2[1]"
+  ],
+  "old": "The desk code is the call numbers in shelf order: Logic, Data, Ethics.",
+  "text": "The desk code is their call numbers, in shelf order: Logic, Data, Ethics.",
+  "direct": "The desk code is their call numbers, in shelf order… Logic, Data, Ethics.",
+  "rec": true,
+  "cost": 95,
+  "batch": 2
+ },
+ {
+  "n": 73,
+  "who": "asha",
+  "from": "m6-note",
+  "path": [
+   "T.m6.ashaEnd[0]"
+  ],
+  "old": "Yes. I wrote that rule, two years ago, when the Exam Section put me in charge of MITRA.",
+  "text": "Yes… I wrote that rule. Two years ago, when the Exam Section put me in charge of MITRA.",
+  "direct": "[quietly] Yes… I wrote that rule. [sighs] Two years ago, when the Exam Section put me in charge of MITRA.",
+  "rec": true,
+  "cost": 127,
+  "batch": 1
+ },
+ {
+  "n": 74,
+  "who": "asha",
+  "from": "m6-note",
+  "path": [
+   "T.m6.ashaEnd[1]"
+  ],
+  "old": "I never thought someone would aim it at a student. I need a min—",
+  "text": "I never thought anyone would aim it at a student. I just need a min—",
+  "direct": "[trembling voice] I never thought anyone would aim it at a student. I just need a min—",
+  "rec": true,
+  "cost": 108,
+  "batch": 1
+ },
+ {
+  "n": 75,
+  "who": "bhurtyal",
+  "from": "m7-gnss",
+  "path": [
+   "T.m7.bhurtyal[0]"
+  ],
+  "old": "Take a bearing at the GNSS station first, then one at Sahid Abinash Statue.",
+  "text": "Take your first bearing at the GNSS station, then a second one at Sahid Abinash Statue.",
+  "direct": "[encouraging] Take your first bearing at the GNSS station… then a second one at Sahid Abinash Statue.",
+  "rec": true,
+  "cost": 127,
+  "batch": 2
+ },
+ {
+  "n": 76,
+  "who": "bhurtyal",
+  "from": "m7-gnss",
+  "path": [
+   "T.m7.bhurtyal[1]"
+  ],
+  "old": "Hold the peak steady and the lines will cross. You will do well.",
+  "text": "Hold the peak steady and the lines will cross. You'll do well, don't worry.",
+  "direct": "Hold the peak steady and the lines will cross. [warmly] You'll do well, don't worry.",
+  "rec": true,
+  "cost": 106,
+  "batch": 2
+ },
+ {
+  "n": 77,
+  "who": "asha",
+  "from": "m9-common",
+  "path": [
+   "T.sc.ashaTea"
+  ],
+  "old": "You came. Sit, have tea; Mama made it far too sweet.",
+  "text": "You came. Sit, have some tea… Mama made it way too sweet.",
+  "direct": "[relieved] You came. [warmly] Sit, have some tea… Mama made it way too sweet.",
+  "rec": true,
+  "cost": 99,
+  "batch": 1
+ },
+ {
+  "n": 78,
+  "who": "bahadur",
+  "from": "m9-common",
+  "path": [
+   "T.m9.bahadur1[0]"
+  ],
+  "old": "I write every name in this register, power or no power.",
+  "text": "Every name goes in this register. Power or no power.",
+  "direct": "[calm] [deep voice] Every name goes in this register. [pause] Power or no power.",
+  "rec": true,
+  "cost": 102,
+  "batch": 1
+ },
+ {
+  "n": 79,
+  "who": "bahadur",
+  "from": "m9-common",
+  "path": [
+   "T.m9.bahadur1[1]"
+  ],
+  "old": "Read it yourself. One line does not sit right with me.",
+  "text": "Read it yourself. One line… does not sit right with me.",
+  "direct": "[serious] Read it yourself. One line… does not sit right with me.",
+  "rec": true,
+  "cost": 87,
+  "batch": 1
+ },
+ {
+  "n": 80,
+  "who": "asha",
+  "from": "m9-common",
+  "path": [
+   "T.sc.ashaBike"
+  ],
+  "old": "His bike never left. So he never left either.",
+  "text": "His bike never left. So… he never left either.",
+  "direct": "[slowly] His bike never left. [pause] So… he never left either.",
+  "rec": true,
+  "cost": 85,
+  "batch": 1
+ },
+ {
+  "n": 81,
+  "who": "bahadur",
+  "from": "m9-common",
+  "path": [
+   "T.sc.mamaFacts"
+  ],
+  "old": "Facts first, child, then names. Tiwari sir has the server code.",
+  "text": "Facts first, child… then names. Tiwari sir has the server code.",
+  "direct": "[firmly] Facts first, child… then names. [calm] Tiwari sir has the server code.",
+  "rec": true,
+  "cost": 101,
+  "batch": 1
+ },
+ {
+  "n": 82,
+  "who": "asha",
+  "from": "m9-common",
+  "path": [
+   "T.sc.ashaFast"
+  ],
+  "old": "Facts first. Fine, but fast.",
+  "text": "Facts first. Fine… but fast.",
+  "direct": "[impatient] Facts first. [sighs] Fine… but fast.",
+  "rec": true,
+  "cost": 70,
+  "batch": 1
+ },
+ {
+  "n": 83,
+  "who": "tiwari",
+  "from": "m9-lab",
+  "path": [
+   "T.m9.tiwari1[0]"
+  ],
+  "old": "Asha sent me the server code. Two lines in it were planted.",
+  "text": "Asha sent me the server code. Two lines in it… were planted.",
+  "direct": "[serious] Asha sent me the server code. [pause] Two lines in it… were planted.",
+  "rec": true,
+  "cost": 100,
+  "batch": 2
+ },
+ {
+  "n": 84,
+  "who": "tiwari",
+  "from": "m9-lab",
+  "path": [
+   "T.m9.tiwari1[1]"
+  ],
+  "old": "Take your time and read carefully. You will see them.",
+  "text": "Take your time. Read it carefully, and you'll see them.",
+  "direct": "[calmly] Take your time. Read it carefully, and you'll see them.",
+  "rec": true,
+  "cost": 86,
+  "batch": 2
+ },
+ {
+  "n": 85,
+  "who": "tiwari",
+  "from": "m9-console",
+  "path": [
+   "T.m9.tiwari2[0]"
+  ],
+  "old": "One bug blames the last card swiped. The other mails the paper at 6:00 AM.",
+  "text": "One bug blames whoever swiped their card last. The other mails out the paper at 6:00 AM.",
+  "direct": "[grimly] One bug blames whoever swiped their card last. The other mails out the paper at 6:00 AM.",
+  "rec": true,
+  "cost": 119,
+  "batch": 2
+ },
+ {
+  "n": 86,
+  "who": "tiwari",
+  "from": "m9-console",
+  "path": [
+   "T.m9.tiwari2[1]"
+  ],
+  "old": "The console kept its own log. Look at who typed them.",
+  "text": "But the console kept its own log. Look who typed them.",
+  "direct": "But the console kept its own log. [pause] Look who typed them.",
+  "rec": true,
+  "cost": 84,
+  "batch": 2
+ },
+ {
+  "n": 87,
+  "who": "tiwari",
+  "from": "m9-console",
+  "path": [
+   "T.m9.tiwariBoard[0]"
+  ],
+  "old": "Every card you found is on the board. Now put a name to it.",
+  "text": "Every card you found is on that board. Now… put a name to it.",
+  "direct": "Every card you found is on that board. [seriously] Now… put a name to it.",
+  "rec": true,
+  "cost": 95,
+  "batch": 2
+ },
+ {
+  "n": 88,
+  "who": "tiwari",
+  "from": "m9-console",
+  "path": [
+   "T.m9.tiwariBoard[1]"
+  ],
+  "old": "One card for each question. Be fair, and be sure.",
+  "text": "One card for each question. Be fair… and be sure.",
+  "direct": "One card for each question. [firmly] Be fair… and be sure.",
+  "rec": true,
+  "cost": 80,
+  "batch": 2
+ },
+ {
+  "n": 89,
+  "who": "sumit",
+  "from": "m9-reveal",
+  "path": [
+   "T.m9.sumitEnd[0]"
+  ],
+  "old": "You were supposed to be simple.",
+  "text": "You were supposed to be simple.",
+  "direct": "[coldly] You were supposed to be simple.",
+  "rec": true,
+  "cost": 62,
+  "batch": 1
+ },
+ {
+  "n": 90,
+  "who": "sumit",
+  "from": "m9-reveal",
+  "path": [
+   "T.m9.sumitEnd[1]"
+  ],
+  "old": "Carry the blame, open the gates. That was all.",
+  "text": "Carry the blame, open the gates. That was all you had to do.",
+  "direct": "[bitter] Carry the blame, open the gates. [pause] That was all you had to do.",
+  "rec": true,
+  "cost": 99,
+  "batch": 1
+ },
+ {
+  "n": 91,
+  "who": "sumit",
+  "from": "m9-reveal",
+  "path": [
+   "T.m9.sumitEnd[2]"
+  ],
+  "old": "I told them MITRA was dangerous in the wrong hands. Tonight I am the wrong hands.",
+  "text": "I told them MITRA was dangerous in the wrong hands. Tonight… I am the wrong hands.",
+  "direct": "[quietly] I told them MITRA was dangerous in the wrong hands. [menacing] Tonight… I am the wrong hands.",
+  "rec": true,
+  "cost": 125,
+  "batch": 1
+ },
+ {
+  "n": 92,
+  "who": "mitra",
+  "from": "m9-reveal",
+  "path": [
+   "T.m9.mitraEnd[0]"
+  ],
+  "old": "A firewall has gone up around the exam server. It is not mine.",
+  "text": "A firewall has gone up around the exam server. It is not mine.",
+  "direct": "[alarmed] A firewall has gone up around the exam server. [pause] It is not mine.",
+  "rec": true,
+  "cost": 80,
+  "batch": 1
+ },
+ {
+  "n": 93,
+  "who": "mitra",
+  "from": "m9-reveal",
+  "path": [
+   "T.m9.mitraEnd[1]"
+  ],
+  "old": "I am with you now. For the record, I was always polite.",
+  "text": "I am with you now. And for the record… I was always polite.",
+  "direct": "[softly] I am with you now. [mischievously] And for the record… I was always polite.",
+  "rec": true,
+  "cost": 84,
+  "batch": 1
+ },
+ {
+  "n": 94,
+  "who": "mitra",
+  "from": "m10-plan",
+  "path": [
+   "T.m10.mitraStart[0]"
+  ],
+  "old": "5:20 AM. Forty minutes, and I would like my campus back.",
+  "text": "5:20 AM. Forty minutes… and I would very much like my campus back.",
+  "direct": "[determined] 5:20 AM. Forty minutes… and I would very much like my campus back.",
+  "rec": true,
+  "cost": 79,
+  "batch": 1
+ },
+ {
+  "n": 95,
+  "who": "asha",
+  "from": "m10-plan",
+  "path": [
+   "T.sc.ashaPlan"
+  ],
+  "old": "Four parts, one clock. MITRA counts, I drive, you run.",
+  "text": "Four parts, one clock. MITRA counts, I drive… and you run.",
+  "direct": "[determined] Four parts, one clock. MITRA counts, I drive… and you run.",
+  "rec": true,
+  "cost": 93,
+  "batch": 1
+ },
+ {
+  "n": 96,
+  "who": "mitra",
+  "from": "m10-plan",
+  "path": [
+   "T.m10.mitraStart[1]"
+  ],
+  "old": "Reach the exam console. I will count the firewall layers for you.",
+  "text": "Get to the exam console. I will count the firewall layers down for you.",
+  "direct": "[focused] Get to the exam console. I will count the firewall layers down for you.",
+  "rec": true,
+  "cost": 81,
+  "batch": 1
+ },
+ {
+  "n": 97,
+  "who": "bahadur",
+  "from": "m10-plan",
+  "path": [
+   "T.sc.mamaGate"
+  ],
+  "old": "And Sumit babu? Leave the gate to me.",
+  "text": "And Sumit babu? Leave the gate… to me.",
+  "direct": "[quietly] [deep voice] And Sumit babu? [pause] Leave the gate… to me.",
+  "rec": true,
+  "cost": 91,
+  "batch": 1
+ },
+ {
+  "n": 98,
+  "who": "bahadur",
+  "from": "m10-gate",
+  "path": [
+   "T.m10.bahadurGate[0]"
+  ],
+  "old": "Easy, Sumit babu. The register says you left at 6:30.",
+  "text": "Easy, Sumit babu. My register says you left at 6:30.",
+  "direct": "[calm] Easy, Sumit babu. [dryly] My register says you left at 6:30.",
+  "rec": true,
+  "cost": 89,
+  "batch": 1
+ },
+ {
+  "n": 99,
+  "who": "bahadur",
+  "from": "m10-gate",
+  "path": [
+   "T.m10.bahadurGate[1]"
+  ],
+  "old": "The pen drive, please. Now run, child, it is nearly six!",
+  "text": "The pen drive, please. Now run, child… it's nearly six!",
+  "direct": "[firmly] The pen drive, please. [urgent] Now run, child… it's nearly six!",
+  "rec": true,
+  "cost": 95,
+  "batch": 1
+ },
+ {
+  "n": 100,
+  "who": "asha",
+  "from": "m10-reboot",
+  "path": [
+   "T.m10.ashaRic[0]"
+  ],
+  "old": "You have it! Plug it in and I can undo both bugs.",
+  "text": "You got it! Plug it in, and I can undo both bugs.",
+  "direct": "[excited] You got it! [quickly] Plug it in, and I can undo both bugs.",
+  "rec": true,
+  "cost": 91,
+  "batch": 1
+ },
+ {
+  "n": 101,
+  "who": "asha",
+  "from": "m10-reboot",
+  "path": [
+   "T.m10.ashaRic[1]"
+  ],
+  "old": "Then the reboot handshake. Steady hands.",
+  "text": "Then the reboot handshake. Steady hands now… steady.",
+  "direct": "[focused] Then the reboot handshake. [softly] Steady hands now… steady.",
+  "rec": true,
+  "cost": 93,
+  "batch": 1
+ },
+ {
+  "n": 102,
+  "who": "chief",
+  "from": "end-stage",
+  "path": [
+   "T.ending.chief[0]"
+  ],
+  "old": "So you are the student who kept our campus safe tonight. Thank you.",
+  "text": "So you're the student who kept our campus safe last night. Thank you.",
+  "direct": "[warmly] So you're the student who kept our campus safe last night. [pause] Thank you.",
+  "rec": true,
+  "cost": 108,
+  "batch": 2
+ },
+ {
+  "n": 103,
+  "who": "chief",
+  "from": "end-stage",
+  "path": [
+   "T.ending.chief[1]"
+  ],
+  "old": "On behalf of everyone here: you are the Hero of WRC.",
+  "text": "On behalf of everyone here… you are the Hero of WRC.",
+  "direct": "[proudly] On behalf of everyone here… you are the Hero of WRC.",
+  "rec": true,
+  "cost": 86,
+  "batch": 2
+ },
+ {
+  "n": 104,
+  "who": "mitra",
+  "from": "C1",
+  "path": [
+   "T.cut.c1Mitra"
+  ],
+  "old": "Power failure at 6:52 PM. Lockdown rule applied: protect the exam.",
+  "text": "Power failure at 6:52 PM. Lockdown rule applied: protect the exam.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 105,
+  "who": "mitra",
+  "from": "M1_GATE",
+  "path": [
+   "T.cut.gateMitra"
+  ],
+  "old": "Attention, all campus. {name}, roll {roll}, is the intruder.",
+  "text": "Attention, all campus. {name}, roll {roll}, is the intruder.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 106,
+  "who": "mitra",
+  "from": "M1_GATE",
+  "path": [
+   "T.cut.gateMitra2"
+  ],
+  "old": "Every gate is now sealed. Thank you for your cooperation.",
+  "text": "Every gate is now sealed. Thank you for your cooperation.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 107,
+  "who": "mitra",
+  "from": "C6",
+  "path": [
+   "T.m7.c6Mitra"
+  ],
+  "old": "Order received 6:55 PM. Account: agurung.",
+  "text": "Order received 6:55 PM. Account: agurung.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 108,
+  "who": "mitra",
+  "from": "C6",
+  "path": [
+   "T.m7.c6Mitra2"
+  ],
+  "old": "Terminal: EXAM-CONSOLE-01. I never checked whose hands typed it.",
+  "text": "Terminal: EXAM-CONSOLE-01. I never checked… whose hands typed it.",
+  "direct": "Terminal: EXAM-CONSOLE-01. [pause] [softly] I never checked… whose hands typed it.",
+  "rec": true,
+  "cost": 88,
+  "batch": 1
+ },
+ {
+  "n": 109,
+  "who": "mitra",
+  "from": "C9",
+  "path": [
+   "T.m10.c9Mitra"
+  ],
+  "old": "Main gate: closing.",
+  "text": "Main gate: closing.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 110,
+  "who": "mitra",
+  "from": "C9",
+  "path": [
+   "T.m10.c9Mitra2"
+  ],
+  "old": "You built me to protect this campus, Sumit. I am protecting it.",
+  "text": "You built me to protect this campus, Sumit. So… I am protecting it.",
+  "direct": "[firmly] You built me to protect this campus, Sumit. [pause] So… I am protecting it.",
+  "rec": true,
+  "cost": 84,
+  "batch": 1
+ },
+ {
+  "n": 111,
+  "who": "mitra",
+  "from": "C10",
+  "path": [
+   "T.ending.c10Mitra"
+  ],
+  "old": "Good morning, WRC. Gates opening.",
+  "text": "Good morning, WRC. Gates opening.",
+  "direct": "[warmly] Good morning, WRC. Gates opening.",
+  "rec": true,
+  "cost": 44,
+  "batch": 1
+ },
+ {
+  "n": 112,
+  "who": "asha",
+  "from": "C2",
+  "path": [
+   "T.cut.c2Asha"
+  ],
+  "old": "Meet Kalki. The Automobile Club built her.",
+  "text": "Meet Kalki! The Automobile Club built her.",
+  "direct": "[proudly] Meet Kalki! The Automobile Club built her.",
+  "rec": true,
+  "cost": 74,
+  "batch": 1
+ },
+ {
+  "n": 113,
+  "who": "asha",
+  "from": "C2",
+  "path": [
+   "T.cut.c2Asha2"
+  ],
+  "old": "She is faster than she looks.",
+  "text": "And trust me… she's faster than she looks.",
+  "direct": "[playfully] And trust me… she's faster than she looks.",
+  "rec": true,
+  "cost": 76,
+  "batch": 1
+ },
+ {
+  "n": 114,
+  "who": "asha",
+  "from": "tuner",
+  "path": [
+   "INTERLUDES[tuner].intro[0]"
+  ],
+  "old": "MITRA scrambled the campus channel. Tune the handset to my wave.",
+  "text": "MITRA's scrambled the campus channel. Tune your handset to my wave.",
+  "direct": "[urgent] MITRA's scrambled the campus channel. Tune your handset to my wave.",
+  "rec": true,
+  "cost": 98,
+  "batch": 2
+ },
+ {
+  "n": 115,
+  "who": "asha",
+  "from": "tuner",
+  "path": [
+   "INTERLUDES[tuner].intro[1]"
+  ],
+  "old": "Turn the dial until the two lines sit on top of each other.",
+  "text": "Turn the dial till the two lines sit right on top of each other.",
+  "direct": "Turn the dial till the two lines sit right on top of each other.",
+  "rec": true,
+  "cost": 86,
+  "batch": 2
+ },
+ {
+  "n": 116,
+  "who": "asha",
+  "from": "tuner",
+  "path": [
+   "INTERLUDES[tuner].win[0]"
+  ],
+  "old": "Got you, loud and clear. Head for the Automobile Club.",
+  "text": "Got you, loud and clear! Head for the Automobile Club.",
+  "direct": "[relieved] Got you, loud and clear! Head for the Automobile Club.",
+  "rec": true,
+  "cost": 87,
+  "batch": 2
+ },
+ {
+  "n": 117,
+  "who": "asha",
+  "from": "tuner",
+  "path": [
+   "INTERLUDES[tuner].lose[0]"
+  ],
+  "old": "Static on my end too. We will manage, head for the Automobile Club.",
+  "text": "Static on my end too. We'll manage… just head for the Automobile Club.",
+  "direct": "[sighs] Static on my end too. We'll manage… just head for the Automobile Club.",
+  "rec": true,
+  "cost": 100,
+  "batch": 2
+ },
+ {
+  "n": 118,
+  "who": "asha",
+  "from": "garage",
+  "path": [
+   "INTERLUDES[garage].intro[0]"
+  ],
+  "old": "Kalki earns her keep. Spend your coins on her before the next job.",
+  "text": "Kalki's earned her keep. Spend some coins on her before the next job.",
+  "direct": "[warmly] Kalki's earned her keep. Spend some coins on her before the next job.",
+  "rec": true,
+  "cost": 100,
+  "batch": 2
+ },
+ {
+  "n": 119,
+  "who": "asha",
+  "from": "garage",
+  "path": [
+   "INTERLUDES[garage].win[0]",
+   "INTERLUDES[garage].lose[0]"
+  ],
+  "old": "She looks good. Now, the Power House.",
+  "text": "She looks good! Okay… now, the Power House.",
+  "direct": "[happy] She looks good! Okay… now, the Power House.",
+  "rec": true,
+  "cost": 73,
+  "batch": 2
+ },
+ {
+  "n": 120,
+  "who": "raju",
+  "from": "pong",
+  "path": [
+   "INTERLUDES[pong].intro[0]"
+  ],
+  "old": "Everyone is chasing ghosts tonight. One game before the storm?",
+  "text": "Everyone's chasing ghosts tonight, yaar. One game before the storm?",
+  "direct": "[bored] Everyone's chasing ghosts tonight, yaar. [mischievously] One game before the storm?",
+  "rec": true,
+  "cost": 113,
+  "batch": 2
+ },
+ {
+  "n": 121,
+  "who": "raju",
+  "from": "pong",
+  "path": [
+   "INTERLUDES[pong].intro[1]"
+  ],
+  "old": "First to five. Loser buys chiya.",
+  "text": "First to five. Loser buys the chiya.",
+  "direct": "[playfully] First to five. Loser buys the chiya.",
+  "rec": true,
+  "cost": 70,
+  "batch": 2
+ },
+ {
+  "n": 122,
+  "who": "raju",
+  "from": "pong",
+  "path": [
+   "INTERLUDES[pong].win[0]"
+  ],
+  "old": "Okay, okay, I owe you a chiya. Good luck out there.",
+  "text": "Okay, okay… I owe you a chiya. Good luck out there.",
+  "direct": "[groans] Okay, okay… I owe you a chiya. [laughs] Good luck out there.",
+  "rec": true,
+  "cost": 91,
+  "batch": 2
+ },
+ {
+  "n": 123,
+  "who": "raju",
+  "from": "pong",
+  "path": [
+   "INTERLUDES[pong].lose[0]"
+  ],
+  "old": "Ha, chiya is on you! Good luck out there.",
+  "text": "Ha! Chiya's on you, my friend… good luck out there.",
+  "direct": "[laughs] Ha! Chiya's on you, my friend… good luck out there.",
+  "rec": true,
+  "cost": 82,
+  "batch": 2
+ },
+ {
+  "n": 124,
+  "who": "asha",
+  "from": "bubble",
+  "path": [
+   "INTERLUDES[bubble].intro[0]"
+  ],
+  "old": "Civil wants the dumpy level back, calibrated. One more steady hand, please.",
+  "text": "Civil wants their dumpy level back… calibrated. One more steady hand, please?",
+  "direct": "Civil wants their dumpy level back… calibrated. [sweetly] One more steady hand, please?",
+  "rec": true,
+  "cost": 109,
+  "batch": 2
+ },
+ {
+  "n": 125,
+  "who": "asha",
+  "from": "bubble",
+  "path": [
+   "INTERLUDES[bubble].win[0]"
+  ],
+  "old": "Perfect. They will never know it went out in the storm.",
+  "text": "Perfect! They'll never know it went out in the storm.",
+  "direct": "[pleased] Perfect! [laughs] They'll never know it went out in the storm.",
+  "rec": true,
+  "cost": 94,
+  "batch": 2
+ },
+ {
+  "n": 126,
+  "who": "asha",
+  "from": "bubble",
+  "path": [
+   "INTERLUDES[bubble].lose[0]"
+  ],
+  "old": "Close enough for tonight. On to the library.",
+  "text": "Eh, close enough for tonight. On to the library.",
+  "direct": "[casually] Eh, close enough for tonight. On to the library.",
+  "rec": true,
+  "cost": 81,
+  "batch": 2
+ },
+ {
+  "n": 127,
+  "who": "sumit",
+  "from": "tunerJammed",
+  "path": [
+   "INTERLUDES[tunerJammed].intro[0]"
+  ],
+  "old": "Asha has gone quiet. MITRA is jamming every channel but one.",
+  "text": "Asha's gone quiet. MITRA is jamming every channel… except one.",
+  "direct": "[concerned] Asha's gone quiet. MITRA is jamming every channel… except one.",
+  "rec": true,
+  "cost": 96,
+  "batch": 2
+ },
+ {
+  "n": 128,
+  "who": "sumit",
+  "from": "tunerJammed",
+  "path": [
+   "INTERLUDES[tunerJammed].intro[1]"
+  ],
+  "old": "Find my wave and hold it. I will talk you to the relay.",
+  "text": "Find my wave and hold it. I'll talk you through to the relay.",
+  "direct": "[calm] Find my wave and hold it. I'll talk you through to the relay.",
+  "rec": true,
+  "cost": 90,
+  "batch": 2
+ },
+ {
+  "n": 129,
+  "who": "sumit",
+  "from": "tunerJammed",
+  "path": [
+   "INTERLUDES[tunerJammed].win[0]"
+  ],
+  "old": "There you are. Stay on this channel and listen closely.",
+  "text": "There you are! Stay on this channel, and listen closely.",
+  "direct": "[relieved] There you are! [smoothly] Stay on this channel, and listen closely.",
+  "rec": true,
+  "cost": 100,
+  "batch": 2
+ },
+ {
+  "n": 130,
+  "who": "sumit",
+  "from": "tunerJammed",
+  "path": [
+   "INTERLUDES[tunerJammed].lose[0]"
+  ],
+  "old": "I can barely hear you. Head for the GNSS station anyway.",
+  "text": "I can barely hear you… just head for the GNSS station anyway.",
+  "direct": "[frustrated] I can barely hear you… just head for the GNSS station anyway.",
+  "rec": true,
+  "cost": 100,
+  "batch": 2
+ },
+ {
+  "n": 131,
+  "who": "mitra",
+  "from": "hack",
+  "path": [
+   "INTERLUDES[hack].intro[0]"
+  ],
+  "old": "This unit is frozen and listening. Repeat its pattern and it is yours for a while.",
+  "text": "This unit is frozen and listening. Repeat its pattern and it is yours for a while.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 132,
+  "who": "mitra",
+  "from": "hack",
+  "path": [
+   "INTERLUDES[hack].win[0]"
+  ],
+  "old": "Scout drone online. It will mark my other units on your map.",
+  "text": "Scout drone online. It will mark my other units on your map.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 133,
+  "who": "mitra",
+  "from": "hack",
+  "path": [
+   "INTERLUDES[hack].lose[0]"
+  ],
+  "old": "Pattern rejected. The unit powers down.",
+  "text": "Pattern rejected. The unit powers down.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "kept as it is"
+ },
+ {
+  "n": 134,
+  "who": "asha",
+  "from": "generator",
+  "path": [
+   "INTERLUDES[generator].intro[0]"
+  ],
+  "old": "The workshop generator can charge Kalki's boost cell.",
+  "text": "That workshop generator can charge Kalki's boost cell.",
+  "direct": "[curious] That workshop generator can charge Kalki's boost cell.",
+  "rec": true,
+  "cost": 86,
+  "batch": 2
+ },
+ {
+  "n": 135,
+  "who": "asha",
+  "from": "generator",
+  "path": [
+   "INTERLUDES[generator].intro[1]"
+  ],
+  "old": "Pull the cord when the marker hits green. Three good pulls.",
+  "text": "Pull the cord when the marker hits green. Three good pulls, okay?",
+  "direct": "Pull the cord when the marker hits green. Three good pulls, okay?",
+  "rec": true,
+  "cost": 87,
+  "batch": 2
+ },
+ {
+  "n": 136,
+  "who": "asha",
+  "from": "generator",
+  "path": [
+   "INTERLUDES[generator].win[0]"
+  ],
+  "old": "It caught! One full boost charge is stored in Kalki.",
+  "text": "It caught! That's one full boost charge stored in Kalki.",
+  "direct": "[excited] It caught! That's one full boost charge stored in Kalki.",
+  "rec": true,
+  "cost": 88,
+  "batch": 2
+ },
+ {
+  "n": 137,
+  "who": "asha",
+  "from": "generator",
+  "path": [
+   "INTERLUDES[generator].lose[0]"
+  ],
+  "old": "It is a stubborn old thing. We will do without.",
+  "text": "Stubborn old thing. Fine… we'll do without.",
+  "direct": "[sighs] Stubborn old thing. Fine… we'll do without.",
+  "rec": true,
+  "cost": 73,
+  "batch": 2
+ },
+ {
+  "n": 138,
+  "who": "asha",
+  "from": "bughunt",
+  "path": [
+   "INTERLUDES[bughunt].intro[0]"
+  ],
+  "old": "The department posts a new snippet every day. Find the bug before the bell.",
+  "text": "The department posts a new snippet every day. Find the bug before the bell rings.",
+  "direct": "[playfully] The department posts a new snippet every day. Find the bug before the bell rings.",
+  "rec": true,
+  "cost": 115,
+  "batch": 2
+ },
+ {
+  "n": 139,
+  "who": "asha",
+  "from": "bughunt",
+  "path": [
+   "INTERLUDES[bughunt].win[0]"
+  ],
+  "old": "Sharp eyes. Same time tomorrow?",
+  "text": "Sharp eyes! Same time tomorrow?",
+  "direct": "[impressed] Sharp eyes! Same time tomorrow?",
+  "rec": true,
+  "cost": 65,
+  "batch": 2
+ },
+ {
+  "n": 140,
+  "who": "asha",
+  "from": "bughunt",
+  "path": [
+   "INTERLUDES[bughunt].lose[0]"
+  ],
+  "old": "Read it again slowly, then try tomorrow's.",
+  "text": "Read it again, slowly… then try tomorrow's.",
+  "direct": "[gently] Read it again, slowly… then try tomorrow's.",
+  "rec": true,
+  "cost": 74,
+  "batch": 2
+ },
+ {
+  "n": 141,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act1[0]"
+  ],
+  "old": "Movement detected. Please hold still for processing.",
+  "text": "Movement detected. Please hold still for processing.",
+  "direct": "[politely] Movement detected. Please hold still for processing.",
+  "rec": true,
+  "cost": 63,
+  "batch": 2
+ },
+ {
+  "n": 142,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act1[1]"
+  ],
+  "old": "There you are, {name}. The attendance register thanks you.",
+  "text": "There you are, {name}. The attendance register thanks you.",
+  "direct": "[cheerfully] There you are. The attendance register thanks you.",
+  "rec": true,
+  "cost": 63,
+  "batch": 2
+ },
+ {
+  "n": 143,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act1[2]"
+  ],
+  "old": "Running on campus after hours is a fine of fifty rupees.",
+  "text": "Running on campus after hours? That is a fifty rupee fine.",
+  "direct": "[dryly] Running on campus after hours? That is a fifty rupee fine.",
+  "rec": true,
+  "cost": 66,
+  "batch": 2
+ },
+ {
+  "n": 144,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act1[3]"
+  ],
+  "old": "Intruder located. Please queue at the Exam Section.",
+  "text": "Intruder located. Please queue at the Exam Section.",
+  "direct": "[politely] Intruder located. Please queue at the Exam Section.",
+  "rec": true,
+  "cost": 62,
+  "batch": 2
+ },
+ {
+  "n": 145,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act1[4]"
+  ],
+  "old": "Roll {roll}, your file is getting longer.",
+  "text": "Roll {roll}, your file is getting longer.",
+  "direct": "[sighs] Your file is getting longer.",
+  "rec": true,
+  "cost": 36,
+  "batch": 2
+ },
+ {
+  "n": 146,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act1[5]"
+  ],
+  "old": "Searchlight engaged. Smile for the report.",
+  "text": "Searchlight engaged. Smile for the report.",
+  "direct": "Searchlight engaged. [cheerfully] Smile for the report.",
+  "rec": true,
+  "cost": 55,
+  "batch": 2
+ },
+ {
+  "n": 147,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act1[6]"
+  ],
+  "old": "Unauthorised student detected. This will go on your marksheet.",
+  "text": "Unauthorised student detected. This will go on your marksheet.",
+  "direct": "[sternly] Unauthorised student detected. This will go on your marksheet.",
+  "rec": true,
+  "cost": 72,
+  "batch": 2
+ },
+ {
+  "n": 148,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act1[7]"
+  ],
+  "old": "You are not on the fest volunteer schedule for this.",
+  "text": "You are not on the fest volunteer schedule for this. I checked.",
+  "direct": "[dryly] You are not on the fest volunteer schedule for this. [short pause] I checked.",
+  "rec": true,
+  "cost": 85,
+  "batch": 2
+ },
+ {
+  "n": 149,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act2[0]"
+  ],
+  "old": "I see you. My records still say you did it.",
+  "text": "I see you. My records still say you did it… mostly.",
+  "direct": "I see you. [uncertain] My records still say you did it… mostly.",
+  "rec": true,
+  "cost": 63,
+  "batch": 2
+ },
+ {
+  "n": 150,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act2[1]"
+  ],
+  "old": "Detected again, {name}. The rain does not hide you.",
+  "text": "Detected again, {name}. The rain does not hide you.",
+  "direct": "[calm] Detected again. The rain does not hide you.",
+  "rec": true,
+  "cost": 50,
+  "batch": 2
+ },
+ {
+  "n": 151,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act2[2]"
+  ],
+  "old": "Hold still. I am trying to be sure about you.",
+  "text": "Hold still. I am trying to be sure about you.",
+  "direct": "[hesitant] Hold still. I am trying to be sure about you.",
+  "rec": true,
+  "cost": 56,
+  "batch": 2
+ },
+ {
+  "n": 152,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act2[3]"
+  ],
+  "old": "Movement in the dark. Probably you, probably.",
+  "text": "Movement in the dark. Probably you… probably.",
+  "direct": "Movement in the dark. [uncertain] Probably you… probably.",
+  "rec": true,
+  "cost": 57,
+  "batch": 2
+ },
+ {
+  "n": 153,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act2[4]"
+  ],
+  "old": "Spotted. My order says stop you; my logs say otherwise.",
+  "text": "Spotted. My orders say stop you… my logs say otherwise.",
+  "direct": "Spotted. [conflicted] My orders say stop you… my logs say otherwise.",
+  "rec": true,
+  "cost": 68,
+  "batch": 2
+ },
+ {
+  "n": 154,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act2[5]"
+  ],
+  "old": "Drone contact. I would like this to be a misunderstanding.",
+  "text": "Drone contact. I would like this to be a misunderstanding.",
+  "direct": "Drone contact. [sighs] I would like this to be a misunderstanding.",
+  "rec": true,
+  "cost": 66,
+  "batch": 2
+ },
+ {
+  "n": 155,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act2[6]"
+  ],
+  "old": "You again. Either you are guilty or very persistent.",
+  "text": "You again. Either you are guilty… or very, very persistent.",
+  "direct": "[dryly] You again. Either you are guilty… or very, very persistent.",
+  "rec": true,
+  "cost": 67,
+  "batch": 2
+ },
+ {
+  "n": 156,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act2[7]"
+  ],
+  "old": "Searchlight on you. Please do not make it worse.",
+  "text": "Searchlight on you. Please do not make it worse.",
+  "direct": "Searchlight on you. [pleading] Please do not make it worse.",
+  "rec": true,
+  "cost": 59,
+  "batch": 2
+ },
+ {
+  "n": 157,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act3[0]"
+  ],
+  "old": "That drone is not mine any more. Move!",
+  "text": "That drone is not mine any more. Move!",
+  "direct": "[urgent] That drone is not mine any more. Move!",
+  "rec": true,
+  "cost": 47,
+  "batch": 2
+ },
+ {
+  "n": 158,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act3[1]"
+  ],
+  "old": "Firewall unit sees you. Get out of its light.",
+  "text": "Firewall unit, it sees you! Get out of its light.",
+  "direct": "[urgent] Firewall unit, it sees you! Get out of its light.",
+  "rec": true,
+  "cost": 58,
+  "batch": 2
+ },
+ {
+  "n": 159,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act3[2]"
+  ],
+  "old": "Careful, {name}. Those eyes belong to the firewall.",
+  "text": "Careful, {name}. Those eyes belong to the firewall.",
+  "direct": "[warning] Careful. Those eyes belong to the firewall.",
+  "rec": true,
+  "cost": 53,
+  "batch": 2
+ },
+ {
+  "n": 160,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act3[3]"
+  ],
+  "old": "Spotted by his drones. I am working on it.",
+  "text": "His drones have you. I am working on it… hold on.",
+  "direct": "[tense] His drones have you. I am working on it… hold on.",
+  "rec": true,
+  "cost": 57,
+  "batch": 2
+ },
+ {
+  "n": 161,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act3[4]"
+  ],
+  "old": "Out of the light, now. I cannot override that unit.",
+  "text": "Out of the light, now! I cannot override that unit.",
+  "direct": "[urgent] Out of the light, now! I cannot override that unit.",
+  "rec": true,
+  "cost": 60,
+  "batch": 2
+ },
+ {
+  "n": 162,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act3[5]"
+  ],
+  "old": "They see you, and I see them. Keep moving.",
+  "text": "They see you… and I see them. Keep moving.",
+  "direct": "[focused] They see you… and I see them. Keep moving.",
+  "rec": true,
+  "cost": 52,
+  "batch": 2
+ },
+ {
+  "n": 163,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act3[6]"
+  ],
+  "old": "Firewall drone locked on. Break line of sight.",
+  "text": "Firewall drone locked on. Break line of sight!",
+  "direct": "[urgent] Firewall drone locked on. Break line of sight!",
+  "rec": true,
+  "cost": 55,
+  "batch": 2
+ },
+ {
+  "n": 164,
+  "who": "mitra",
+  "from": "spotted",
+  "path": [
+   "T.mitraSpotted.act3[7]"
+  ],
+  "old": "Not one of mine. Left, then wait.",
+  "text": "Not one of mine. Go left… then wait.",
+  "direct": "[whispers] Not one of mine. Go left… then wait.",
+  "rec": true,
+  "cost": 47,
+  "batch": 2
+ },
+ {
+  "n": 165,
+  "who": "krishna",
+  "from": "long wait",
+  "path": [
+   "T.longWait.krishna[0]"
+  ],
+  "old": "Still awake? Me too, and chiya is free tonight.",
+  "text": "Still awake? Me too… and tonight, the chiya's free.",
+  "direct": "[warmly] Still awake? [chuckles] Me too… and tonight, the chiya's free.",
+  "rec": true,
+  "cost": 93,
+  "batch": 2
+ },
+ {
+  "n": 166,
+  "who": "krishna",
+  "from": "long wait",
+  "path": [
+   "T.longWait.krishna[1]"
+  ],
+  "old": "People say Sumit dai built MITRA alone, then warned the committee it was dangerous.",
+  "text": "People say Sumit dai built MITRA all alone… then warned the committee it was dangerous.",
+  "direct": "[quietly] People say Sumit dai built MITRA all alone… then warned the committee it was dangerous.",
+  "rec": true,
+  "cost": 119,
+  "batch": 2
+ },
+ {
+  "n": 167,
+  "who": "krishna",
+  "from": "long wait",
+  "path": [
+   "T.longWait.krishna[2]"
+  ],
+  "old": "They shelved his report and gave MITRA to the Exam Section. He never forgave them.",
+  "text": "They shelved his report and handed MITRA to the Exam Section. He never forgave them, they say.",
+  "direct": "They shelved his report and handed MITRA to the Exam Section. [sighs] He never forgave them, they say.",
+  "rec": true,
+  "cost": 124,
+  "batch": 2
+ },
+ {
+  "n": 168,
+  "who": "asha",
+  "from": "handover",
+  "path": [],
+  "old": "Sumit dai wears a red pen drive on his lanyard.",
+  "text": "Sumit dai wears a red pen drive on his lanyard.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "clue card, never said aloud: kept"
+ },
+ {
+  "n": 169,
+  "who": "asha",
+  "from": "handover",
+  "path": [],
+  "old": "Sumit dai said the locks came down at 6:55, before anyone had told him.",
+  "text": "Sumit dai said the locks came down at 6:55, before anyone had told him.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "clue card, never said aloud: kept"
+ },
+ {
+  "n": 170,
+  "who": "asha",
+  "from": "handover",
+  "path": [
+   "T.ashaFound.c3"
+  ],
+  "old": "Krishna Dai told me what he saw at 6:55. I pinned it.",
+  "text": "Krishna Dai told me what he saw at 6:55. It's on the board.",
+  "direct": "Krishna Dai told me what he saw at 6:55. It's on the board.",
+  "rec": true,
+  "cost": 81,
+  "batch": 2
+ },
+ {
+  "n": 171,
+  "who": "asha",
+  "from": "handover",
+  "path": [
+   "T.ashaFound.c4"
+  ],
+  "old": "I picked up a yellow lanyard strap by the Auditorium. Pinned.",
+  "text": "I found a yellow lanyard strap by the Auditorium. Pinned it.",
+  "direct": "I found a yellow lanyard strap by the Auditorium. Pinned it.",
+  "rec": true,
+  "cost": 82,
+  "batch": 2
+ },
+ {
+  "n": 172,
+  "who": "asha",
+  "from": "handover",
+  "path": [
+   "T.ashaFound.c5"
+  ],
+  "old": "There was a grey hoodie thread on the MSC Hostel fence. Pinned.",
+  "text": "There was a grey hoodie thread caught on the MSC Hostel fence. Pinned.",
+  "direct": "There was a grey hoodie thread caught on the MSC Hostel fence. Pinned.",
+  "rec": true,
+  "cost": 95,
+  "batch": 2
+ },
+ {
+  "n": 173,
+  "who": "asha",
+  "from": "handover",
+  "path": [
+   "T.ashaFound.c6"
+  ],
+  "old": "Jay bolted the moment I said \"server room\". That goes on the board.",
+  "text": "Jay bolted the second I said \"server room\". That goes on the board.",
+  "direct": "[dryly] Jay bolted the second I said \"server room\". That goes on the board.",
+  "rec": true,
+  "cost": 97,
+  "batch": 2
+ },
+ {
+  "n": 174,
+  "who": "asha",
+  "from": "handover",
+  "path": [
+   "T.ashaFound.c7"
+  ],
+  "old": "I copied the library register: Jay was there 6:40 to 7:15.",
+  "text": "I copied the library register. Jay was there from 6:40 to 7:15.",
+  "direct": "I copied the library register. Jay was there from 6:40 to 7:15.",
+  "rec": true,
+  "cost": 85,
+  "batch": 2
+ },
+ {
+  "n": 175,
+  "who": "asha",
+  "from": "handover",
+  "path": [
+   "T.ashaFound.c8"
+  ],
+  "old": "That note in \"Ethics of AI\" is mine. I pinned it anyway.",
+  "text": "That note in \"Ethics of AI\"… it's mine. I pinned it anyway.",
+  "direct": "[quietly] That note in \"Ethics of AI\"… it's mine. [sighs] I pinned it anyway.",
+  "rec": true,
+  "cost": 101,
+  "batch": 2
+ },
+ {
+  "n": 176,
+  "who": "asha",
+  "from": "handover",
+  "path": [],
+  "old": "The order came at 6:55 from account agurung, on terminal EXAM-CONSOLE-01. Asha's account, but whose hands?",
+  "text": "The order came at 6:55 from account agurung, on terminal EXAM-CONSOLE-01. Asha's account, but whose hands?",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "clue card, never said aloud: kept"
+ },
+ {
+  "n": 177,
+  "who": "asha",
+  "from": "handover",
+  "path": [],
+  "old": "Asha was badged inside the RIC from 6:40 to 7:02.",
+  "text": "Asha was badged inside the RIC from 6:40 to 7:02.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "clue card, never said aloud: kept"
+ },
+ {
+  "n": 178,
+  "who": "asha",
+  "from": "handover",
+  "path": [
+   "T.ashaFound.c11"
+  ],
+  "old": "Mama's register says Sumit signed out at 6:30. His bike never left.",
+  "text": "Mama's register says Sumit signed out at 6:30. But his bike never left.",
+  "direct": "Mama's register says Sumit signed out at 6:30. [pointedly] But his bike never left.",
+  "rec": true,
+  "cost": 105,
+  "batch": 2
+ },
+ {
+  "n": 179,
+  "who": "asha",
+  "from": "handover",
+  "path": [
+   "T.ashaFound.c12"
+  ],
+  "old": "The console log: sumit.dev, then my account, at 6:55. Pinned.",
+  "text": "The console log says sumit.dev, then my account, at 6:55. Pinned.",
+  "direct": "[grimly] The console log says sumit.dev, then my account, at 6:55. Pinned.",
+  "rec": true,
+  "cost": 100,
+  "batch": 2
+ },
+ {
+  "n": 180,
+  "who": "asha",
+  "from": "handover",
+  "path": [],
+  "old": "Krishna Dai heard that Sumit built MITRA alone and warned it was dangerous in the wrong hands. The committee shelved his report.",
+  "text": "Krishna Dai heard that Sumit built MITRA alone and warned it was dangerous in the wrong hands. The committee shelved his report.",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "clue card, never said aloud: kept"
+ },
+ {
+  "n": 181,
+  "who": "asha",
+  "from": "handover",
+  "path": [
+   "T.ashaFound.c14"
+  ],
+  "old": "A red pen-drive cap was lying by the NESS steps. Pinned.",
+  "text": "A red pen-drive cap, lying by the NESS steps. Pinned.",
+  "direct": "A red pen-drive cap, lying by the NESS steps. Pinned.",
+  "rec": true,
+  "cost": 79,
+  "batch": 2
+ },
+ {
+  "n": 182,
+  "who": "mitra",
+  "from": "shard riddle",
+  "path": [
+   "T.shardRiddle.intro"
+  ],
+  "old": "A memory came back with that shard. It is a riddle about a place on campus.",
+  "text": "A memory came back with that shard. It is… a riddle about a place on campus.",
+  "direct": "[curious] A memory came back with that shard. It is… a riddle about a place on campus.",
+  "rec": true,
+  "cost": 86,
+  "batch": 2
+ },
+ {
+  "n": 183,
+  "who": "mitra",
+  "from": "shard riddle",
+  "path": [],
+  "old": "\"Where three phases meet the test bench, and students measure what they cannot see — the spare fuse waits at its door.\"",
+  "text": "\"Where three phases meet the test bench, and students measure what they cannot see — the spare fuse waits at its door.\"",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "Story 1 riddle: kept"
+ },
+ {
+  "n": 184,
+  "who": "mitra",
+  "from": "shard riddle",
+  "path": [],
+  "old": "\"Balls fly over a net here but nobody kicks them, and a fence of chain keeps every shot inside.\"",
+  "text": "\"Balls fly over a net here but nobody kicks them, and a fence of chain keeps every shot inside.\"",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "Story 1 riddle: kept"
+ },
+ {
+  "n": 185,
+  "who": "mitra",
+  "from": "shard riddle",
+  "path": [],
+  "old": "\"I wear no crown but I wear a spray. I never thirst, and I greet everyone who comes in from the gate.\"",
+  "text": "\"I wear no crown but I wear a spray. I never thirst, and I greet everyone who comes in from the gate.\"",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "Story 1 riddle: kept"
+ },
+ {
+  "n": 186,
+  "who": "mitra",
+  "from": "shard riddle",
+  "path": [],
+  "old": "\"A leader's two initials name a little garden. Find the bench mark where B meets P.\"",
+  "text": "\"A leader's two initials name a little garden. Find the bench mark where B meets P.\"",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "Story 1 riddle: kept"
+ },
+ {
+  "n": 187,
+  "who": "mitra",
+  "from": "shard riddle",
+  "path": [],
+  "old": "\"Cars come to me dirty and leave me shining, yet I never drive anywhere.\"",
+  "text": "\"Cars come to me dirty and leave me shining, yet I never drive anywhere.\"",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "Story 1 riddle: kept"
+ },
+ {
+  "n": 188,
+  "who": "mitra",
+  "from": "shard riddle",
+  "path": [],
+  "old": "\"I am a zone without a game. Everybody connects here, but nobody plays.\"",
+  "text": "\"I am a zone without a game. Everybody connects here, but nobody plays.\"",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "Story 1 riddle: kept"
+ },
+ {
+  "n": 189,
+  "who": "mitra",
+  "from": "shard riddle",
+  "path": [],
+  "old": "\"My key sleeps where water flows free, owned by the electronics students. 100 seconds.\"",
+  "text": "\"My key sleeps where water flows free, owned by the electronics students. 100 seconds.\"",
+  "direct": null,
+  "rec": false,
+  "cost": 0,
+  "note": "Story 1 riddle: kept"
+ }
+]

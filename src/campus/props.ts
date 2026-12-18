@@ -214,10 +214,11 @@ export class DroneEyes {
     const mat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false });
     this.glowMat = mat;
     for (let i = 0; i < 4; i += 1) {
-      const d = new Drone(3, false);
+      // MITRA's own drones (the white patrol look), without a searchlight.
+      const d = new Drone(3, false, 'patrol');
       d.eyeScale = 0;
       const glow = new THREE.Sprite(mat);
-      glow.position.set(0, -0.1, 0.25);
+      glow.position.copy(d.eyeAt);
       glow.scale.setScalar(0.001);
       d.obj.add(glow);
       this.group.add(d.obj);

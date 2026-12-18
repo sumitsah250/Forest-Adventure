@@ -474,7 +474,7 @@ if (built.length === planIds.length) {
   }
   checkRoute(S.SPRINT.route, 'R15 Tech Fest Sprint');
   if (S.SPRINT.route.length < 2 || S.SPRINT.medals.length !== 3 || S.SPRINT.medals.some((m, i) => i > 0 && m.time <= S.SPRINT.medals[i - 1].time)) err('R15: the sprint needs a route and three medals, slowest last');
-  if (S.SPRINT.ghostKey === 'campus-trial-ghost-v1') err('R15: the sprint keeps its own ghost (the ring-road trial\'s stays as it is)');
+  if (S.SPRINT.ghostKey === 'campus-trial-ghost-v2') err('R15: the sprint keeps its own ghost (the ring-road trial\'s stays as it is)');
   if (S.FEST_PASSES.length !== 12) err(`R15: ${S.FEST_PASSES.length} fest passes (12)`);
   S.FEST_PASSES.forEach((w, i) => checkWhere(w, `R15 fest pass ${i + 1}`));
   for (const r of S.LIFE) {

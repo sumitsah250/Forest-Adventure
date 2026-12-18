@@ -122,6 +122,11 @@ export class Explosions {
   private flash: THREE.Sprite;
   private flashT = 1;
   readonly light = new THREE.PointLight(0xffb070, 0, 40, 2);
+  /**
+   * Lent out: a story scene lights a dark room with this same light (main.ts), so the campus carries one point light,
+   * not two (each costs every lit pixel). While held it does not fade.
+   */
+  held = false;
   private scorch: { mesh: THREE.Mesh; t: number }[] = [];
   private nextScorch = 0;
   private audio: AudioEngine;
@@ -278,7 +283,7 @@ export class Explosions {
       if (this.flashT >= 1) this.flash.visible = false;
       else (this.flash.material as THREE.SpriteMaterial).opacity = 1 - this.flashT;
     }
-    this.light.intensity = Math.max(0, this.light.intensity - dt * 4500);
+    if (!this.held) this.light.intensity = Math.max(0, this.light.intensity - dt * 4500);
     for (const s of this.scorch) {
       if (!s.mesh.visible) continue;
       s.t += dt / 30;

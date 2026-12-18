@@ -30,6 +30,7 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { GROUP, groups, type PhysicsWorld } from '../physics/physics.ts';
+import type { RaceMood } from './raceMusic.ts';
 import type { TerrainData } from '../world/terrain.ts';
 import type { Input } from '../core/input.ts';
 import type { Player } from '../player/player.ts';
@@ -1759,6 +1760,27 @@ export class Race {
     this.slowTo = JUMP_SLOW;
     this.crashSlow = 0;
     this.host.fx.sound('whoosh', p);
+  }
+
+  private moodOut: RaceMood = { state: 'idle', toGreen: 0, lap: 1, laps: LAPS, place: 1, field: 1, speed: 0, boost: false, hurt: 0, slow: 1, finished: null, crowds: [] };
+
+  /** Where the race is and how the player is doing, for the race's music and crowd (raceMusic.ts). */
+  mood(): RaceMood {
+    const o = this.moodOut;
+    const me = this.me;
+    const k = me?.kart;
+    o.state = this.state;
+    o.toGreen = this.state === 'countdown' ? Math.max(0, 4 * LIGHT_STEP - this.t) : this.state === 'intro' ? INTRO - this.t + 4 * LIGHT_STEP : 0;
+    o.lap = me?.lap ?? 1;
+    o.place = me && this.state !== 'idle' ? this.standings().indexOf(me) + 1 : 1;
+    o.field = this.racers.length;
+    o.speed = k ? THREE.MathUtils.clamp(Math.abs(k.speed) / Math.max(1, k.spec.topSpeed), 0, 1) : 0;
+    o.boost = !!k && (k.boosting || k.turbo > 0);
+    o.hurt = k && k.spinT > 0 ? 1 : 0;
+    o.slow = this.timeScale;
+    o.finished = me && me.finished !== null ? o.place : null;
+    o.crowds = this.groupAt;
+    return o;
   }
 
   /** The rivals nearest `from` (the camera), for their engine sound: three at most, nearest first. */

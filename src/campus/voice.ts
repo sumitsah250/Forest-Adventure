@@ -18,6 +18,9 @@
 // Chrome on Windows has Google's US and UK voices and the Windows ones; with only US voices, everyone is American.
 //
 // A line stops when its card is skipped or the next one starts; documents are never read out.
+//
+// Story 2 has recordings of its lines instead (voiceClips.ts, ElevenLabs voices): these voices read only a line that
+// has none (one reworded since it was recorded), and stories 1 and 3.
 
 export type VoiceKind = 'talk' | 'radio' | 'mitra';
 

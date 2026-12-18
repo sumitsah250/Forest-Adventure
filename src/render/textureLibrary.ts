@@ -15,7 +15,8 @@
 // originals are in "props texture and 3d  models/polyhaven_campus_textures_2k/<slug>/".
 
 import * as THREE from 'three';
-import { loadImage, maxAnisotropy, shrinkTexture, type PbrSet } from './textures.ts';
+import { assetUrl, loadImage, maxAnisotropy, shrinkTexture, type PbrSet } from './textures.ts';
+import { loadHctx, readHctx } from './hctx.ts';
 
 /** Real-world size of one tile of each set (m). */
 export const TILE_M = {
@@ -26,6 +27,19 @@ export const TILE_M = {
   white_plaster_rough_01: 1.0,
   painted_worn_brick: 1.8,
   brick_wall_02: 2.0,
+  // Truly 3.0 m across; laid at 1.6 m so its blocks come out the Administration building's stones (25-35 cm long,
+  // in courses of 12-15 cm).
+  rough_block_wall: 1.6,
+  // Truly 1.4 m across; laid at 0.7 m so its bricks come out Nepal's standard 23 cm by 5.7 cm (the RIC's piers).
+  red_brick: 0.7,
+  // True size: stones of 15-30 cm in white mortar (the gate's guard room).
+  rock_wall_14: 1.8,
+  // Truly 4.0 m across; at 2.9 m its bricks are the grey block's 30 cm tiles in 7 cm courses.
+  brick_wall_003: 2.9,
+  // True size (slates about 30 cm wide in 15 cm rows): the main gate's roof.
+  roof_slates_02: 3.0,
+  // Truly 1.5 m across: the slates (about 25 by 17 cm showing) on the Civil department's floor canopies and porch roofs.
+  grey_roof_tiles_02: 1.5,
   painted_concrete: 2.0,
   granite_tile: 2.3,
   corrugated_iron: 1.1,
@@ -76,14 +90,74 @@ export function surfaceTextures(): [string, THREE.Texture][] {
   return [...textures].map(([t, n]) => [n, t]);
 }
 
+// ------------------------------------------------------------------ the High preset's 2K walls and ground
+
+interface HiresManifest {
+  size: number;
+  sets: Partial<Record<SurfaceSlug, { kind: 'maps' | 'pack'; rgb: [number, number, number]; files: string[] }>>;
+}
+let hiresOn = false;
+let hiresManifest: Promise<HiresManifest | null> | null = null;
+
+/**
+ * The High preset on a GPU that reads S3TC: the walls and the ground at 2K, block-compressed (scripts/
+ * build-textures.mjs HIRES, listed in textures/hires.json). Walls get 2K colour and normal maps; the ground's
+ * layers come as ready-made slices for its packed arrays (worldTex.ts). Set before the first loadSurface.
+ */
+export function useHiResSurfaces(on: boolean): void {
+  hiresOn = on;
+}
+/** Whether the 2K walls and ground are on (world.ts packs the ground's arrays at 2048 then). */
+export function hiResSurfaces(): boolean {
+  return hiresOn;
+}
+function hires(): Promise<HiresManifest | null> {
+  if (!hiresOn) return Promise.resolve(null);
+  hiresManifest ??= fetch(assetUrl('textures/hires.json')).then((r) => (r.ok ? (r.json() as Promise<HiresManifest>) : null)).catch(() => null);
+  return hiresManifest;
+}
+
+function compressed(t: THREE.CompressedTexture, tile: number, name: string): THREE.Texture {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(1 / tile, 1 / tile);
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.anisotropy = maxAnisotropy();
+  t.name = name;
+  t.needsUpdate = true;
+  textures.set(t, name);
+  return t;
+}
+
 /** One surface's maps, loaded once. */
 export function loadSurface(slug: SurfaceSlug): Promise<SurfaceSet> {
   let p = sets.get(slug);
   if (!p) {
     const tile = TILE_M[slug];
-    p = Promise.all(['diff', 'nor_gl', 'arm'].map((m) => loadImage(`textures/${slug}/${slug}_${m}.jpg`))).then(([d, n, a]) => {
+    const jpeg = (m: string) => loadImage(`textures/${slug}/${slug}_${m}.jpg`);
+    p = (async (): Promise<SurfaceSet> => {
+      const hi = (await hires())?.sets[slug];
+      // Walls on High: the 2K block-compressed colour and normal maps (the ARM map stays the JPEG).
+      if (hi?.kind === 'maps') {
+        try {
+          const [d, n, a] = await Promise.all([
+            loadHctx(assetUrl(`textures/${slug}/${slug}_diff.bc1`), true),
+            loadHctx(assetUrl(`textures/${slug}/${slug}_nor_gl.bc1`), false),
+            jpeg('arm'),
+          ]);
+          const arm = texture(a, false, tile, `${slug}_arm`);
+          return {
+            slug, tile, metal: METAL.has(slug), mean: hi.rgb,
+            map: compressed(d, tile, `${slug}_diff 2K`), normalMap: compressed(n, tile, `${slug}_nor_gl 2K`),
+            roughnessMap: arm, aoMap: arm, arm,
+          };
+        } catch (e) {
+          console.warn(`[textures] ${slug}: 2K maps not read, using the JPEGs`, e);
+        }
+      }
+      const [d, n, a] = await Promise.all(['diff', 'nor_gl', 'arm'].map(jpeg));
       const arm = texture(a, false, tile, `${slug}_arm`);
-      return {
+      const set: SurfaceSet = {
         slug,
         tile,
         metal: METAL.has(slug),
@@ -93,7 +167,20 @@ export function loadSurface(slug: SurfaceSlug): Promise<SurfaceSet> {
         aoMap: arm,
         arm,
       };
-    });
+      // Ground layers on High: their 2K slices for the packed arrays, beside the JPEGs other materials use.
+      if (hi?.kind === 'pack') {
+        try {
+          const [colour, normal] = await Promise.all([
+            readHctx(assetUrl(`textures/${slug}/${slug}_packc.bc3`)),
+            readHctx(assetUrl(`textures/${slug}/${slug}_packn.bc3`)),
+          ]);
+          set.pack = { size: colour.width, colour, normal };
+        } catch (e) {
+          console.warn(`[textures] ${slug}: 2K ground slices not read, packing the JPEGs`, e);
+        }
+      }
+      return set;
+    })();
     sets.set(slug, p);
   }
   return p;

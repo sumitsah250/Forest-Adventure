@@ -315,8 +315,11 @@ export class CampusGround {
     const flats: { pts: Pt[]; level: number }[] = [];
     for (const a of DATA.areas) {
       if (!['pitch', 'ground', 'parking', 'plaza'].includes(a.kind) || a.pts.length < 3 || STAND.test(a.name ?? '')) continue;
-      const fall = a.kind === 'ground' ? 12 : 7;
-      const level = meanOver(a.pts);
+      // (A forecourt cut into a slope banks up gently to the ground round it.)
+      const fall = a.kind === 'ground' || a.forecourtOf ? 12 : 7;
+      // A forecourt is laid at its building's floor (its door opens straight onto it); a plaza at the ground's mean.
+      const owner = a.forecourtOf ? DATA.buildings.find((b) => b.name === a.forecourtOf) : undefined;
+      const level = (owner && this.pads.get(owner)) ?? meanOver(a.pts);
       flats.push({ pts: a.pts, level });
       grades.push({ prio: 2, apron: 0.6, fall, poly: a.pts, level, bb: grow(bounds(a.pts), fall + 1) });
     }

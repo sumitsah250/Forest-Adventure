@@ -14,6 +14,7 @@ import { PLAYER_SUIT, type Humanoid, type Outfit } from '../character/humanoid.t
 import { PlayerClips, createPlayerHumanoid } from '../character/playerModel.ts';
 import { Animator, type HandTargets } from '../character/animator.ts';
 import { ThirdPersonCamera } from './thirdPersonCamera.ts';
+import type { Traversal, TraverseBody } from './traversal.ts';
 
 const HALF_HEIGHT = 0.56;
 const RADIUS = 0.3;
@@ -39,7 +40,7 @@ export function angleDelta(a: number, b: number): number {
   return d;
 }
 
-export class Player {
+export class Player implements TraverseBody {
   readonly body: RAPIER.RigidBody;
   readonly collider: RAPIER.Collider;
   private controller: RAPIER.KinematicCharacterController;
@@ -184,6 +185,31 @@ export class Player {
   groundSpeed = 1;
   groundGrip = 1;
   private eyeY = 0;
+  /**
+   * Vaulting and climbing (traversal.ts), off by default: Campus Quest gives the player one. While a move runs it
+   * owns the body; otherwise it is asked each physics step whether the way ahead calls for one.
+   */
+  traversal: Traversal | null = null;
+  /** A jump leaves the ground (not a vault or a climb). */
+  onJump: (() => void) | null = null;
+  /** How far the last landing came down from the top of its arc (m): a hop on the flat is about 0.8. */
+  lastDrop = 0;
+  private airPeak = 0;
+  /** Ran into something solid at pace (0..1: how much speed it took away, up to a full sprint). */
+  onBump: ((strength: number) => void) | null = null;
+  private bumpCool = 0;
+  /**
+   * Body language (off by default; Campus Quest turns it on): the body leans with the pace picking up or
+   * dropping, banks into turns and leans into slopes, over the motion-capture clips (PlayerClips).
+   */
+  bodyLanguage = false;
+  /** Forward acceleration along the heading (m/s², smoothed) and the heading's turn rate (rad/s, + to the left). */
+  accelFwd = 0;
+  yawRate = 0;
+  private lastFwd = 0;
+  /** Smoothed while drawing (the physics values step at 60 Hz). */
+  private drawAccel = 0;
+  private drawYaw = 0;
 
   constructor(physics: PhysicsWorld, terrain: TerrainData, x: number, z: number, yaw: number) {
     this.physics = physics;
@@ -195,7 +221,7 @@ export class Player {
     );
     this.collider = physics.world.createCollider(
       R.ColliderDesc.capsule(HALF_HEIGHT, RADIUS)
-        .setCollisionGroups(groups(GROUP.PLAYER, GROUP.STATIC | GROUP.VEHICLE | GROUP.DYNAMIC | GROUP.NPC))
+        .setCollisionGroups(groups(GROUP.PLAYER, GROUP.STATIC | GROUP.WALKWAY | GROUP.VEHICLE | GROUP.DYNAMIC | GROUP.NPC))
         .setFriction(0),
       this.body,
     );
@@ -226,7 +252,7 @@ export class Player {
   attachCharacter(scene: THREE.Scene, outfit: Outfit = PLAYER_SUIT): void {
     this.character = createPlayerHumanoid(outfit);
     scene.add(this.character.root);
-    const ground = (x: number, z: number, fromY: number) => this.physics.groundHeight(x, z, fromY) ?? this.terrain.heightAt(x, z);
+    const ground = (x: number, z: number, fromY: number) => this.physics.groundHeight(x, z, fromY, groups(0xffff, GROUP.STATIC | GROUP.WALKWAY)) ?? this.terrain.heightAt(x, z);
     this.animator = new Animator(this.character, ground);
     this.clips = PlayerClips.create(this.character, ground);
     // Footsteps follow whichever drives the legs: the motion-capture clips' heel strikes, or the procedural gait.
@@ -244,6 +270,7 @@ export class Player {
   }
 
   teleport(x: number, y: number, z: number, yaw?: number): void {
+    this.traversal?.cancel();
     this.body.setTranslation({ x, y: y + HALF_HEIGHT + RADIUS + 0.02, z }, true);
     this.body.setNextKinematicTranslation({ x, y: y + HALF_HEIGHT + RADIUS + 0.02, z });
     this.position.set(x, y, z);
@@ -274,6 +301,7 @@ export class Player {
   }
 
   setActive(on: boolean): void {
+    this.traversal?.cancel();
     this.enabled = on;
     this.collider.setEnabled(on);
     this.hVel.set(0, 0);
@@ -325,6 +353,40 @@ export class Player {
     this.jumpQueued = true;
   }
 
+  /** A scripted move (traversal.ts) puts the feet here for this physics step, heading `facing`. */
+  scriptStep(x: number, y: number, z: number, facing: number, dt: number): void {
+    const lim = this.bounds;
+    x = THREE.MathUtils.clamp(x, -lim, lim);
+    z = THREE.MathUtils.clamp(z, -lim, lim);
+    const inv = 1 / Math.max(dt, 1e-4);
+    this.velocity.set((x - this.position.x) * inv, (y - this.position.y) * inv, (z - this.position.z) * inv);
+    this.body.setNextKinematicTranslation({ x, y: y + HALF_HEIGHT + RADIUS, z });
+    this.position.set(x, y, z);
+    this.hVel.set(this.velocity.x, this.velocity.z);
+    this.shove.set(0, 0);
+    this.vVel = this.velocity.y;
+    this.speed = Math.hypot(this.velocity.x, this.velocity.z);
+    this.facing = facing;
+    this.stepFacing = facing;
+    this.grounded = false;
+    this.wasGrounded = false;
+    this.airTime = 0;
+    this.airPeak = y;
+    this.sprinting = false;
+  }
+
+  /** The scripted move is over: on the ground, walking on at (vx, vz) m/s. */
+  scriptEnd(vx: number, vz: number): void {
+    this.hVel.set(vx, vz);
+    this.shove.set(0, 0);
+    this.vVel = -2;
+    this.grounded = true;
+    this.wasGrounded = true;
+    this.airTime = 0;
+    this.jumped = false;
+    this.lastFwd = Math.hypot(vx, vz);
+  }
+
   /** A shove (m/s, world x and z): a lunge into a swing, or a knock-back. It fades with the normal acceleration. */
   push(vx: number, vz: number): void {
     this.shove.x += vx;
@@ -340,6 +402,14 @@ export class Player {
     if (!this.enabled) {
       this.stepFacing = this.facing;
       this.jumpQueued = false;
+      return;
+    }
+    // A vault or a climb under way owns the body until it is done.
+    if (this.traversal?.busy) {
+      this.traversal.step(dt, this);
+      this.jumpQueued = false;
+      this.jumpLeft = 0;
+      this.signals(dt);
       return;
     }
     const axes = input.moveAxes();
@@ -372,6 +442,19 @@ export class Player {
     const wishX = dirX * target;
     const wishZ = dirZ * target;
     const wishYaw = Math.atan2(-dirX, -dirZ);
+
+    // Something to vault or climb in the way: running into it, pushing against it, or the jump key near it.
+    if (this.traversal && !crouching && this.canTraverse()) {
+      const jump = this.jumpQueued || this.jumpLeft > 0;
+      const k = Math.min(1, len);
+      if (this.traversal.consider(this, dirX * k, dirZ * k, this.speed, jump, dt)) {
+        this.jumpQueued = false;
+        this.jumpLeft = 0;
+        this.runHeld = this.running ? this.runHeld : 0;
+        this.signals(dt);
+        return;
+      }
+    }
 
     // Velocity: the player's own (eased toward the wish) plus any shove, which fades on its own.
     const ctrlX = this.hVel.x - this.shove.x;
@@ -435,6 +518,7 @@ export class Player {
       this.grounded = false;
       this.jumped = true;
       this.jumpLeft = 0;
+      this.onJump?.();
     }
     this.jumpLeft = Math.max(0, this.jumpLeft - dt);
     this.jumpQueued = false;
@@ -445,7 +529,7 @@ export class Player {
     // steps, and Rapier only steps up (autostep) a move without one. With it, the player could not climb
     // a single stair anywhere (the RIC's steps, the temple's), only walk into the first riser.
     const desired = { x: this.hVel.x * dt, y: this.grounded && this.vVel <= 0 ? 0 : this.vVel * dt, z: this.hVel.y * dt };
-    this.controller.computeColliderMovement(this.collider, desired, undefined, groups(GROUP.PLAYER, GROUP.STATIC | GROUP.VEHICLE | GROUP.DYNAMIC | GROUP.NPC));
+    this.controller.computeColliderMovement(this.collider, desired, undefined, groups(GROUP.PLAYER, GROUP.STATIC | GROUP.WALKWAY | GROUP.VEHICLE | GROUP.DYNAMIC | GROUP.NPC));
     const mv = this.controller.computedMovement();
     const t = this.body.translation();
     const next = { x: t.x + mv.x, y: t.y + mv.y, z: t.z + mv.z };
@@ -463,6 +547,9 @@ export class Player {
     // Kill velocity into walls so it doesn't accumulate, but not while the controller
     // is lifting us up a slope, stair ramp or step (that also shortens the move).
     const climbing = mv.y > desired.y + 0.002;
+    // Running into something solid (a wall, a pillar, a person's post): how much pace it took away.
+    const paceIn = Math.hypot(this.hVel.x, this.hVel.y);
+    this.bumpCool = Math.max(0, this.bumpCool - dt);
     if (!climbing) {
       if (Math.abs(actualVx) < Math.abs(this.hVel.x) * 0.5) {
         this.hVel.x = actualVx;
@@ -471,6 +558,11 @@ export class Player {
       if (Math.abs(actualVz) < Math.abs(this.hVel.y) * 0.5) {
         this.hVel.y = actualVz;
         this.shove.y = 0;
+      }
+      const lost = paceIn - Math.hypot(this.hVel.x, this.hVel.y);
+      if (this.grounded && lost > 2.6 && this.bumpCool <= 0 && this.onBump) {
+        this.bumpCool = 0.5;
+        this.onBump(Math.min(1, (lost - 1.5) / 4.3));
       }
     }
     this.grounded = this.controller.computedGrounded();
@@ -486,14 +578,39 @@ export class Player {
     if (this.grounded && run > 0.3 * dt) this.grade = THREE.MathUtils.damp(this.grade, THREE.MathUtils.clamp(mv.y / run, -1, 1), 3, dt);
     else if (this.grounded) this.grade = THREE.MathUtils.damp(this.grade, 0, 1, dt);
 
-    // Landing feedback.
+    // Landing feedback (and how far it came down from the top of the arc).
+    if (!this.grounded) this.airPeak = Math.max(this.airPeak, this.position.y);
     if (this.grounded && !this.wasGrounded && this.airTime > 0.25) {
+      this.lastDrop = Math.max(0, this.airPeak - this.position.y);
       const impact = THREE.MathUtils.clamp(this.airTime * 1.6, 0.2, 1);
       this.onLand?.({ surface: this.surface(), intensity: impact });
       this.tpc.land(impact);
     }
+    if (this.grounded) this.airPeak = this.position.y;
     this.wasGrounded = this.grounded;
     this.flinch = Math.max(0, this.flinch - dt * 3);
+    this.signals(dt);
+  }
+
+  /** A vault or a climb may start: on the ground (or just off an edge), hands free, upright, not aiming or scripted. */
+  private canTraverse(): boolean {
+    const onGround = this.grounded || (this.airTime <= 0.15 && !this.jumped);
+    return onGround && this.aim < 0.1 && !this.strafe && this.faceYaw === null && !this.torso && this.actionCrouch < 0.1
+      && this.crouchT < 0.3 && this.inWater < 0.3 && !this.firstPerson && !this.hands;
+  }
+
+  /** Body-language inputs from this step's motion: acceleration along the heading and the turn rate. */
+  private signals(dt: number): void {
+    const fwd = -this.velocity.x * Math.sin(this.facing) - this.velocity.z * Math.cos(this.facing);
+    const a = this.traversal?.busy ? 0 : THREE.MathUtils.clamp((fwd - this.lastFwd) / Math.max(dt, 1e-4), -30, 30);
+    this.lastFwd = fwd;
+    this.accelFwd = THREE.MathUtils.damp(this.accelFwd, a, 14, dt);
+    this.yawRate = THREE.MathUtils.damp(this.yawRate, angleDelta(this.prevFacing, this.facing) / Math.max(dt, 1e-4), 14, dt);
+  }
+
+  /** Rise over run of the ground being crossed (+ uphill, smoothed). */
+  get slope(): number {
+    return this.grade;
   }
 
   /** Speed factor for the grade underfoot: slower uphill and up stairs, a touch quicker down a gentle slope, careful down a steep one. */
@@ -563,6 +680,9 @@ export class Player {
     this.lastRenderY = this.renderPos.y;
     this.drawnGrounded = this.grounded;
     if (!this.animator || !this.enabled || dt <= 0) return;
+    const act = this.traversal?.pose(a) ?? null;
+    this.drawAccel = THREE.MathUtils.damp(this.drawAccel, this.accelFwd, 20, dt);
+    this.drawYaw = THREE.MathUtils.damp(this.drawYaw, this.yawRate, 20, dt);
     this.animator.update(dt, {
       pos: this.drawPos,
       vel: this.velocity,
@@ -579,17 +699,25 @@ export class Player {
       torso: this.torso,
       exertion: this.exertion,
     });
-    // The model's motion-capture clips (idle, walk, jog, run, jump, fall, land) while empty-handed; weapons,
-    // swings, crouching and scripted views stay with the procedural animator (it handles grips and IK).
+    // The model's motion-capture clips (idle, walk, jog, run, jump, fall, land, crouch) walk the body. With something
+    // in the hands (a weapon, a swing, a throw) they keep the legs only: the procedural animator poses the upper body
+    // (grips, aim, swings; a swing's slight crouch bends the clips' knees). An overhead smash's deep crouch and
+    // scripted views stay with the procedural animator.
+    const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     this.clips?.update(dt, {
-      speed: Math.hypot(this.velocity.x, this.velocity.z),
+      speed: hSpeed,
       grounded: this.grounded,
       vy: this.vVel,
-      active: !this.animator.handsActive && (this.crouchT < 0.15 || !!this.clips?.hasCrouch) && this.actionCrouch < 0.15 && !this.firstPerson,
+      active: (this.crouchT < 0.15 || !!this.clips?.hasCrouch) && this.actionCrouch < 0.35 && !this.firstPerson,
+      hands: this.animator.handsActive,
+      // Facing the aim: which way the body goes relative to where it faces (+ to its left).
+      strafeYaw: this.strafe && hSpeed > 0.05 ? angleDelta(this.renderFacing, Math.atan2(-this.velocity.x, -this.velocity.z)) : null,
       crouch: this.crouchT > 0.5,
       fadeOut: this.clipFade,
       paces: { walk: this.walkSpeed, jog: this.jogSpeed ?? (this.walkSpeed + this.runSpeed) / 2, run: this.runSpeed },
-      look: lookAt ?? this.actionLook,
+      look: act ? null : lookAt ?? this.actionLook,
+      body: this.bodyLanguage ? { accel: this.drawAccel, turn: this.drawYaw, grade: this.grade } : null,
+      act,
     });
   }
 
@@ -635,6 +763,7 @@ export class Player {
     this.tpc.update(dt, camera, {
       pos: p, yaw: this.yaw, pitch: this.pitch, aim: this.aim, aimDistance: this.aimDistance, aimFovScale: this.aimFovScale,
       scope: this.scope, sprint: this.sprinting, crouch: this.crouchT, baseFov: this.baseFov, scopeFov: this.scopeFov,
+      airborne: !this.grounded && !this.traversal?.busy, vy: this.vVel, airTime: this.airTime, traverse: this.traversal?.busy ? 1 : 0,
     });
     if (this.character) this.character.root.visible = this.enabled && this.tpc.closeness > 0.45 && this.scope < 0.6;
   }

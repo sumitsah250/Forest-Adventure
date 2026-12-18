@@ -18,7 +18,7 @@ import { has, levelOf, saveProfile, starsFor, type Profile } from './profile.ts'
 import type { GoalEvent } from './meta.ts';
 import type { ClueBook } from './clues.ts';
 import { dressExtras, type Motorbike } from './props.ts';
-import { BIKE_RIDER, CUTSCENES, QUIET_CLUES, ROVER_LABEL, SIDE_BASE, SIDE_MISSIONS, STORY_VERSION, V2_TEXT, handoverBy } from './story.ts';
+import { BIKE_RIDER, CUTSCENES, QUIET_CLUES, ROVER_LABEL, SCENES, SIDE_BASE, SIDE_MISSIONS, STORY_VERSION, V2_TEXT, handoverBy, type SceneDef } from './story.ts';
 
 /** An optional side activity's index (story 3's Tech Fest challenges): numbered from SIDE_BASE, never in MISSIONS. */
 export const isSideIndex = (index: number): boolean => index >= SIDE_BASE;
@@ -32,6 +32,7 @@ export function castOf(d: MissionDef | null): Set<string> {
   for (const s of d.steps) {
     if ((s.kind === 'talk' || s.kind === 'choose' || s.kind === 'quiz' || s.kind === 'run') && s.npc) out.add(s.npc);
     if (s.kind === 'cutscene') for (const m of JSON.stringify(CUTSCENES[s.id] ?? {}).matchAll(/npc:([a-z0-9-]+)/g)) out.add(m[1]);
+    if (s.kind === 'scene') for (const c of SCENES[s.id]?.cast ?? []) out.add(c.id);
   }
   return out;
 }
@@ -170,6 +171,12 @@ export interface MissionContext {
   chime?: (combo: number) => void;
   /** Counts toward the daily goals. */
   track?: (e: GoalEvent, n?: number) => void;
+  /** Plays a story scene (scenes.ts). Without it, `scene` steps are skipped. */
+  storyScene?: (id: string) => Promise<void>;
+  /** Puts a scene's cast in its room before the player arrives (they are already busy as the player walks in). */
+  prestage?: (id: string) => void;
+  /** The mission's title card, its line and its first objective (a `title` step). */
+  title?: (d: MissionDef, index: number) => Promise<void>;
   /** Plays a scripted scene (cutscene.ts). Without it, `cutscene` steps are skipped. */
   cutscene?: (id: string) => Promise<void>;
   /** A mission (re)starts at `step`: main sets the gate and other world state for it. */
@@ -366,6 +373,85 @@ export class Missions {
     return obj ? obj.getWorldPosition(out) : null;
   }
 
+  /** A story character's body (scenes.ts directs them). */
+  actor(id: string): Person | null {
+    return this.npcs.get(id)?.p ?? null;
+  }
+
+  /** Puts a story character somewhere for a scene, standing, or sitting on a seat (its collision post goes with them). */
+  stageNpc(id: string, x: number, z: number, facing: number, seat: { x: number; y: number; z: number } | null): void {
+    const n = this.npcs.get(id);
+    if (!n) return;
+    if (n.posted) this.c.physics.removeCollider(n.collider);
+    n.posted = false;
+    if (seat) n.p.sit(seat.x, seat.y, seat.z, facing);
+    else n.p.place(x, z, facing);
+    this.repost(n, n.p.pos.x, n.p.pos.y, n.p.pos.z);
+  }
+
+  /** Walks a story character to (x, z) for a scene; resolves once they are there (or after `limit` seconds). */
+  walkNpc(id: string, x: number, z: number, speed: number, limit = 8): Promise<void> {
+    const n = this.npcs.get(id);
+    if (!n) return Promise.resolve();
+    if (n.posted) this.c.physics.removeCollider(n.collider);
+    n.posted = false;
+    n.p.place(n.p.pos.x, n.p.pos.z, n.p.facing);
+    n.p.runTo(x, z, speed);
+    const t0 = performance.now();
+    return new Promise((done) => {
+      const tick = () => {
+        if (!n.p.route || performance.now() - t0 > limit * 1000) {
+          done();
+          return;
+        }
+        window.setTimeout(tick, 100);
+      };
+      tick();
+    });
+  }
+
+  /** Back to their post (a passer-by in a scene). */
+  homeNpc(id: string): void {
+    const n = this.npcs.get(id);
+    if (n) this.placeNpc(id, n.home);
+  }
+
+  /** The collision posts of the story's people (cameras see past them). */
+  postHandles(out: Set<number>): Set<number> {
+    out.clear();
+    for (const n of this.npcs.values()) if (n.posted) out.add(n.collider.handle);
+    return out;
+  }
+
+  /** Where a scene is: its room's door from outside (or its middle), or its place outdoors. */
+  private sceneSpot(def: SceneDef): Spot {
+    if (def.room) {
+      const marks = this.c.world.interiors.marks(def.room.building, def.room.room, def.room.floor ?? 0, def.room.near);
+      const m = marks?.get('door:out') ?? marks?.get('centre');
+      if (m) return { x: m.x, z: m.z, facing: m.facing };
+      const r = this.c.world.interiors.room(def.room.building, def.room.room, def.room.floor ?? 0, def.room.near);
+      if (r) return { x: r.x, z: r.z, facing: 0 };
+    }
+    return def.at ? this.resolve(def.at, 'scene') : { x: this.focus.x, z: this.focus.z, facing: 0 };
+  }
+
+  /** The player has reached a scene: inside its room, or within 5 m of its place. */
+  private atScene(def: SceneDef, p: THREE.Vector3): boolean {
+    if (def.room) return this.c.world.interiors.inRoom(def.room.building, def.room.room, p.x, p.y, p.z, def.room.floor ?? 0, -0.1, def.room.near);
+    const s = this.sceneSpot(def);
+    return Math.hypot(p.x - s.x, p.z - s.z) < 5;
+  }
+
+  /** Plays a scene step's scene, then moves on. */
+  private async playScene(id: string): Promise<void> {
+    const epoch = this.epoch;
+    this.busy = true;
+    this.refreshHud();
+    await this.c.storyScene?.(id);
+    this.busy = false;
+    if (epoch === this.epoch) await this.advance();
+  }
+
   npcSpot(id: string): { pos: THREE.Vector3; facing: () => number } | null {
     const n = this.npcs.get(id);
     return n ? { pos: n.p.pos, facing: () => n.p.facing } : null;
@@ -492,7 +578,7 @@ export class Missions {
     this.locationPending = !!d.location;
     const epoch = this.epoch;
     // A mission that opens on a cutscene has its own opening; the standard intro shot would double it.
-    if (d.steps[step]?.kind === 'cutscene') {
+    if (d.steps[step]?.kind === 'cutscene' || d.steps[step]?.kind === 'scene') {
       // The cutscene is the opening.
     } else if (this.c.intro) await this.c.intro(d, index, step === 0 ? this.firstSpot(d) : null);
     else {
@@ -600,7 +686,9 @@ export class Missions {
   /** Puts people and this step's objects back on the real floor (see resnapIn). */
   private resnap(): void {
     for (const [id, n] of this.npcs) {
-      if (n.p.hidden || this.beatWalk.has(id)) continue;
+      // A seated person's standing spot is in front of their chair, often under a desk: the floor probe there finds
+      // the desk top. A scene keeps its people where it put them.
+      if (n.p.hidden || this.beatWalk.has(id) || n.p.seated || n.p.directed) continue;
       const y = this.surface.heightAt(n.p.pos.x, n.p.pos.z);
       if (Math.abs(y - n.p.pos.y) < 0.03) continue;
       if (n.posted) this.c.physics.removeCollider(n.collider);
@@ -797,6 +885,28 @@ export class Missions {
       case 'hold':
         await this.spawnDevice(st.at, st.label, st.model, epoch);
         break;
+      case 'scene': {
+        const sd = SCENES[st.id];
+        if (!sd || !this.c.storyScene) {
+          console.info(`Campus Quest: scene ${st.id} skipped (${sd ? 'no scene player' : 'no such scene'})`);
+          if (epoch === this.epoch) await this.advance();
+          return;
+        }
+        if (sd.start === 'now' || this.atScene(sd, this.focus)) {
+          await this.playScene(st.id);
+          return;
+        }
+        // Their people are already there, busy, as the player walks in.
+        this.c.prestage?.(st.id);
+        break;
+      }
+      case 'title': {
+        this.busy = true;
+        await this.c.title?.(d, this.index);
+        this.busy = false;
+        if (epoch === this.epoch) await this.advance();
+        return;
+      }
       case 'cutscene': {
         this.busy = true;
         if (this.c.cutscene) await this.c.cutscene(st.id);
@@ -1232,6 +1342,14 @@ export class Missions {
       case 'race':
         ui.setObjective(st.obj, this.busy ? '' : 'Sign up at the Automobile Club desk by the start line (main road, by the fountain)');
         break;
+      case 'scene': {
+        const sd = SCENES[st.id];
+        // While it plays (or one that plays at once), nothing to do but watch.
+        if (sd?.obj && sd.start === 'enter' && !this.busy) ui.setObjective(sd.obj, sd.label ?? '');
+        else ui.setObjective('', '');
+        break;
+      }
+      case 'title':
       case 'radio':
       case 'read':
       case 'cutscene':
@@ -1310,6 +1428,13 @@ export class Missions {
         const s = this.busy ? null : this.c.raceStart?.();
         return s ? { main: { x: s.x, z: s.z, label: 'Race registration desk' }, extra: [] } : { main: null, extra: [] };
       }
+      case 'scene': {
+        const sd = SCENES[st.id];
+        if (!sd || sd.start === 'now' || this.busy) return { main: null, extra: [] };
+        const s = this.sceneSpot(sd);
+        return { main: { x: s.x, z: s.z, label: sd.label ?? '' }, extra: [] };
+      }
+      case 'title':
       case 'radio':
       case 'read':
       case 'cutscene':
@@ -1472,6 +1597,15 @@ export class Missions {
           if (d2(s.x, s.z) < (inKart ? 7 : 4)) {
             this.c.ui.toast(`${st.label} ✓`, 'good');
             void this.advance();
+            return;
+          }
+          break;
+        }
+        case 'scene': {
+          // Walked into the scene's room (or up to its place): it plays.
+          const sd = SCENES[st.id];
+          if (sd && !this.busy && this.atScene(sd, focus)) {
+            void this.playScene(st.id);
             return;
           }
           break;
@@ -2149,11 +2283,44 @@ export class Missions {
   resolve(w: Where, label: string, item = false): Spot {
     // Never in a walk-in doorway (people and props there would block the way in), and never inside
     // a building (a spot by one building's door can fall inside the next one).
+    // A story room (and a mark in it): indoors by design.
+    if ('building' in w && w.room) {
+      const it = this.c.world.interiors;
+      const m = it.marks(w.building, w.room, w.floor ?? 0, w.near)?.get(w.mark ?? 'centre');
+      if (m) return { x: m.x, z: m.z, facing: m.facing };
+      const r = it.room(w.building, w.room, w.floor ?? 0, w.near);
+      if (r) return { x: r.x, z: r.z, facing: 0 };
+      console.warn(`Campus Quest: no room "${w.room}" in "${w.building}" (${label})`);
+    }
     const s = this.resolveSpot(w, label, item);
     // A spot inside a walk-in hall is meant to be indoors.
     if ('building' in w && w.inside) return s;
     const [x, z] = this.c.world.standClear(s.x, s.z);
-    return { ...s, x, z };
+    // People never stand on something built (a statue's plinth, a fountain, a bench): the nearest clear ground round it.
+    const [fx, fz] = item ? [x, z] : this.offBuilt(x, z);
+    return { ...s, x: fx, z: fz };
+  }
+
+  /**
+   * (x, z), or if something built is underfoot there (a statue at a park's middle: story 2's mission 7 had Bhurtyal
+   * sir on BP Koirala's bust), the nearest spot round it with bare ground under a person's whole footprint, still
+   * clear of buildings and doorways.
+   */
+  private offBuilt(x: number, z: number): [number, number] {
+    const up = (px: number, pz: number) => this.surface.heightAt(px, pz) - this.c.ground.standAt(px, pz);
+    const bare = (px: number, pz: number) => up(px, pz) < 0.05 && [0, 1, 2, 3].every((k) => up(px + Math.sin(k * Math.PI / 2) * 0.4, pz + Math.cos(k * Math.PI / 2) * 0.4) < 0.05);
+    if (up(x, z) < 0.25) return [x, z];
+    for (let r = 0.6; r <= 6; r += 0.3) {
+      for (let k = 0; k < 24; k += 1) {
+        const a = (k / 24) * Math.PI * 2;
+        const px = x + Math.sin(a) * r;
+        const pz = z + Math.cos(a) * r;
+        if (!bare(px, pz)) continue;
+        const [cx, cz] = this.c.world.standClear(px, pz);
+        if (Math.hypot(cx - px, cz - pz) < 0.05) return [px, pz];
+      }
+    }
+    return [x, z];
   }
 
   private resolveSpot(w: Where, label: string, item = false): Spot {
@@ -2213,7 +2380,20 @@ export class Missions {
         const z = p.z + (w.dz ?? 0);
         const inside = DATA.buildings.find((b) => pointInPoly(x, z, b.pts));
         if (inside) {
-          if (w.outside === 'wall') return outsideWall(x, z, inside.pts);
+          if (w.outside === 'wall') {
+            // A room with its own street door (the cafeteria): just outside that door, beside the way in, facing out
+            // over its tables (Krishna Dai at his stall), not round the back by whichever wall is nearest. `beside`
+            // moves along the wall as at a building's door (the campus screen stands past the shelter's end).
+            const name = w.point.toLowerCase();
+            const own = world.streetDoors.find((d) => d.building === inside && !!d.label && name.includes(d.label.toLowerCase()));
+            if (own) {
+              const ox = Math.sin(own.facing);
+              const oz = Math.cos(own.facing);
+              const s = side || -2;
+              return { x: own.doorX + ox * 2.2 + oz * s, z: own.doorZ + oz * 2.2 - ox * s, facing: own.facing };
+            }
+            return outsideWall(x, z, inside.pts);
+          }
           const s = fromEntrance(inside);
           if (s) return s;
         }

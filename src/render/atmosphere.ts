@@ -72,6 +72,66 @@ export function installHeightFog(movingSun = false): void {
 #endif`;
 }
 
+/**
+ * The sky's colour without clouds, and the far haze that fades distant land into it (Campus Quest's sky,
+ * Atmosphere option `sky2`; the landscape's terrain and the cloud deck use the same functions, so mountains
+ * dissolve into exactly the sky behind them). Needs the sky uniforms uSunDir, uZenith, uHorizon, uHorizonAway,
+ * uSunColor and uSunVisible.
+ */
+export const SKY_GLSL = /* glsl */ `
+uniform vec3 uSunDir;
+uniform vec3 uZenith;
+uniform vec3 uHorizon;
+uniform vec3 uHorizonAway;
+uniform vec3 uSunColor;
+uniform float uSunVisible;
+/** The horizon's colour in direction d: warm toward the sun, cooler away from it. */
+vec3 hcHorizon( vec3 d ) {
+  vec2 hs = uSunDir.xz / max( length( uSunDir.xz ), 1e-4 );
+  vec2 hd = d.xz / max( length( d.xz ), 1e-4 );
+  return mix( uHorizonAway, uHorizon, smoothstep( -0.6, 0.9, dot( hd, hs ) ) );
+}
+/** Light scattered toward the eye round the sun by haze (Mie): a wide glow and a tighter aureole. */
+vec3 hcSunGlow( vec3 d ) {
+  float sd = max( dot( d, uSunDir ), 0.0 );
+  return uSunColor * ( pow( sd, 4.0 ) * 0.1 + pow( sd, 24.0 ) * 0.28 ) * uSunVisible;
+}
+/** The sky just above the horizon in direction d: what distant land and cloud fade into. */
+vec3 hcAirlight( vec3 d ) {
+  vec3 h = normalize( vec3( d.x, 0.0, d.z ) + vec3( 0.0, 1e-4, 0.0 ) );
+  return hcHorizon( d ) + hcSunGlow( h );
+}
+/**
+ * The open sky in direction d. The pale horizon band is the long path through the air near the ground: it
+ * thins within a few degrees to the deep blue of the dome. Rayleigh light is weakest about 90 degrees from the
+ * sun; the haze's glow is strongest low down, where the light crosses the most air.
+ */
+vec3 hcSkyBase( vec3 d ) {
+  float e = max( d.y, 0.0 );
+  float band = exp( -e * 8.0 ) * 0.72 + exp( -e * 2.4 ) * 0.28;
+  vec3 col = mix( uZenith, hcHorizon( d ), band );
+  float cs = dot( d, uSunDir );
+  col *= 0.9 + 0.1 * ( 1.0 + cs * cs ) * 0.5 + 0.05 * cs;
+  col += hcSunGlow( d ) * ( 0.55 + 0.45 * band );
+  return col;
+}
+/** Optical depth per metre of path between altitudes a0 and a1 (m above sea level) for scale height H. */
+float hcDepth( float a0, float a1, float H ) {
+  float dd = a1 - a0;
+  return abs( dd ) < 1.0 ? exp( -a0 / H ) : H * ( exp( -a0 / H ) - exp( -a1 / H ) ) / dd;
+}
+/**
+ * Aerial perspective over a path of length L from altitude a0 to a1 (m above sea level) along d: air thinning
+ * with height (Rayleigh, blue scattered first) and valley haze (1.4 km scale height; extinction per metre at sea
+ * level). Distant ridges turn lighter, bluer and flatter, and at the far horizon become the sky itself.
+ */
+vec3 hcAerial( vec3 col, vec3 d, float L, float a0, float a1, float haze ) {
+  vec3 tau = L * ( hcDepth( a0, a1, 8000.0 ) * vec3( 5.8e-6, 13.5e-6, 33.1e-6 ) + hcDepth( a0, a1, 1400.0 ) * haze );
+  vec3 T = exp( -tau );
+  return col * T + hcAirlight( d ) * ( 1.0 - T );
+}
+`;
+
 const SKY_VERT = /* glsl */ `
 varying vec3 vDir;
 void main() {
@@ -81,15 +141,21 @@ void main() {
 }`;
 
 const SKY_FRAG = /* glsl */ `
+#ifdef HC_SKY2
+${SKY_GLSL}
+#else
 uniform vec3 uSunDir;
 uniform vec3 uZenith;
 uniform vec3 uHorizon;
 uniform vec3 uHorizonAway;
 uniform vec3 uSunColor;
+uniform float uSunVisible;
+#endif
 uniform vec3 uFogColor;
 uniform float uTime;
 uniform float uCover;
-uniform float uSunVisible;
+/** 1 when a cloud deck in the world draws the cumulus (the dome then keeps only the high cirrus). */
+uniform float uDeck;
 varying vec3 vDir;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -104,34 +170,74 @@ float fbm(vec2 p) {
   return s;
 }
 
+/** The old painted cumulus layer over colour col (the forest's sky, and the image light when a deck draws the real clouds). */
+vec3 paintedClouds(vec3 col, vec3 d, vec3 horizon, float sd, out float cover) {
+  float el = d.y;
+  vec2 uv = d.xz / (el + 0.18) * 0.55 + vec2(uTime * 0.0016, uTime * 0.0006);
+  float c = fbm(uv * 1.6);
+  float c2 = fbm(uv * 4.1 + 3.0);
+  cover = smoothstep(0.42 - uCover * 0.25, 0.78 - uCover * 0.2, c * 0.8 + c2 * 0.25);
+  float lit = 0.62 + 0.38 * pow(sd, 3.0) + (c2 - 0.5) * 0.25;
+  vec3 cloudCol = mix(horizon * 0.78, horizon * 1.12 + uSunColor * 0.16, lit);
+  // Bright silver lining where thin cloud edges face the sun.
+  cloudCol += uSunColor * pow(sd, 6.0) * (1.0 - smoothstep(0.3, 0.8, c)) * 0.5;
+  cloudCol = mix(cloudCol, horizon * 0.62, smoothstep(0.5, 1.0, c) * 0.6);
+  cover *= smoothstep(-0.02, 0.2, el);
+  return mix(col, cloudCol, cover * 0.92);
+}
+
 void main() {
   vec3 d = normalize(vDir);
   float el = d.y;
+  float sd = max(dot(d, uSunDir), 0.0);
+#ifdef HC_SKY2
+  vec3 col;
+  if (el >= 0.0) {
+    col = hcSkyBase(d);
+    float cover = 0.0;
+    if (uDeck < 0.5) col = paintedClouds(col, d, hcHorizon(d), sd, cover);
+    // High cirrus: thin veils streaked along the upper wind, warm where they face the sun.
+    vec2 cu = d.xz / (el + 0.06) * 0.2;
+    cu = vec2(cu.x * 0.8 + cu.y * 0.6, (cu.y * 0.8 - cu.x * 0.6) * 3.4) + vec2(uTime * 0.0011, 0.0);
+    float ci = fbm(cu * 1.3) * 0.75 + fbm(cu * 5.1 + 7.0) * 0.25;
+    float cirrus = smoothstep(0.52, 0.82, ci) * smoothstep(0.03, 0.35, el) * (0.3 + 0.7 * uCover);
+    col = mix(col, hcHorizon(d) * 1.1 + uSunColor * (0.06 + pow(sd, 4.0) * 0.4) * uSunVisible, cirrus * 0.42);
+    // Stars on a dark night (none once the sky has any blue in it).
+    float night = smoothstep(0.02, 0.004, dot(uZenith, vec3(0.2126, 0.7152, 0.0722)));
+    if (night > 0.0) {
+      vec3 sp = d * 150.0;
+      vec3 cell = floor(sp);
+      float h = fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+      if (h > 0.9955) {
+        vec3 o = vec3(fract(h * 17.0), fract(h * 131.0), fract(h * 1031.0)) * 0.6 + 0.2;
+        float s = smoothstep(0.24, 0.0, length(fract(sp) - o)) * (0.35 + 2.4 * fract(h * 7.0) * fract(h * 7.0));
+        s *= 0.8 + 0.2 * sin(uTime * (2.0 + 5.0 * fract(h * 3.0)) + h * 60.0);
+        col += vec3(0.88, 0.93, 1.0) * s * night * smoothstep(0.0, 0.14, el) * (1.0 - cirrus) * (1.0 - cover);
+      }
+    }
+    float disk = smoothstep(0.99955, 0.99975, sd) * (1.0 - cover * 0.95) * (1.0 - cirrus * 0.6);
+    col += uSunColor * disk * mix(2.2, 6.0, smoothstep(0.06, 0.28, uSunDir.y)) * uSunVisible;
+  } else {
+    // Below the horizon: the haze far land fades into (the landscape ends where this begins).
+    col = hcAirlight(d);
+  }
+#else
   // The horizon is its sunset colour toward the sun and uHorizonAway opposite (the same colour unless a sky sets it).
   vec2 hs = uSunDir.xz / max(length(uSunDir.xz), 1e-4);
   vec2 hd = d.xz / max(length(d.xz), 1e-4);
   vec3 horizon = mix(uHorizonAway, uHorizon, smoothstep(-0.6, 0.9, dot(hd, hs)));
   vec3 col = mix(horizon, uZenith, pow(clamp(el, 0.0, 1.0), 0.5));
-  float sd = max(dot(d, uSunDir), 0.0);
   col += uSunColor * (pow(sd, 2.0) * 0.06 + pow(sd, 5.0) * 0.22 + pow(sd, 48.0) * 0.5) * uSunVisible;
   if (el > -0.02) {
-    vec2 uv = d.xz / (el + 0.18) * 0.55 + vec2(uTime * 0.0016, uTime * 0.0006);
-    float c = fbm(uv * 1.6);
-    float c2 = fbm(uv * 4.1 + 3.0);
-    float cover = smoothstep(0.42 - uCover * 0.25, 0.78 - uCover * 0.2, c * 0.8 + c2 * 0.25);
-    float lit = 0.62 + 0.38 * pow(sd, 3.0) + (c2 - 0.5) * 0.25;
-    vec3 cloudCol = mix(horizon * 0.78, horizon * 1.12 + uSunColor * 0.16, lit);
-    // Bright silver lining where thin cloud edges face the sun.
-    cloudCol += uSunColor * pow(sd, 6.0) * (1.0 - smoothstep(0.3, 0.8, c)) * 0.5;
-    cloudCol = mix(cloudCol, horizon * 0.62, smoothstep(0.5, 1.0, c) * 0.6);
-    cover *= smoothstep(-0.02, 0.2, el);
-    col = mix(col, cloudCol, cover * 0.92);
+    float cover;
+    col = paintedClouds(col, d, horizon, sd, cover);
     float disk = smoothstep(0.99955, 0.99975, sd) * (1.0 - cover * 0.95);
     // A sun low in the haze is a dimmer disc (full strength from about 16 degrees up).
     col += uSunColor * disk * mix(2.2, 6.0, smoothstep(0.06, 0.28, uSunDir.y)) * uSunVisible;
   }
   // Below the horizon blend into the fog colour (hidden by terrain anyway).
   col = mix(col, uFogColor, smoothstep(0.06, -0.08, el));
+#endif
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -205,8 +311,14 @@ export class Atmosphere {
   readonly sunDir: THREE.Vector3;
   private readonly movingSun: boolean;
   private handover = 1;
+  /** Share of the sun's light getting through the clouds where the player is (1 = clear): see setCloudLight. */
+  private cloudLight = 1;
 
-  constructor(scene: THREE.Scene, opts: { movingSun?: boolean } = {}) {
+  /**
+   * movingSun: the sun can set and the moon rise (Campus Quest). sky2: the campus's sky (an air-mass horizon band,
+   * cirrus, stars; see SKY_GLSL), whose cumulus can be drawn by a cloud deck in the world instead (skyUniforms.uDeck).
+   */
+  constructor(scene: THREE.Scene, opts: { movingSun?: boolean; sky2?: boolean } = {}) {
     this.movingSun = !!opts.movingSun;
     installHeightFog(this.movingSun);
     this.state = cloneState(AFTERNOON);
@@ -222,6 +334,7 @@ export class Atmosphere {
       uTime: { value: 0 },
       uCover: { value: this.state.cover },
       uSunVisible: { value: 1 },
+      uDeck: { value: 0 },
     };
     const skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT,
@@ -233,6 +346,7 @@ export class Atmosphere {
       depthFunc: THREE.LessEqualDepth,
       fog: false,
     });
+    if (opts.sky2) skyMat.defines = { HC_SKY2: '' };
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 16), skyMat);
     this.sky.frustumCulled = false;
     // Drawn last at the far plane so only uncovered pixels run the cloud shader.
@@ -303,7 +417,11 @@ export class Atmosphere {
     this.state.zenith.lerp(this.state.horizon, this.state.fill ?? 0.55).multiply(this.warmFill);
     this.pmrem ??= new THREE.PMREMGenerator(renderer);
     const old = this.envTarget;
+    // The image light keeps the dome's painted clouds even when a cloud deck draws them in the view.
+    const deck = this.skyUniforms.uDeck.value;
+    this.skyUniforms.uDeck.value = 0;
     this.envTarget = this.pmrem.fromScene(this.envScene, 0.02);
+    this.skyUniforms.uDeck.value = deck;
     old?.dispose();
     this.state.zenith.copy(zenith);
     scene.environment = this.envTarget.texture;
@@ -352,6 +470,12 @@ export class Atmosphere {
     this.apply(scene);
   }
 
+  /** Dims the sun while a cloud's shadow is over the player (0..1 of its light getting through). */
+  setCloudLight(f: number): void {
+    this.cloudLight = f;
+    this.sun.intensity = this.state.sunIntensity * this.handover * f;
+  }
+
   /** 0..1: how much of the sun is up mid-handover (see blend); 1 outside one. The sky's disc should follow it. */
   get sunHandover(): number {
     return this.handover;
@@ -360,7 +484,7 @@ export class Atmosphere {
   apply(scene: THREE.Scene): void {
     const s = this.state;
     this.sun.color.copy(s.sunColor);
-    this.sun.intensity = s.sunIntensity * this.handover;
+    this.sun.intensity = s.sunIntensity * this.handover * this.cloudLight;
     this.fog.color.copy(s.fog);
     this.fog.near = s.fogDensity;
     this.fog.far = s.fogFalloff;

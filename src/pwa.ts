@@ -2,6 +2,8 @@
 // offers an "Install app" button where the browser allows it, and keeps the screen
 // awake while the game is open.
 
+import { desktop } from './desktop.ts';
+
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -34,6 +36,9 @@ export function isStandalone(): boolean {
 export const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 export function initPwa(): void {
+  // The Windows desktop app (electron/) is installed already: no service worker, no install prompt; it keeps the
+  // display awake itself.
+  if (desktop) return;
   const test = new URLSearchParams(location.search).has('test');
   if ('serviceWorker' in navigator && import.meta.env.PROD && !test) {
     window.addEventListener('load', () => {

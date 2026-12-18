@@ -261,11 +261,15 @@ export class Cutscenes {
   }
 
   /** Plays a cutscene. Resolves when it ends or is skipped; at once if there is no data for `id` yet. */
+  /** The id of the cutscene playing (null: none). Read by Story 2's score (storyMusic.ts). */
+  currentId: string | null = null;
+
   play(id: string, camera: THREE.PerspectiveCamera): Promise<void> {
     const def = this.defs[id];
     if (!def || !def.shots.length) return Promise.resolve();
     if (this.def) this.finish();
     this.def = def;
+    this.currentId = id;
     this.camera = camera;
     this.savedPos.copy(camera.position);
     this.savedQuat.copy(camera.quaternion);
@@ -423,6 +427,7 @@ export class Cutscenes {
 
   private finish(): void {
     if (!this.def) return;
+    this.currentId = null;
     const cam = this.camera;
     if (cam) {
       cam.position.copy(this.savedPos);

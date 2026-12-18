@@ -1,15 +1,19 @@
-// Picks the furnisher for a room kind (work.ts, study.ts, living.ts), with a plain fallback.
+// Picks the furnisher for a room kind (work.ts, study.ts, living.ts, and the story's rooms in sets.ts), with a plain fallback.
 import type { Furnisher, Kit, Room } from './kit.ts';
 import { FURNISH as WORK } from './work.ts';
 import { FURNISH as STUDY } from './study.ts';
 import { FURNISH as LIVING } from './living.ts';
+import { FURNISH as SETS } from './sets.ts';
 
-const ALL: Record<string, Furnisher> = { ...WORK, ...STUDY, ...LIVING };
+const ALL: Record<string, Furnisher> = { ...WORK, ...STUDY, ...LIVING, ...SETS };
 
-/** Kinds whose furnisher hangs its own lights (the workshop halls). */
+/** Kinds whose furnisher hangs its own lights (the workshop halls, and the story's workshop built on them). */
 export function selfLit(kind: string): boolean {
-  return kind in WORK;
+  return kind in WORK || kind === 'mechWorkshop';
 }
+
+/** The story's room templates (sets.ts). */
+export const SET_KINDS = Object.keys(SETS);
 
 export function furnishRoom(room: Room, k: Kit): void {
   const f = ALL[room.kind] ?? fallback;

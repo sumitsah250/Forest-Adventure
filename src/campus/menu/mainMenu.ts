@@ -29,6 +29,8 @@ export interface MainMenuOptions {
   onControls: () => void;
   onCredits: () => void;
   onExit: () => void;
+  /** The line under Exit game (default: back to the Sumix Games home). */
+  exitSub?: string;
   /** Story 2: who is playing, and a way to change it. */
   player: { line: string; onEdit: () => void } | null;
   /** The stories, the current one marked; picking another reloads into it. */
@@ -114,7 +116,7 @@ export function mainMenu(host: MenuHost, sfx: Sfx, o: MainMenuOptions): void {
   add('settings', 'Settings', o.onSettings, { sub: 'Display, graphics, audio, gameplay' });
   add('controls', 'Controls', o.onControls, { sub: 'Keyboard, mouse and controller' });
   add('credits', 'Credits', o.onCredits);
-  add('exit', 'Exit game', o.onExit, { sub: 'Back to the Sumix Games home' });
+  add('exit', 'Exit game', o.onExit, { sub: o.exitSub ?? 'Back to the Sumix Games home' });
   col.append(logo, list.el, list.desc);
 
   const prof = el('div', 'm-profile');

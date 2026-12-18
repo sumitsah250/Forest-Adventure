@@ -8,26 +8,30 @@
 // names the phase that builds it. The runner skips stubs, so every mission can be played
 // end to end now.
 
-import { BY_GUARD_ROOM, ESCAPE, RING_EAST, RING_NORTH, RING_TO_INSIDE_GATE } from '../routes.ts';
+import { ESCAPE, RING_EAST, RING_NORTH, RING_TO_INSIDE_GATE } from '../routes.ts';
 import type { MissionDef } from '../types.ts';
+import { ROOM, inRoom } from './scenes.ts';
 import { T } from './text.ts';
 
 const RIC = 'Research and Innovation Centre (RIC)';
-const DOECE = 'Department of Electronics and Computer Engineering';
 /** Behind the RIC, where Asha waits with Kalki (the old story's spot). */
 const BEHIND_RIC: [number, number] = [17, -103];
 
 export const MISSIONS: MissionDef[] = [
   // ------------------------------------------------------------------ M1 Lights Out
+  // 6:40 PM, the prologue: the volunteer pass at the Exam Section (scene). Then the blackout (C1), MITRA, Asha, the
+  // run to the RIC, Asha and Kalki behind it (scene), the escape.
   {
-    id: 'v2-lights-out', title: T.m1.title, clock: '6:52 PM', location: T.m1.location, sky: 'dusk', par: 120, brief: T.m1.brief,
+    id: 'v2-lights-out', title: T.m1.title, clock: '6:40 PM', location: T.m1.location, sky: 'dusk', par: 150, brief: T.m1.brief,
     kartAt: { x: 20.8, z: -106.6, heading: 2.46 },
     steps: [
+      { kind: 'scene', id: 'm1-volunteer' },
       { kind: 'cutscene', id: 'C1' },
       { kind: 'radio', from: 'mitra', lines: T.m1.mitraStart },
       { kind: 'radio', from: 'asha', lines: T.m1.ashaRun },
+      { kind: 'title' },
       { kind: 'stealth', obj: T.m1.stealthObj, at: { xz: BEHIND_RIC }, label: T.m1.stealthLabel, model: 'relay', drones: 3, auto: true },
-      { kind: 'talk', npc: 'asha', at: { xz: BEHIND_RIC }, lines: T.m1.ashaMeet },
+      { kind: 'scene', id: 'm1-kalki' },
       { kind: 'cutscene', id: 'C2' },
       { kind: 'kart', obj: T.m1.kartObj },
       { kind: 'drive', obj: T.m1.driveObj, route: ESCAPE, time: 70, pursuer: true },
@@ -39,46 +43,49 @@ export const MISSIONS: MissionDef[] = [
   },
   // ------------------------------------------------------------------ M2 Pit Stop
   {
-    id: 'v2-pit-stop', title: T.m2.title, clock: '7:10 PM', location: T.m2.location, sky: 'dusk', par: 150, brief: T.m2.brief,
+    id: 'v2-pit-stop', title: T.m2.title, clock: '7:10 PM', location: T.m2.location, sky: 'dusk', par: 170, brief: T.m2.brief,
     steps: [
-      { kind: 'talk', npc: 'dhungana', lines: T.m2.dhungana1 },
+      { kind: 'scene', id: 'm2-workshop' },
+      { kind: 'title' },
       {
-        kind: 'puzzle', at: { building: 'Automobile Workshop II' }, label: T.m2.pumpLabel, obj: T.m2.pumpObj, model: 'part',
+        kind: 'puzzle', at: inRoom(ROOM.WORKSHOP, 'a'), label: T.m2.pumpLabel, obj: T.m2.pumpObj, model: 'part',
         puzzle: { type: 'gauge', title: T.m2.pumpTitle, clue: T.m2.pumpClue, hits: 3, speed: 0.9 },
       },
-      { kind: 'talk', npc: 'dhungana', lines: T.m2.dhungana2 },
+      { kind: 'scene', id: 'm2-pumped' },
       { kind: 'drive', obj: T.m2.driveObj, route: RING_EAST, time: 50 },
-      // Clue c1 (the red pen drive) is never mentioned: tapping Sumit's lanyard during the talk finds it.
-      { kind: 'talk', npc: 'sumit', at: { building: 'Power House', beside: 3.5 }, obj: T.m2.sumitObj, lines: T.m2.sumit, lookCloser: 'c1' },
+      // Clue c1 (the red pen drive) is never mentioned: tapping Sumit during the scene finds it.
+      { kind: 'scene', id: 'm2-sumit' },
     ],
     reward: { coins: 150, xp: 150, unlock: 'grip', card: T.m2.card },
   },
   // ------------------------------------------------------------------ M3 Backup Power
   {
-    id: 'v2-backup-power', title: T.m3.title, clock: '7:30 PM', location: T.m3.location, sky: 'dusk', par: 200, brief: T.m3.brief,
+    id: 'v2-backup-power', title: T.m3.title, clock: '7:30 PM', location: T.m3.location, sky: 'dusk', par: 220, brief: T.m3.brief,
     steps: [
-      { kind: 'talk', npc: 'bhattarai', lines: T.m3.bhattarai1 },
-      { kind: 'collect', obj: T.m3.fuseObj, verb: 'Take', items: [{ label: T.m3.fuseLabel, model: 'part', at: { building: 'Electrical Lab' } }] },
+      { kind: 'scene', id: 'm3-plan' },
+      { kind: 'title' },
+      { kind: 'collect', obj: T.m3.fuseObj, verb: 'Take', items: [{ label: T.m3.fuseLabel, model: 'fuse', at: { building: 'Electrical Lab' } }] },
       // Clue c2 is never announced: his "6:55" line (line 2) goes to the radio log, to pin to the board.
       { kind: 'radio', from: 'sumit', lines: T.m3.sumitRadio, pin: { clue: 'c2', line: 1 } },
-      { kind: 'talk', npc: 'bhattarai', lines: T.m3.bhattarai2 },
+      { kind: 'scene', id: 'm3-breakers' },
       {
         // time: a drone is cutting through the Power House door while the player works.
         kind: 'puzzle', at: { building: 'Power House' }, label: T.m3.breakerLabel, obj: T.m3.breakerObj, model: 'breaker', time: 90, cutDoor: { building: 'Power House' },
         puzzle: { type: 'switches', title: T.m3.breakerLabel, clue: T.m3.breakerClue, bits: 5, target: 19, why: T.m3.breakerWhy },
       },
-      { kind: 'talk', npc: 'bhattarai', lines: T.m3.bhattarai3 },
       // C3 brings the lights back and switches every campus screen on, showing the player's face.
       { kind: 'cutscene', id: 'C3' },
-      { kind: 'radio', from: 'mitra', lines: T.m3.mitraEnd },
+      { kind: 'scene', id: 'm3-screens' },
     ],
     reward: { coins: 160, xp: 160, unlock: 'boost', card: T.m3.card },
   },
   // ------------------------------------------------------------------ M4 The Witness
   {
-    id: 'v2-witness', title: T.m4.title, clock: '7:50 PM', location: T.m4.location, sky: 'dusk', par: 210, brief: T.m4.brief,
+    id: 'v2-witness', title: T.m4.title, clock: '7:50 PM', location: T.m4.location, sky: 'dusk', par: 260, brief: T.m4.brief,
     steps: [
-      { kind: 'talk', npc: 'krishna', lines: T.m4.krishna1, clue: 'c3' },
+      // Krishna Dai's statement (c3) is in the scene.
+      { kind: 'scene', id: 'm4-cafe' },
+      { kind: 'title' },
       {
         // Three clue objects that fade as the rain grows (decision 1): the strap, the thread, the cap.
         kind: 'collect', obj: T.m4.collectObj, verb: 'Pick up', fade: 'rain', items: [
@@ -87,21 +94,21 @@ export const MISSIONS: MissionDef[] = [
           { label: T.m4.cap, model: 'usb', at: { point: 'NESS WRC', outside: 'wall' }, clue: 'c14' },
         ],
       },
-      { kind: 'talk', npc: 'krishna', lines: T.m4.krishna2 },
-      { kind: 'radio', from: 'asha', lines: T.m4.ashaBoard },
-      { kind: 'board' },
-      { kind: 'radio', from: 'asha', lines: T.m4.ashaEnd },
+      { kind: 'scene', id: 'm4-cafe2' },
+      // Asha's lab: the board with three faces (it opens in the scene).
+      { kind: 'scene', id: 'm4-board' },
     ],
     reward: { coins: 150, xp: 150, unlock: 'board', card: T.m4.card },
   },
   // ------------------------------------------------------------------ M5 Landslide
   {
-    id: 'v2-landslide', title: T.m5.title, clock: '8:20 PM', location: T.m5.location, sky: 'night', par: 260, brief: T.m5.brief,
+    id: 'v2-landslide', title: T.m5.title, clock: '8:20 PM', location: T.m5.location, sky: 'night', par: 300, brief: T.m5.brief,
     steps: [
       { kind: 'cutscene', id: 'C4' },
-      { kind: 'talk', npc: 'chhetri', lines: T.m5.chhetri1 },
+      { kind: 'scene', id: 'm5-office' },
+      { kind: 'title' },
       { kind: 'collect', obj: T.m5.levelObj, verb: 'Take', items: [{ label: T.m5.levelLabel, model: 'gnss', at: { area: 'Tennis Court' } }] },
-      { kind: 'talk', npc: 'raju', at: { building: 'Store', beside: -3.5 }, lines: T.m5.raju1 },
+      { kind: 'scene', id: 'm5-store' },
       {
         kind: 'collect', obj: T.m5.sandObj, verb: 'Load', time: 150, items: [
           { label: T.m5.sandLabel, model: 'sandbag', at: { building: 'Store' } },
@@ -119,18 +126,19 @@ export const MISSIONS: MissionDef[] = [
         kind: 'puzzle', at: { area: 'WRC Parapet' }, label: T.m5.wallLabel, obj: T.m5.wallObj, model: 'panel',
         puzzle: { type: 'keypad', title: T.m5.wallLabel, clue: T.m5.wallClue, code: '36', why: T.m5.wallWhy },
       },
-      { kind: 'radio', from: 'chhetri', lines: T.m5.chhetriRadio },
-      { kind: 'radio', from: 'asha', lines: T.m5.ashaEnd },
-      // He bolts back to the Table Tennis hall; the player sees it happen (clue c6).
+      // Asha asks Jay where he was at 6:55 (scene); he bolts for the Table Tennis hall, and the player sees it (c6).
+      { kind: 'scene', id: 'm5-parapet' },
       { kind: 'run', npc: 'raju', to: { building: 'Table Tennis' }, clue: 'c6' },
+      { kind: 'radio', from: 'asha', lines: [T.m5.ashaEnd[1]] },
     ],
     reward: { coins: 180, xp: 180, unlock: 'paint:monsoon', card: T.m5.card },
   },
   // ------------------------------------------------------------------ M6 Silent Shelves
   {
-    id: 'v2-shelves', title: T.m6.title, clock: '8:50 PM', location: T.m6.location, sky: 'night', par: 240, brief: T.m6.brief,
+    id: 'v2-shelves', title: T.m6.title, clock: '8:50 PM', location: T.m6.location, sky: 'night', par: 280, brief: T.m6.brief,
     steps: [
-      { kind: 'talk', npc: 'khanal', lines: T.m6.khanal1 },
+      { kind: 'scene', id: 'm6-library' },
+      { kind: 'title' },
       {
         // Searchlight drones sweep around each book.
         kind: 'collect', obj: T.m6.collectObj, verb: 'Pick up', time: 150, drones: 3, items: [
@@ -139,25 +147,25 @@ export const MISSIONS: MissionDef[] = [
           { label: T.m6.bookLogic, model: 'book', at: { point: 'IOE fountain', dz: 3.6 } },
         ],
       },
-      { kind: 'talk', npc: 'khanal', lines: T.m6.khanal2 },
+      { kind: 'scene', id: 'm6-desk' },
       {
-        kind: 'puzzle', at: { building: 'WRC Library' }, label: T.m6.deskLabel, obj: T.m6.deskObj, model: 'panel',
+        kind: 'puzzle', at: inRoom(ROOM.LIBRARY, 'a'), label: T.m6.deskLabel, obj: T.m6.deskObj, model: 'panel',
         puzzle: { type: 'keypad', title: T.m6.deskTitle, clue: T.m6.deskClue, code: '472', why: T.m6.deskWhy },
       },
-      { kind: 'read', title: T.m6.registerTitle, lines: T.m6.register, clue: 'c7' },
-      { kind: 'read', title: T.m6.noteTitle, lines: T.m6.note, clue: 'c8' },
-      { kind: 'radio', from: 'asha', lines: T.m6.ashaEnd },
+      // The register (c7), the note (c8) and Asha's confession on the radio, at the desk.
+      { kind: 'scene', id: 'm6-note' },
       { kind: 'cutscene', id: 'C5' },
     ],
     reward: { coins: 170, xp: 170, card: T.m6.card },
   },
   // ------------------------------------------------------------------ M7 Signal Hunt
   {
-    // BP Park: Bhurtyal sir waits for the player there (decision 7).
-    id: 'v2-signal', title: T.m7.title, clock: '9:20 PM', location: T.m7.location, sky: 'night', par: 330, brief: T.m7.brief,
+    // Bhurtyal sir briefs the player in the Geomatics GIS Lab (decision 108, replacing decision 7's BP Park).
+    id: 'v2-signal', title: T.m7.title, clock: '9:20 PM', location: T.m7.location, sky: 'night', par: 360, brief: T.m7.brief,
     steps: [
       { kind: 'radio', from: 'sumit', lines: T.m7.sumitStart },
-      { kind: 'talk', npc: 'bhurtyal', at: { area: 'BP Park' }, lines: T.m7.bhurtyal },
+      { kind: 'scene', id: 'm7-gnss' },
+      { kind: 'title' },
       {
         kind: 'puzzle', at: { point: 'GNSS Receiver Test Station' }, label: T.m7.bearing1Label, obj: T.m7.bearing1Obj, model: 'gnss',
         puzzle: { type: 'tuner', title: T.m7.bearing1Title, clue: T.m7.bearing1Clue },
@@ -188,42 +196,43 @@ export const MISSIONS: MissionDef[] = [
       { kind: 'radio', from: 'mitra', lines: T.m8.mitraStart },
       { kind: 'chase', obj: T.m8.chaseObj, route: [[187, 85], ...RING_NORTH], time: 100, speed: 10.5 },
       { kind: 'read', title: T.m8.keyLogTitle, lines: T.m8.keyLog, clue: 'c10' },
-      { kind: 'radio', from: 'asha', lines: T.m8.ashaEnd },
+      // Asha is back: in the boys' hostel common room, with Mama (where mission 9 begins).
+      { kind: 'radio', from: 'asha', lines: [T.sc.ashaHostel, T.m8.ashaEnd[1]] },
     ],
     reward: { coins: 230, xp: 230, unlocks: ['engine', 'trial'], card: T.m8.card },
   },
   // ------------------------------------------------------------------ M9 Who Did It?
   {
-    id: 'v2-whodunit', title: T.m9.title, clock: '11:20 PM', location: T.m9.location, sky: 'night', par: 250, brief: T.m9.brief,
+    id: 'v2-whodunit', title: T.m9.title, clock: '11:20 PM', location: T.m9.location, sky: 'night', par: 320, brief: T.m9.brief,
     steps: [
-      { kind: 'talk', npc: 'bahadur', lines: T.m9.bahadur1 },
-      { kind: 'read', title: T.m9.guardRegisterTitle, lines: T.m9.guardRegister, clue: 'c11' },
-      { kind: 'talk', npc: 'tiwari', lines: T.m9.tiwari1 },
+      // Mama's register (c11), in the boys' hostel common room.
+      { kind: 'scene', id: 'm9-common' },
+      { kind: 'title' },
+      { kind: 'scene', id: 'm9-lab' },
       {
-        kind: 'puzzle', at: { building: DOECE }, label: T.m9.sourceLabel, obj: T.m9.bug1Obj, model: 'panel',
+        kind: 'puzzle', at: inRoom(ROOM.CODELAB, 'a'), label: T.m9.sourceLabel, obj: T.m9.bug1Obj, model: 'panel',
         puzzle: { type: 'debug', title: T.m9.bug1Title, clue: T.m9.bug1Clue, lines: T.m9.bug1Lines, bug: 1, why: T.m9.bug1Why },
       },
       {
-        kind: 'puzzle', at: { building: DOECE }, label: T.m9.sourceLabel, obj: T.m9.bug2Obj, model: 'panel',
+        kind: 'puzzle', at: inRoom(ROOM.CODELAB, 'a'), label: T.m9.sourceLabel, obj: T.m9.bug2Obj, model: 'panel',
         puzzle: { type: 'debug', title: T.m9.bug2Title, clue: T.m9.bug2Clue, lines: T.m9.bug2Lines, bug: 1, why: T.m9.bug2Why },
       },
-      { kind: 'talk', npc: 'tiwari', lines: T.m9.tiwari2 },
-      { kind: 'read', title: T.m9.consoleTitle, lines: T.m9.console, clue: 'c12' },
-      { kind: 'talk', npc: 'tiwari', lines: T.m9.tiwariBoard },
+      // The console log (c12), then Tiwari sir sends the player to the board.
+      { kind: 'scene', id: 'm9-console' },
       // The accusation on the evidence board. C7 (the red string) plays on the board itself.
       { kind: 'accuse' },
-      { kind: 'radio', from: 'sumit', lines: T.m9.sumitEnd },
-      { kind: 'radio', from: 'mitra', lines: T.m9.mitraEnd },
+      { kind: 'scene', id: 'm9-reveal' },
     ],
     reward: { coins: 240, xp: 240, card: T.m9.card },
   },
   // ------------------------------------------------------------------ M10 Before Sunrise
   {
     // Four parts in one mission; a failure restarts the current part (checkpoints, decision 15).
-    id: 'v2-sunrise', title: T.m10.title, clock: '5:20 AM', location: T.m10.location, sky: 'predawn', par: 480, brief: T.m10.brief,
+    id: 'v2-sunrise', title: T.m10.title, clock: '5:20 AM', location: T.m10.location, sky: 'predawn', par: 540, brief: T.m10.brief,
     steps: [
       { kind: 'cutscene', id: 'C8' },
-      { kind: 'radio', from: 'mitra', lines: T.m10.mitraStart },
+      { kind: 'scene', id: 'm10-plan' },
+      { kind: 'title' },
       // (a) the firewall
       { kind: 'checkpoint' },
       { kind: 'stealth', obj: T.m10.stealthObj, at: { point: 'Exam Section' }, label: T.m10.consoleLabel, model: 'panel', drones: 4 },
@@ -251,13 +260,13 @@ export const MISSIONS: MissionDef[] = [
       { kind: 'radio', from: 'asha', lines: T.m10.ashaBike },
       { kind: 'chase', obj: T.m10.chaseObj, route: RING_TO_INSIDE_GATE, time: 120, speed: 12.5, bike: true },
       { kind: 'cutscene', id: 'C9' },
-      { kind: 'talk', npc: 'bahadur', at: { xz: BY_GUARD_ROOM }, obj: T.m10.bahadurObj, lines: T.m10.bahadurGate },
+      { kind: 'scene', id: 'm10-gate' },
       // (d) the reboot
       { kind: 'checkpoint' },
       { kind: 'goto', at: { building: RIC }, label: T.m10.gotoLabel, obj: T.m10.gotoObj, time: 90 },
-      { kind: 'talk', npc: 'asha', lines: T.m10.ashaRic },
+      { kind: 'scene', id: 'm10-reboot' },
       {
-        kind: 'puzzle', at: { building: RIC }, label: T.m10.rebootLabel, obj: T.m10.rebootObj, model: 'module',
+        kind: 'puzzle', at: inRoom(ROOM.LAB, 'a'), label: T.m10.rebootLabel, obj: T.m10.rebootObj, model: 'module',
         puzzle: { type: 'simon', title: T.m10.rebootTitle, clue: T.m10.rebootClue, length: 6 },
       },
       // The final choice changes only MITRA's last line.
@@ -270,10 +279,11 @@ export const MISSIONS: MissionDef[] = [
   },
   // ------------------------------------------------------------------ Ending: Sunrise Fest
   {
-    id: 'v2-fest', title: T.ending.title, clock: '7:00 AM', location: T.ending.location, sky: 'dawn', par: 330, brief: T.ending.brief,
+    id: 'v2-fest', title: T.ending.title, clock: '7:00 AM', location: T.ending.location, sky: 'dawn', par: 360, brief: T.ending.brief,
     steps: [
       { kind: 'cutscene', id: 'C10' },
-      { kind: 'talk', npc: 'chief', lines: T.ending.chief },
+      // The Campus Chief, on the Auditorium's stage.
+      { kind: 'scene', id: 'end-stage' },
       // The fest opens with the Automobile Club's go-kart race, and the hero gets a kart (race.ts).
       { kind: 'radio', from: 'asha', lines: T.ending.ashaRace },
       { kind: 'race', obj: T.ending.raceObj },

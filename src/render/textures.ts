@@ -2,6 +2,7 @@
 // and small procedural textures generated on canvases.
 
 import * as THREE from 'three';
+import type { Hctx } from './hctx.ts';
 
 // (No Vite env in the headless checks under Node, tests/player-sim.ts: the site root then.)
 const BASE = `${import.meta.env?.BASE_URL ?? '/'}assets/`;
@@ -34,6 +35,10 @@ export interface PbrSet {
   roughnessMap: THREE.Texture;
   /** Ambient occlusion (linear, red channel): the campus sets (textureLibrary.ts) have one. */
   aoMap?: THREE.Texture;
+  /** Mean linear colour of the colour map, given where the map can't be read back (a block-compressed one). */
+  mean?: [number, number, number];
+  /** The set as block-compressed slices for worldTex.ts's packed arrays (colour + roughness, normal + occlusion). */
+  pack?: { size: number; colour: Hctx; normal: Hctx };
 }
 
 let maxAniso = 4;

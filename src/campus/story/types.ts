@@ -12,6 +12,7 @@
 //   stub     a named piece of V2 that is not built yet: the runner logs it and moves on
 
 import type { Outfit } from '../../character/humanoid.ts';
+import type { Gesture } from '../../character/person.ts';
 import type { Pool } from '../questions.ts';
 import type { Pt } from '../geo.ts';
 
@@ -25,14 +26,18 @@ import type { Pt } from '../geo.ts';
  *             (several mapped points share one building, and would otherwise share one door).
  *   area      the middle of a mapped area, plus an optional offset (to spread items over a big field).
  *   xz        raw map coordinates. Only for values that already exist in the game.
+ *   room      (with building) a story room inside that building (interiors/sets.ts, the story's ROOMS): `room` is
+ *             the generated room's name, `floor` its storey (0 by default), `mark` a named spot in it (the room's
+ *             middle without one). Only rooms the story furnishes have marks. `near` [x, z] picks between rooms of
+ *             the same names (several unnamed hostels are each "Boys Hostel" with a "Common Room").
  */
 export type Where =
-  | { building: string; poi?: string; label?: string; beside?: number; inside?: number }
+  | { building: string; poi?: string; label?: string; beside?: number; inside?: number; room?: string; floor?: number; mark?: string; near?: [number, number] }
   | { point: string; dx?: number; dz?: number; outside?: 'door' | 'wall'; beside?: number }
   | { area: string; dx?: number; dz?: number }
   | { xz: Pt };
 
-export type ItemModel = 'book' | 'cube' | 'breaker' | 'usb' | 'toolbox' | 'gnss' | 'torch' | 'sandbag' | 'evidence' | 'module' | 'part' | 'panel' | 'relay';
+export type ItemModel = 'book' | 'cube' | 'breaker' | 'usb' | 'toolbox' | 'gnss' | 'torch' | 'sandbag' | 'evidence' | 'module' | 'part' | 'panel' | 'relay' | 'fuse';
 
 export type ClueId = 'c1' | 'c2' | 'c3' | 'c4' | 'c5' | 'c6' | 'c7' | 'c8' | 'c9' | 'c10' | 'c11' | 'c12' | 'c13' | 'c14';
 /** The spec's C1-C10, plus short scripted moments (M1_GATE: the gate slam at the end of mission 1). */
@@ -135,6 +140,13 @@ export type Step =
    * (race.ts). Any finish completes the step (the place only changes the coins); quitting starts it again.
    */
   | { kind: 'race'; obj: string }
+  /**
+   * A story scene (campus/scenes.ts plays it; the data is the story's SCENES): with `start: 'enter'` the objective
+   * and the marker lead to its room (or place) and it plays as the player walks in; with 'now' it plays at once.
+   */
+  | { kind: 'scene'; id: string }
+  /** The mission's title card, its line and the first objective, after its briefing (story 2's missions). */
+  | { kind: 'title' }
   | { kind: 'stub'; todo: TodoId; note: string; clue?: ClueId };
 
 export type Sky = 'dusk' | 'night' | 'predawn' | 'dawn';
@@ -266,4 +278,109 @@ export interface ShotDef {
 
 export interface CutsceneDef {
   shots: ShotDef[];
+}
+
+// ------------------------------------------------------------------ scenes (played by scenes.ts)
+
+/**
+ * Where people in a scene look: 'player', another person ('npc:<id>'), a mark of the room (its name, e.g.
+ * 'boardLook'), or a point a few metres ahead of where they face (null).
+ */
+export type LookRef = string | null;
+
+/** How the camera frames a beat: chosen for you ('auto'), or named. */
+export type ShotKind = 'auto' | 'wide' | 'close' | 'ots' | 'two' | 'insert' | 'player';
+
+/** Someone in a scene: where they start (a mark), sitting or standing, what their hands do, where they look. */
+export interface SceneCast {
+  id: string;
+  mark: string;
+  sit?: boolean;
+  left?: Gesture;
+  right?: Gesture;
+  look?: LookRef;
+}
+
+/** One thing that happens in a scene, in order. */
+export type SceneBeat =
+  /**
+   * A line said in person (the speaker's recorded voice); `to` where the speaker looks, `do` their gesture while
+   * saying it. `gap`: seconds of quiet after it (default: a beat if the same person goes on, a little more when
+   * someone answers). `overlap`: seconds this line cuts in over the end of the one before (an interruption).
+   */
+  | { say: string; line: string; to?: LookRef; do?: Gesture; hand?: 'left' | 'right'; shot?: ShotKind; others?: LookRef; gap?: number; overlap?: number }
+  /** A voice on the player's radio during the scene (or MITRA on the room's speakers when `from` is 'mitra'). */
+  | { radio: string; line: string; shot?: ShotKind; gap?: number; overlap?: number }
+  /** Someone walks to a mark (and stands, or sits there). */
+  | { move: string; to: string; sit?: boolean; speed?: number; wait?: boolean }
+  /** Where someone ('all': everyone but the player) looks now. */
+  | { look: string; at: LookRef }
+  /** What someone's hands do now. */
+  | { gesture: string; left?: Gesture; right?: Gesture }
+  /** A close-up of something in the room (a mark), held `dur` seconds, with an optional caption. */
+  | { insert: string; dur?: number; caption?: string; sound?: string }
+  /**
+   * The planning beat: the player picks what to look at (each a mark and an optional line by someone there), in any
+   * order; it goes on once all are seen (or with "That's enough").
+   */
+  | { inspect: { label: string; look: string; who?: string; line?: string; caption?: string; clue?: ClueId }[]; prompt: string }
+  /** A pause (a held look, a reaction), the camera on the shot named or on everyone. */
+  | { wait: number; shot?: ShotKind; on?: string }
+  /** A cutscene event (main.ts cutEvents: power, screens, shake, rain…) or a sound. */
+  | { event: string; value?: number; arg?: string; over?: number }
+  | { sound: string }
+  /** A clue found here (gold). */
+  | { clue: ClueId }
+  /** A quiet clue on someone, found by tapping them (or F) for the rest of the scene (c1). */
+  | { lookCloser: string; clue: ClueId }
+  /** A document card (a register, a note), read in the room. */
+  | { read: string; lines: string[]; clue?: ClueId }
+  /** The evidence board opens (read-only). */
+  | { board: true };
+
+/**
+ * A room the story furnishes for its scenes (interiors/sets.ts templates): the building as the interior plan names it
+ * (its mapped name, or the program's display name for an unnamed one), the generated room's name and floor, the
+ * template and its variant, and the name on its door. scripts/interior-inventory.mjs lists every room there is.
+ */
+export interface StoryRoom {
+  building: string;
+  room: string;
+  floor?: number;
+  kind: 'planning' | 'investigation' | 'techLab' | 'controlRoom' | 'staffRoom' | 'privateOffice' | 'mechWorkshop'
+    | 'cafeSet' | 'libraryDesk' | 'examSet' | 'storeBay' | 'auditoriumSet';
+  sub?: string;
+  label?: string;
+  /** Near this point [x, z] (the room's middle within 4 m): for rooms whose names are not unique. */
+  near?: [number, number];
+}
+
+export interface SceneDef {
+  /** The story room it plays in (building, room and floor as the story's ROOMS name it). */
+  room?: { building: string; room: string; floor?: number; near?: [number, number] };
+  /** Or a place outdoors: its people stand at `spots` round it. */
+  at?: Where;
+  /**
+   * Outdoors, the marks: metres to the place's right and ahead of it (ahead: the way the place faces, out from a
+   * building's door), the facing in degrees from the place's facing (0: the same way, 180: back toward it), and an
+   * optional height for a look-at target.
+   */
+  spots?: Record<string, [number, number, number, number?]>;
+  /** 'enter': walk into the room (or within 5 m of `at`) and it plays; 'now': it plays at once. */
+  start: 'enter' | 'now';
+  /** The objective while walking there, and the marker's label. */
+  obj?: string;
+  label?: string;
+  cast: SceneCast[];
+  /** The player's mark (default 'player'). */
+  player?: string;
+  /** Practical lights for a dark room: a lamp, a torch, screens' glow, at marks (or the room's middle). */
+  lights?: { kind: 'lamp' | 'torch' | 'screen' | 'warm'; mark?: string; y?: number }[];
+  /** Sounds as it starts (the room's own: rain on the glass, a generator, keyboards). */
+  ambience?: string[];
+  beats: SceneBeat[];
+  /** Where the cast stays afterwards: their last spot (default), or back to their posts. */
+  after?: 'stay' | 'home';
+  /** Cast members who go back to their posts afterwards while the rest stay (a passer-by). */
+  leave?: string[];
 }

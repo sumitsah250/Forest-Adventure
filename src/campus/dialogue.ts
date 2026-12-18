@@ -27,8 +27,14 @@ export interface DialogueDeps {
   mitraWarm(): boolean;
   /** A line heard over the radio or a speaker, for the radio log. */
   log(who: string, text: string): void;
-  /** Reads a card's line aloud in the speaker's voice (voice.ts); returns whether it is speaking. */
-  speak?(speaker: Speaker, kind: 'talk' | 'radio' | 'mitra', text: string): boolean;
+  /**
+   * Reads a card's line aloud in the speaker's voice: a recording (voiceClips.ts) or the browser's (voice.ts).
+   * `text` is the line as shown, `raw` as written ({name} unfilled: what a recording is found by). Returns whether
+   * it is speaking.
+   */
+  speak?(speaker: Speaker, kind: 'talk' | 'radio' | 'mitra', text: string, raw: string): boolean;
+  /** A conversation is about to be shown: start loading its recorded lines. */
+  prepare?(speaker: Speaker, lines: string[]): void;
   /** Stops a line being read aloud (the card skipped or closed). */
   hush?(): void;
 }
@@ -104,6 +110,7 @@ export function runDialogue(host: DialogueHost, deps: DialogueDeps, speaker: Spe
     if (!lines.length) return resolve();
     const o = host.open('cq-overlay--dialog');
     const kind = kindOf(speaker);
+    if (kind !== 'document') deps.prepare?.(speaker, lines);
     const h = hashOf(speaker.name);
     const pitch = 0.25 + ((h >> 8) % 70) / 100;
     const speed = kind === 'mitra' ? 44 : kind === 'document' ? 80 : 58;
@@ -185,7 +192,7 @@ export function runDialogue(host: DialogueHost, deps: DialogueDeps, speaker: Spe
       if (kind === 'mitra') deps.sound('chirp');
       if (kind === 'mitra' || kind === 'radio') deps.log(speaker.name, filled[i]);
       // Read aloud in the speaker's voice (documents are read silently).
-      speaking = kind !== 'document' && !!deps.speak?.(speaker, kind, filled[i]);
+      speaking = kind !== 'document' && !!deps.speak?.(speaker, kind, filled[i], lines[i]);
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(type);
     };
@@ -234,6 +241,11 @@ export class Subtitles {
     root.append(this.box);
   }
 
+  /** A line is on the strip now. */
+  get showing(): boolean {
+    return this.box.classList.contains('on');
+  }
+
   /** Shows a line (null hides the strip). */
   show(who: string | null, text: string): void {
     if (!who) {
@@ -246,7 +258,7 @@ export class Subtitles {
     this.box.className = `cq-subtitle on${mitra ? ' mitra' : ''}${mitra && this.deps.mitraWarm() ? ' warm' : ''}`;
     if (mitra) this.deps.sound('chirp');
     // Read aloud too (it carries on after the strip fades; the next line, or a card, cuts it off).
-    this.deps.speak?.({ id: who, name: this.who.textContent ?? who, role: '' }, mitra ? 'mitra' : 'talk', this.text.textContent ?? text);
+    this.deps.speak?.({ id: who, name: this.who.textContent ?? who, role: '' }, mitra ? 'mitra' : 'talk', this.text.textContent ?? text, text);
   }
 }
 

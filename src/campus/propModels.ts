@@ -19,13 +19,21 @@ export const PROP_IDS = [
   'clipboard', 'pot_enamel_01', 'planter_pot_clay', 'plastic_monobloc_chair_01', 'round_wooden_table_01', 'metal_trash_can',
   'street_lamp_01', 'flood_lights', 'WetFloorSign_01', 'security_camera_01', 'water_manhole_cover', 'potted_plant_02',
   'portable_welding_cart', 'cardboard_box_01', 'potted_plant_04',
+  // The cafeteria (study.ts canteen): its tables, benches, water jugs and chiya flasks.
+  'wooden_table_02', 'painted_wooden_bench', 'metal_jug', 'plastic_thermos',
   // The go-kart race's course (raceTrack.ts), with old_tyre above: barriers closing side roads, oil drums.
   'concrete_road_barrier', 'Barrel_01',
   // The game's own vehicles, parked: Kalki's buggy (kart.ts) and the scrambler (bikeModel.ts), in the
   // Automobile workshops, the car wash and the motorcycle parking.
   'kalki', 'bike',
 ] as const;
-export type PropId = (typeof PROP_IDS)[number];
+/**
+ * Props made from another one's model rather than a GLB of their own. `sandbag`: Poly Haven has no sandbag, so it is
+ * the cement bag's mesh (the same filled sack: its creases are in the geometry and the normal map) laid flat, its
+ * printed paper swapped for plain woven polypropylene, the white sacks sandbags are filled in here.
+ */
+export type DerivedPropId = 'sandbag';
+export type PropId = (typeof PROP_IDS)[number] | DerivedPropId;
 
 /** `cast`: false for a small part that throws no shadow worth its draw (see VEHICLES). */
 type Part = { geometry: THREE.BufferGeometry; material: THREE.Material; cast?: boolean };
@@ -120,6 +128,108 @@ export async function loadProps(maxTex = 512): Promise<void> {
       // Not built (or failed to load): callers fall back.
     }
   }));
+  deriveSandbag();
+}
+
+/** The sandbag (DerivedPropId): the cement bag (it lies flat, 0.46 × 0.18 × 0.70 m) re-dressed as a woven sack. */
+function deriveSandbag(): void {
+  const cb = defs.get('cement_bag');
+  if (!cb) return;
+  const weave = wovenSackTexture();
+  const mats = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+  const sack = (m: THREE.Material): THREE.MeshStandardMaterial => {
+    let s = mats.get(m);
+    if (!s) {
+      s = (m as THREE.MeshStandardMaterial).clone();
+      s.name = 'sandbag';
+      s.map = weave;
+      s.color.set('#ffffff');
+      s.metalness = 0;
+      s.roughness = 0.95;
+      s.roughnessMap = null;
+      mats.set(m, s);
+    }
+    return s;
+  };
+  const parts: Part[] = cb.parts.map((p) => ({ geometry: p.geometry.clone(), material: sack(p.material) }));
+  const box = new THREE.Box3();
+  for (const p of parts) {
+    p.geometry.computeBoundingBox();
+    box.union(p.geometry.boundingBox!);
+  }
+  const c = box.getCenter(new THREE.Vector3());
+  for (const p of parts) {
+    p.geometry.translate(-c.x, -box.min.y, -c.z);
+    p.geometry.computeBoundingSphere();
+  }
+  defs.set('sandbag', { parts, far: [], size: box.getSize(new THREE.Vector3()) });
+}
+
+/** Woven polypropylene: an off-white weave of flat tapes, a stitched hem across each end, rain and mud on it. */
+function wovenSackTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const cv = document.createElement('canvas');
+  cv.width = S;
+  cv.height = S;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#d9d2bf';
+  g.fillRect(0, 0, S, S);
+  // The tapes: 4 px each way, alternately a shade lighter and darker (over and under).
+  for (let y = 0; y < S; y += 4) {
+    for (let x = 0; x < S; x += 4) {
+      const over = ((x >> 2) + (y >> 2)) % 2 === 0;
+      const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+      const j = (n - Math.floor(n) - 0.5) * 10;
+      const v = (over ? 222 : 200) + j;
+      g.fillStyle = `rgb(${v},${v - 6},${v - 22})`;
+      g.fillRect(x, y, over ? 4 : 3, over ? 3 : 4);
+    }
+  }
+  // A hem stitched across near each end.
+  g.strokeStyle = 'rgba(120,110,90,0.7)';
+  g.lineWidth = 1.5;
+  g.setLineDash([5, 3]);
+  for (const y of [14, S - 14]) {
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(S, y);
+    g.stroke();
+  }
+  g.setLineDash([]);
+  // Mud and wet patches.
+  for (let i = 0; i < 18; i += 1) {
+    const n = Math.sin(i * 91.7) * 1e4;
+    const r = n - Math.floor(n);
+    const x = r * S;
+    const y = ((r * 7.13) % 1) * S;
+    const rad = 6 + ((r * 13.7) % 1) * 22;
+    const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+    grd.addColorStop(0, i % 3 ? 'rgba(110,92,64,0.35)' : 'rgba(80,70,55,0.3)');
+    grd.addColorStop(1, 'rgba(110,92,64,0)');
+    g.fillStyle = grd;
+    g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** One copy of a prop as ordinary meshes (for a single thing, such as a mission's pick-up), or null when not loaded. */
+export function propObject(id: PropId): THREE.Group | null {
+  const def = defs.get(id);
+  if (!def) return null;
+  const g = new THREE.Group();
+  for (const p of def.parts) {
+    const m = new THREE.Mesh(p.geometry, p.material);
+    m.castShadow = p.cast !== false;
+    m.receiveShadow = true;
+    g.add(m);
+  }
+  g.name = id;
+  return g;
 }
 
 export function hasProp(id: PropId): boolean {

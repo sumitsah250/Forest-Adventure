@@ -7,11 +7,12 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SHADOW_ONLY_LAYER } from '../character/playerModel.ts';
 import { GeoBuilder } from '../render/geoBuilder.ts';
-import { SURFACE_SLUGS, TILE_M, loadSurface, surfaceMaterial, type SurfaceSlug } from '../render/textureLibrary.ts';
+import { SURFACE_SLUGS, TILE_M, hiResSurfaces, loadSurface, surfaceMaterial, type SurfaceSlug } from '../render/textureLibrary.ts';
 import { bikeModel } from './bikeModel.ts';
 import { PROP_FRONT, PropField, hasProp, loadProps, placeAt, setPropGlow, type PropId } from './propModels.ts';
+import { loadDrones } from './droneModels.ts';
 import { surfaceOf, worldTex, type Surface, type WorldLayer, type WorldTexOptions } from '../render/worldTex.ts';
-import type { PhysicsWorld } from '../physics/physics.ts';
+import { GROUP, type PhysicsWorld } from '../physics/physics.ts';
 import type { GraphicsPreset } from '../core/settings.ts';
 import { loadCampusTrees, type TreeModel } from './treeModels.ts';
 import { mulberry32, range, hash2 } from '../world/rng.ts';
@@ -30,6 +31,9 @@ import { Batch, glowAs, palette, setInteriorPower, texturePalette } from './inte
 import { wallPaint } from './interiors/wallPaint.ts';
 import { programFor, type Use } from './interiors/program.ts';
 import { BRIDGES } from './buildingOverrides.ts';
+import { exteriorFor, type ExteriorCtx } from './customExteriors.ts';
+import { CAMPUS_FLAG } from './adminBuilding.ts';
+import { mainGate } from './gateArea.ts';
 import { footbridge, type BridgeEnd } from './bridges.ts';
 import type { GateSpot } from './props.ts';
 import { BY_GUARD_ROOM } from './story/routes.ts';
@@ -57,6 +61,8 @@ export interface Entrance {
   doorX: number;
   doorZ: number;
   building: BuildingData;
+  /** A room's own street door (the cafeteria's): its signboard text. */
+  label?: string;
 }
 
 export interface CampusWorld {
@@ -71,6 +77,8 @@ export interface CampusWorld {
   /** Every building as built: its floor and wall-top levels (world y). */
   footprints: { b: BuildingData; floor: number; top: number }[];
   entrances: Map<BuildingData, Entrance>;
+  /** Rooms' own street doors besides their building's main door (the cafeteria's), each with its sign's text. */
+  streetDoors: Entrance[];
   entranceFor(b: BuildingData, label?: string): Entrance;
   flag: THREE.Mesh | null;
   /** The main gate: where it stands and which way is into campus. */
@@ -91,6 +99,13 @@ export interface CampusWorld {
   awayFromDoors(x: number, z: number): [number, number];
   /** Somewhere to stand near (x, z): out of the walk-in doorways and outside every building. */
   standClear(x: number, z: number): [number, number];
+  /**
+   * Where a free-standing board w wide and up to 3.5 m tall (its face toward `facing`) can stand near (x, z): there
+   * when it is clear, else the nearest clear spot along its own line within `reach` m, or null. Clear: outside the
+   * buildings and the doorways' ways in, nothing built in its volume (steps, walls, posts, trunks) and no tree's
+   * crown over it.
+   */
+  boardSpot(x: number, z: number, facing: number, w: number, reach?: number): [number, number] | null;
 }
 
 /** Shared by every building material: one uniform write per frame, no recompiles. */
@@ -429,7 +444,8 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const wallDetail = relief || !matchMedia('(pointer: coarse)').matches;
   // Poly Haven models (scripts/build-props.mjs): furniture and kit indoors, bins, lamps, flood
   // lights, cameras and the like outdoors. 256 px textures on phones.
-  await loadProps(relief ? 512 : 256);
+  // With them, the drones' two real quadcopters (droneModels.ts).
+  await Promise.all([loadProps(relief ? 512 : 256), loadDrones()]);
   const fields = new Map<PropId, PropField>();
   /** Outdoor props, drawn within this range of the camera (m), at most this many. */
   const FIELD: Partial<Record<PropId, [number, number]>> = {
@@ -460,10 +476,21 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     pillar: plain(surf.peeling_painted_wall, T.peeling_painted_wall, 'replace'),
     brick: plain(surf.brick_wall_02, T.brick_wall_02, 'replace'),
     stone: plain(surf.granite_tile, T.granite_tile, 'detail', { albedo: 0.8 }),
-    // Path edges and steps.
-    concrete: plain(surf.painted_concrete, T.painted_concrete, 'detail', { albedo: 0.55, relief: 0.6 }),
+    // Path edges, steps, benches, posts: plain cast concrete, pitted and scuffed. (It was painted_concrete, green
+    // paint peeling in big patches: taken for its light and dark alone it laid white blotches like camouflage over
+    // anything larger than a step.)
+    concrete: plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.75, relief: 0.6 }),
+    // The water tank's staging and tank: the same concrete, decades of monsoon on it (see AGED_GLSL).
+    aged: { ...plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.85, relief: 0.8 }), key: 'kit-aged', post: { key: 'aged', glsl: AGED_GLSL } },
+    // The WRC parapet's terraces: cast blocks with their joints, dirt and moss (see TERRACE_GLSL).
+    terrace: {
+      ...plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.85, relief: 0.7 }),
+      key: 'kit-terrace', post: { key: 'terrace', glsl: TERRACE_GLSL, decl: 'uniform vec2 uTerO;\nuniform vec2 uTerU;\nuniform vec2 uTerV;\nuniform vec4 uTerDims;', uniforms: TERRACE },
+    },
     // The road kerbs: worn cast concrete of their own (pitted, stained), not the painted concrete of walls and steps.
     kerb: plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.9 }),
+    // The raised footpaths (footpathSlabs): laid concrete pavers.
+    pavers: plain(surf.concrete_pavers, T.concrete_pavers, 'replace', { relief: 1.1 }),
   };
   // Indoors: terrazzo floors, granite on stairs and washroom walls, brick, plastered walls, painted plaster ceilings.
   texturePalette({ floor: surf.terrazzo_tiles, tile: surf.granite_tile, brick: surf.brick_wall_02, plaster: surf.white_plaster_rough_01, dado: surf.painted_concrete, detail: wallDetail, ceilingSize: preset.textureSize });
@@ -503,9 +530,12 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   // litter under the trees (painted in once they are planted, below). The lawn gives way where they lie.
   const bare = paintEarth(maskSize, scan);
   const earthMask = packMask(bare.rgb, bare.wear);
-  const earth = 'smoothstep( 0.25, 0.7, wtM2.r + ( wtNoise( wtUv * 0.7 + 3.0 ) - 0.5 ) * 0.3 ) * wtMask';
-  const gravel = 'smoothstep( 0.3, 0.7, wtM2.g ) * wtMask';
-  const worn = 'smoothstep( 0.25, 0.75, wtM2.a * ( 0.35 + 0.9 * wtNoise( wtUv * 1.3 + 11.0 ) ) ) * wtMask';
+  // Earth, gravel and trodden lawn stop where asphalt or paving is laid: an unpaved track crossing a road or a
+  // paved walk is the road or the walk there, not a gravel strip painted across it.
+  const unpaved = '( 1.0 - smoothstep( 0.25, 0.6, max( wtM.r, wtM.g ) ) )';
+  const earth = `smoothstep( 0.25, 0.7, wtM2.r + ( wtNoise( wtUv * 0.7 + 3.0 ) - 0.5 ) * 0.3 ) * ${unpaved} * wtMask`;
+  const gravel = `smoothstep( 0.3, 0.7, wtM2.g ) * ${unpaved} * wtMask`;
+  const worn = `smoothstep( 0.25, 0.75, wtM2.a * ( 0.35 + 0.9 * wtNoise( wtUv * 1.3 + 11.0 ) ) ) * ${unpaved} * wtMask`;
   const leaves = `smoothstep( 0.12, 0.5, wtM2.b * ( 0.5 + 0.8 * wtNoise( wtUv * 0.9 + 5.0 ) ) ) * ( 1.0 - 0.6 * max( wtM.r, wtM.g ) ) * wtMask`;
   // The asphalt (roads and car parks): Poly Haven's clean_asphalt, its full PBR set (its own colour, relief,
   // roughness, ambient occlusion) at its real size, 2.1 m a repeat. A plain base with no long features: the lane
@@ -521,7 +551,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const edgeLod = Math.max(0, Math.log2(1.3 / ((WORLD_HALF * 2) / maskSize)));
   // Packed into texture arrays: the ground has more layers than a shader has texture units for.
   worldTex(groundMat, {
-    key: 'ground', maskTex: surfMask, maskTex2: earthMask, normals: relief, fade: [32, 60], packed: Math.min(1024, preset.textureSize),
+    key: 'ground', maskTex: surfMask, maskTex2: earthMask, normals: relief, fade: [32, 60], packed: hiResSurfaces() ? 2048 : Math.min(1024, preset.textureSize),
     // Sharp road at a driver's low angle (three.js clamps this to the GPU's maximum); phones keep their default.
     anisotropy: relief ? 16 : undefined,
     post: {
@@ -530,7 +560,9 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     },
     layers: [
       asphalt,
-      { surface: surf.concrete_pavers, scale: T.concrete_pavers, mode: 'detail', weight: edge('g'), relief: 1.2 },
+      // (Paving paint where the map draws a footway over a road's edge gives way to the road's asphalt: the
+      // pavement is built beside it, footpathSlabs.)
+      { surface: surf.concrete_pavers, scale: T.concrete_pavers, mode: 'detail', weight: `${edge('g')} * ( 1.0 - smoothstep( 0.3, 0.7, wtM.r ) )`, relief: 1.2 },
       // The courts' worn paint: not on phones (a third layer for a few courts).
       ...(relief ? [{ surface: surf.painted_concrete, scale: T.painted_concrete, mode: 'detail' as const, weight: edge('b'), albedo: 0.6, relief: 0.5 }] : []),
       ...grass(`${lawn} * ( 1.0 - ${earth} ) * ( 1.0 - 0.7 * ${worn} )`),
@@ -597,9 +629,13 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   // Medium and up: the base plaster is read twice, turned, in patches (antiTile), so its cracks no longer line up
   // along a long block. Low (on a computer): read once, and only within 45 m (at Low's resolution the grain is
   // finer than a pixel beyond that); otherwise the walls cost 2-3 ms more GPU time across campus.
-  const walls = (base: SurfaceSlug, weather: SurfaceSlug | null, key: string, mode: WorldLayer['mode'] = 'detail'): WorldTexOptions => ({
+  const walls = (
+    base: SurfaceSlug, weather: SurfaceSlug | null, key: string, mode: WorldLayer['mode'] = 'detail',
+    o: { scale?: number; albedo?: number; relief?: number; antiTile?: number } = {},
+  ): WorldTexOptions => ({
     key, normals: wallDetail, mapMask: [0.16, 0.42], fade: relief ? [50, 90] : [25, 45], layers: [
-      { surface: surf[base], scale: T[base], mode, albedo: mode === 'detail' ? 0.55 : 1, relief: 0.6, ...(relief ? { antiTile: 7 } : {}) },
+      // (antiTile 0: none, for coursed brick and stone, whose turned second read would stand the courses on end.)
+      { surface: surf[base], scale: o.scale ?? T[base], mode, albedo: o.albedo ?? (mode === 'detail' ? 0.55 : 1), relief: o.relief ?? 0.6, ...(relief && o.antiTile !== 0 ? { antiTile: o.antiTile ?? 7 } : {}) },
       ...(weather ? [{ surface: surf[weather], scale: T[weather], mode: 'detail' as const, albedo: 0.6, relief: 0.8, weight: 'wtMask * smoothstep( 0.7, 0.92, wtNoise( wtUv * vec2( 0.22, 0.34 ) + 17.0 ) )' }] : []),
     ],
   });
@@ -620,6 +656,23 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   weathering(mats.shopYellow, houseWin, 'house');
   roofWeathering(mats.tin, surf.rusty_corrugated_iron.set.map);
   const B = { facade: new GeoBuilder(), see: new GeoBuilder(), shop: new GeoBuilder(), shopYellow: new GeoBuilder(), plain: new GeoBuilder(), flat: new GeoBuilder(), tin: new GeoBuilder(), inSee: new GeoBuilder(), inSolid: new GeoBuilder() };
+  // Buildings modelled from photographs (customExteriors.ts): where they add their meshes, and the shared walls' look.
+  const env: ExteriorEnv = {
+    group,
+    wallMaterial: (see, o = {}) => {
+      const m = new THREE.MeshStandardMaterial({ map: o.map ?? (see ? mats.see.map : mats.facade.map), vertexColors: true, roughness: 1, ...(see ? { alphaTest: 0.5 } : {}) });
+      if (!see) windowGlow(m, blockWin, LIGHTS.uPower);
+      const surface = o.surface ?? 'plastered_wall_03';
+      const weather = o.weather === undefined ? 'worn_cracked_plaster' : o.weather;
+      const mode = o.mode ?? 'detail';
+      // The shared walls' program unless the layers differ (each variant its own program).
+      const same = surface === 'plastered_wall_03' && weather === 'worn_cracked_plaster' && mode === 'detail' && o.scale === undefined && o.albedo === undefined && o.relief === undefined && o.antiTile === undefined;
+      const key = same ? 'wall-block' : `wall-${surface}-${weather ?? 'none'}-${mode}-${o.scale ?? ''}-${o.albedo ?? ''}-${o.relief ?? ''}-${o.antiTile ?? ''}`;
+      if (wallDetail) worldTex(m, walls(surface, weather, key, mode, o));
+      weathering(m, blockWin, 'block');
+      return m;
+    },
+  };
   const kit = new Kit();
   const rng = mulberry32(2044);
   const footprints: { b: BuildingData; floor: number; top: number }[] = [];
@@ -635,14 +688,15 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       tableTennisTable(kit, ground, physics, b.pts);
       continue;
     }
-    // Every campus building is walk-in (unless overridden off, or a mapped path tunnels through it).
-    const hook: WalkInHook | undefined = b.inside && b.enterable !== false
+    // Every campus building is walk-in (unless overridden off, or a mapped path tunnels through it), and those
+    // outside the wall that are overridden on (the houses round the main gate).
+    const hook: WalkInHook | undefined = (b.inside || b.enterable === true) && b.enterable !== false && !exteriorFor(b)?.solid
       ? (m) => {
         const prog = programFor(b, b.use as Use | undefined);
         if (!prog) return null;
-        const plan = planEnterable(b, ground, prog, { levels: m.storeys, storeyH: m.storeyH, bay: m.bay, roof: m.roof, scoreOut: (x, z) => doorScore(b, ground, x, z), upperDoors: b.upperDoors, door: b.door });
+        const plan = planEnterable(b, ground, prog, { levels: m.storeys, storeyH: m.storeyH, bay: m.bay, roof: m.roof, scoreOut: (x, z) => doorScore(b, ground, x, z), upperDoors: b.upperDoors, door: b.door, plinth: exteriorFor(b)?.plinth });
         if (!plan) return null;
-        const r = buildShell(plan, ground, physics, B, shell, m.wall);
+        const r = buildShell(plan, ground, physics, exteriorFor(b)?.walls?.(B) ?? B, shell, m.wall);
         interiors.add(plan);
         // People wait beside the door, not in the way in: 2 m to the side nearer a path.
         const e = r.entrance;
@@ -659,7 +713,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
         return r;
       }
       : undefined;
-    const info = building(b, ground, B, kit, physics, rng, hook);
+    const info = building(b, ground, B, kit, physics, rng, hook, env);
     if (info) footprints.push({ b, ...info });
   }
   // Roofed footbridges between buildings (the Administration building's two halves), at the floors they join.
@@ -711,7 +765,12 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   for (const b of DATA.buildings) if (b.inside && b.name && !/[^\x20-\x7e]/.test(b.name) && polyArea(b.pts) !== 0) entranceFor(b, signName(b.name));
   // Walk-in buildings without a sign still need steps up to their doors.
   for (const b of walkIn.keys()) entranceFor(b, '');
-  for (const e of backDoors) doorSteps(signGroup, e, floorOf.get(e.building)?.floor ?? e.y, physics, ground);
+  // Back doors get steps; a room's own street door (the cafeteria's) its signboard too.
+  for (const e of backDoors) {
+    const floor = floorOf.get(e.building)?.floor ?? e.y;
+    if (e.label) addDoor(signGroup, e, e.label, floor, physics, ground, true);
+    else doorSteps(signGroup, e, floor, physics, ground);
+  }
   const doorLanes = [...walkIn.values(), ...backDoors];
   DOOR_LANES = doorLanes.map((d) => ({ a: [d.doorX, d.doorZ] as Pt, b: [d.doorX + Math.sin(d.facing) * 4, d.doorZ + Math.cos(d.facing) * 4] as Pt }));
   mergeUntextured(signGroup);
@@ -728,19 +787,36 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   }
   standTiers(kit, ground, physics);
   kerbs(kit, ground);
+  footpathSlabs(kit, ground, physics);
 
-  const gate = mainGate(group, kit, ground, physics);
+  // The main gate as photographed (gateArea.ts): stone pillars, slate canopy, LED board, blue leaves.
+  const gate = mainGate(group, ground, physics);
   // The guards' posts. Gate Mama: just inside the main gate, by the guard room's face, watching the road
   // (clear of the spot the story gives Mama there). Hostel Mama: beside the Hostel Guard Room's door
   // (the doorway itself is the night guard's in the story), on the side clear of walls and the road.
   GUARD_POSTS.length = 0;
   {
     const s = GATE_SITE;
-    let x = s.x - s.ax * (s.guard - 0.8) + s.ix * 1.6;
-    let z = s.z - s.az * (s.guard - 0.8) + s.iz * 1.6;
-    if (Math.hypot(x - BY_GUARD_ROOM[0], z - BY_GUARD_ROOM[1]) < 3) {
-      x += s.ix * 2.5;
-      z += s.iz * 2.5;
+    const ox = s.x - s.ax * (s.guard - 0.8) + s.ix * 1.6;
+    const oz = s.z - s.az * (s.guard - 0.8) + s.iz * 1.6;
+    let x = ox;
+    let z = oz;
+    // Too near Mama's spot (the two would stand shoulder to shoulder, like one guard twice): the nearest spot round
+    // the post that is 3.5 m from it, still inside the gate, beside the road through it and outside the guard room.
+    const clearOfMama = (px: number, pz: number) => Math.hypot(px - BY_GUARD_ROOM[0], pz - BY_GUARD_ROOM[1]) >= 3.5;
+    if (!clearOfMama(x, z)) {
+      search: for (let r = 1; r <= 5; r += 0.5) {
+        for (let k = 0; k < 16; k += 1) {
+          const px = ox + Math.sin((k / 16) * Math.PI * 2) * r;
+          const pz = oz + Math.cos((k / 16) * Math.PI * 2) * r;
+          const along = (px - s.x) * s.ax + (pz - s.z) * s.az;
+          const inward = (px - s.x) * s.ix + (pz - s.z) * s.iz;
+          if (inward < 1 || Math.abs(along) < s.guard - 1.2 || buildingContaining(px, pz) || !clearOfMama(px, pz)) continue;
+          x = px;
+          z = pz;
+          break search;
+        }
+      }
     }
     GUARD_POSTS.push({ id: 'gate', name: 'Gate Mama', role: 'Main gate guard', x, z, facing: Math.atan2(s.ax * 0.8 - s.ix * 0.6, s.az * 0.8 - s.iz * 0.6) });
   }
@@ -773,15 +849,11 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     const mz = (a[1] + c[1]) / 2;
     return Math.abs((x - mx) * ux + (z - mz) * uz) < L / 2 + 1.5 && Math.abs(-(x - mx) * uz + (z - mz) * ux) < 14;
   });
-  /** The campus flag out in front of the administration block: the first spot clear of its doorways, the building and the passage. */
-  const adminFlagSpot = (): Pt | null => {
-    const admin = DATA.points.find((q) => q.name === 'Administration Block');
-    if (!admin) return null;
-    const spots: Pt[] = [[4, -14], [8, -14], [12, -14], [4, -17], [8, -17], [12, -17]].map(([dx, dz]) => [admin.x + dx, admin.z + dz]);
-    let [fx, fz] = spots.find(([x, z]) => !inDoorLane(x, z, 0.6) && !inGap(x, z) && !buildingContaining(x, z)) ?? spots[0];
-    if (inDoorLane(fx, fz, 0.6)) [fx, fz] = clearOfWays(fx, fz, 0.6) ?? [fx, fz];
-    return [fx, fz];
-  };
+  /**
+   * The campus flag out in front of the administration block: as photographed, on the east post of the campus
+   * board before the gap between its halves (adminBuilding.ts), the pole rising through the post.
+   */
+  const adminFlagSpot = (): Pt | null => CAMPUS_FLAG;
   for (const p of DATA.points) {
     if (Math.abs(p.x) > WORLD_HALF || Math.abs(p.z) > WORLD_HALF) continue;
     const y = ground.heightAt(p.x, p.z);
@@ -860,14 +932,19 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     kit.cyl('tank', 0.65, 1.3, cx + 1, f.top + 0.9, cz, 12);
   }
   // ------------------------------------------------------------------ outdoor props
-  campusProps({ put, ground, physics, footprints, walkIn });
+  campusProps({
+    put, ground, physics, footprints, walkIn, kit, ownDoors: backDoors.filter((d) => d.label), group,
+    // (The underside only sees the ground and the tables: as a full metal it mirrored their dark and read black.)
+    tin: { top: await surfaceMaterial('corrugated_iron', { color: '#6a98d4', metalness: 0.15 }), under: await surfaceMaterial('corrugated_iron', { metalness: 0.35 }) },
+  });
   kit.build(group);
   await nextFrame();
 
   // ------------------------------------------------------------------ trees
   o.progress(0.65, 'Planting trees');
   const crowns: { x: number; z: number; r: number }[] = [];
-  const updateTrees = plantTrees(group, o, ground, physics, await treesLoading, crowns);
+  const walkInWalls = footprints.filter((f) => f.b.inside && polyArea(f.b.pts) !== 0).map((f) => ({ pts: f.b.pts, top: f.top }));
+  const updateTrees = plantTrees(group, o, ground, physics, await treesLoading, crowns, walkInWalls);
   // Leaf litter under them, into the bare-ground mask.
   paintLeaves(earthMask.image.data as Uint8Array, maskSize, crowns);
   earthMask.needsUpdate = true;
@@ -904,6 +981,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     mapCanvas,
     footprints,
     entrances,
+    streetDoors: backDoors.filter((d) => d.label),
     entranceFor,
     flag,
     gate,
@@ -921,6 +999,48 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       const [ax, az] = awayFromDoors(x, z);
       const [cx, cz] = clearOfBuildings(ax, az, 0.4, (px, pz) => inDoorLane(px, pz, 0.25));
       return [cx, cz];
+    },
+    boardSpot(x: number, z: number, facing: number, w: number, reach = 8): [number, number] | null {
+      const lx = -Math.cos(facing);
+      const lz = Math.sin(facing);
+      const fx = Math.sin(facing);
+      const fz = Math.cos(facing);
+      const ok = (cx: number, cz: number): boolean => {
+        // Its footprint (both ends and the middle, a little in front and behind) outside buildings and doorways.
+        for (const s of [-w / 2 - 0.15, 0, w / 2 + 0.15]) {
+          for (const d of [-0.35, 0.35]) {
+            const px = cx + lx * s + fx * d;
+            const pz = cz + lz * s + fz * d;
+            if (buildingContaining(px, pz) || inDoorLane(px, pz, 0.3)) return false;
+          }
+        }
+        // No tree's crown over the board (the leaves come down to about 2 m, the board's top is at 3.35).
+        const a: Pt = [cx - lx * w / 2, cz - lz * w / 2];
+        const b: Pt = [cx + lx * w / 2, cz + lz * w / 2];
+        if (crowns.some((c) => segDist(c.x, c.z, a, b).d < c.r * 0.85 + 0.3)) return false;
+        // Nothing solid through its volume: rays along it at four heights, in front of and behind its face, and
+        // down onto where its posts and panel stand (steps, kerbs, walls the outlines miss).
+        const gy = ground.heightAt(cx, cz);
+        for (const h of [0.35, 1.2, 2.2, 3.2]) {
+          for (const d of [-0.25, 0.25]) {
+            const sx = cx - lx * (w / 2 + 0.2) + fx * d;
+            const sz = cz - lz * (w / 2 + 0.2) + fz * d;
+            if (physics.rayDistance(sx, gy + h, sz, lx, 0, lz, w + 0.4) !== null) return false;
+          }
+        }
+        for (const s of [-w / 2, -w / 4, 0, w / 4, w / 2]) {
+          const px = cx + lx * s;
+          const pz = cz + lz * s;
+          const top = physics.groundHeight(px, pz, gy + 3.6);
+          if (top !== null && top > ground.heightAt(px, pz) + 0.15) return false;
+        }
+        return true;
+      };
+      for (let k = 0; k <= reach * 2; k += 1) {
+        const s = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.5;
+        if (ok(x + lx * s, z + lz * s)) return [x + lx * s, z + lz * s];
+      }
+      return null;
     },
     setWet(f: number, rain = 0) {
       RAIN.uWet.value = f;
@@ -1307,6 +1427,9 @@ const HOUSE_COLOURS = ['#efe9dc', '#f2e2c4', '#e9c9b5', '#dfe6e8', '#f0d9a8', '#
 /** Builds a walk-in building's walls and inside (interior.ts) once its height and roof are known. */
 type WalkInHook = (m: { storeys: number; storeyH: number; bay: number; roof: RoofInfo; wall: THREE.Color }) => EnterableBuild | null;
 
+/** What buildings modelled from photographs (customExteriors.ts) get from buildCampus besides their own data. */
+type ExteriorEnv = Pick<ExteriorCtx, 'group' | 'wallMaterial'>;
+
 /** A mapped path that tunnels through the building (it keeps its passage instead of an interior). */
 function tunnelled(b: BuildingData): boolean {
   return DATA.lines.some((l) => l.tunnel && l.pts.some((p) => pointInPoly(p[0], p[1], b.pts)));
@@ -1352,10 +1475,11 @@ function crowding(b: BuildingData, x: number, z: number): number {
 }
 
 function building(
-  b: BuildingData, ground: CampusGround, B: Record<'facade' | 'see' | 'shop' | 'shopYellow' | 'plain' | 'flat' | 'tin', GeoBuilder>, kit: Kit, physics: PhysicsWorld, rng: () => number,
-  walkIn?: WalkInHook,
+  b: BuildingData, ground: CampusGround, B: Record<'facade' | 'see' | 'shop' | 'shopYellow' | 'plain' | 'flat' | 'tin' | 'inSee' | 'inSolid', GeoBuilder>, kit: Kit, physics: PhysicsWorld, rng: () => number,
+  walkIn?: WalkInHook, env?: ExteriorEnv,
 ): { floor: number; top: number } | null {
   if (b.kind === 'temple') return temple(b, ground, kit, physics);
+  const ext = env ? exteriorFor(b) : undefined;
   let pts = b.pts.slice();
   if (pts.length < 3) return null;
   let area = polyArea(pts);
@@ -1389,17 +1513,21 @@ function building(
   const storeyH = b.height && b.levels ? b.height / b.levels : workshop ? 5 : STOREY;
   const height = b.height ?? storeys * storeyH;
   let top = floor + height;
-  const wall = new THREE.Color(b.wall ?? (b.inside ? '#f3eccf' : HOUSE_COLOURS[Math.floor(hash2(pts[0][0] * 3, pts[0][1], 2) * HOUSE_COLOURS.length)]));
-  // Slight per-building variation so a row of cream blocks does not look cloned.
-  wall.offsetHSL(0, 0, (rng() - 0.5) * 0.05);
-  // Surveyed walls were photographed in shade on most sides: lift them back to their paint.
-  if (b.scanned && b.wall) wall.multiplyScalar(1.15);
+  const wall = new THREE.Color(ext?.wall ?? b.wall ?? (b.inside ? '#f3eccf' : HOUSE_COLOURS[Math.floor(hash2(pts[0][0] * 3, pts[0][1], 2) * HOUSE_COLOURS.length)]));
+  // Slight per-building variation so a row of cream blocks does not look cloned (drawn for every building, so the
+  // others keep their shades whichever have paint of their own).
+  const shade = (rng() - 0.5) * 0.05;
+  if (!ext?.wall) {
+    wall.offsetHSL(0, 0, shade);
+    // Surveyed walls were photographed in shade on most sides: lift them back to their paint.
+    if (b.scanned && b.wall) wall.multiplyScalar(1.15);
+  }
   // A yellow town house: its walls with windows are yellow plaster as photographed (its average colour here;
   // the texture layer gives back the rest). Its plain walls and parapets take the same average colour.
   const yellow = !b.inside && isYellow(wall);
   if (yellow) wall.copy(YELLOW_PLASTER);
   const facade = b.inside ? B.facade : yellow ? B.shopYellow : B.shop;
-  const bay = workshop ? 4.6 : b.inside ? 3.3 : 3.0;
+  const bay = ext?.bay ?? (workshop ? 4.6 : b.inside ? 3.3 : 3.0);
   // Lit-window order (the aWind channel is free on buildings).
   const seed = glowSeed(b);
 
@@ -1426,7 +1554,8 @@ function building(
     if (built) {
       floor = built.floor;
       top = built.top;
-      roofAndWings(b, B, pts, area, r, pitched, small, floor, top, storeyH, bay, seed, wall, facade, physics);
+      if (!ext?.ownRoof) roofAndWings(b, B, pts, area, r, pitched, small, floor, top, storeyH, bay, seed, wall, facade, physics);
+      ext?.build({ ...env!, b, pts, ground, physics, floor, top, storeys, storeyH: sH, bay, wall, rect: r, built });
       return { floor, top };
     }
   }
@@ -1497,6 +1626,9 @@ function building(
     passages.push({ p0: back.p, p1: fwd.p, ux, uz });
   }
 
+  // A building with an exterior of its own (customExteriors.ts) may take its walls' faces too: the windowed ones
+  // (u in bays, v in storeys) and the plain ones (u and v in thirds of a metre).
+  const own = ext?.walls?.({ facade, see: B.see, plain: B.plain, inSee: B.inSee, inSolid: B.inSolid });
   for (let i = 0; i < pts.length; i += 1) {
     const a = pts[i];
     const c = pts[(i + 1) % pts.length];
@@ -1507,8 +1639,9 @@ function building(
     const nx = dz / len;
     const nz = -dx / len;
     const n = new THREE.Vector3(nx, 0, nz);
-    const windows = len >= 2.6 && !small;
-    const target = windows ? facade : B.plain;
+    // (A small house with walls of its own still gets its windows: it was photographed with them.)
+    const windows = len >= 2.6 && (!small || !!own);
+    const target = windows ? own?.facade ?? facade : own?.plain ?? B.plain;
     const bays = windows ? Math.max(1, Math.round(len / bay)) : len / 3;
     const v1 = height / storeyH;
     // Pieces along the edge: full height, or above an opening.
@@ -1586,7 +1719,8 @@ function building(
     B.plain.quad(corners[0], corners[3], corners[2], corners[1]);
   }
 
-  roofAndWings(b, B, pts, area, r, pitched, small, floor, top, storeyH, bay, seed, wall, facade, physics);
+  if (!ext?.ownRoof) roofAndWings(b, B, pts, area, r, pitched, small, floor, top, storeyH, bay, seed, wall, facade, physics);
+  ext?.build({ ...env!, b, pts, ground, physics, floor, top, storeys, storeyH, bay, wall, rect: r });
   return { floor, top };
 }
 
@@ -2131,8 +2265,16 @@ function addDoor(group: THREE.Group, e: Entrance, label: string, floor: number, 
       part(M.handle, 0.03, 0.18, 0.05, 0.08, sd * 0.07, 1.05);
     }
   }
-  if (!(open && grandStairs(group, e, floor, physics, ground))) doorSteps(group, e, floor, physics, ground);
-  if (!label) return;
+  // A building modelled from photographs may build its own way up to its main door (customExteriors.ts).
+  const own = open ? exteriorFor(e.building)?.entrance : undefined;
+  if (own && Math.hypot(e.doorX - own.doorX, e.doorZ - own.doorZ) < 0.5) {
+    grandStairs(group, e, floor, physics, ground, true);
+    e.x = own.wait[0];
+    e.z = own.wait[1];
+    e.y = ground.heightAt(e.x, e.z);
+  } else if (!(open && grandStairs(group, e, floor, physics, ground))) doorSteps(group, e, floor, physics, ground);
+  // (Its own board by the door instead: the library's.)
+  if (!label || (own && exteriorFor(e.building)?.ownSign)) return;
   const tex = signTexture(
     [
       { text: 'IOE · PASHCHIMANCHAL CAMPUS', size: 30, weight: 600, color: '#f2d27a', gap: 8 },
@@ -2332,7 +2474,7 @@ function stairBottom(ground: CampusGround, e: Entrance, lat0: number, lat1: numb
  * by side): one wide staircase in their place, out to the stairways' far end. Returns false when no
  * mapped stairway meets the door.
  */
-function grandStairs(group: THREE.Group, e: Entrance, floor: number, physics: PhysicsWorld, ground: CampusGround): boolean {
+function grandStairs(group: THREE.Group, e: Entrance, floor: number, physics: PhysicsWorld, ground: CampusGround, claimOnly = false): boolean {
   const fx = Math.sin(e.facing);
   const fz = Math.cos(e.facing);
   const lx = -fz;
@@ -2351,6 +2493,11 @@ function grandStairs(group: THREE.Group, e: Entrance, floor: number, physics: Ph
     found.push({ l, off: (side(near) + side(far)) / 2, w: l.w ?? 2.4, run: along(far) });
   }
   if (!found.length) return false;
+  // (The building builds its own: the mapped stairways are only kept from being drawn again.)
+  if (claimOnly) {
+    for (const f of found) claimedSteps.add(f.l);
+    return true;
+  }
   const lat0 = Math.min(-1.7, ...found.map((f) => f.off - f.w / 2));
   const lat1 = Math.max(1.7, ...found.map((f) => f.off + f.w / 2));
   const lc = (lat0 + lat1) / 2;
@@ -2455,14 +2602,92 @@ function doorSteps(group: THREE.Group, e: Entrance, floor: number, physics: Phys
 
 // ==================================================================== kit: merged primitives
 
-type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar' | 'slate' | 'kerb';
+type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar' | 'slate' | 'kerb' | 'pavers' | 'aged' | 'terrace';
+
+/**
+ * Old exposed concrete, as on the campus water tank: rain running off every ledge leaves dark runs down the
+ * upright faces, black-green algae grows on the tops of beams and ledges, the undersides stay damp and dark,
+ * and the whole is weathered unevenly. The runs are read along the face from world x on faces turned toward x
+ * and from z on those turned toward z, blended by the normal, so they run on round round the tank with no seam.
+ */
+const AGED_GLSL = /* glsl */ `
+  float agWx = abs( wtNrm.x ) / max( 1e-3, abs( wtNrm.x ) + abs( wtNrm.z ) );
+  float agY = vWtPos.y;
+  // Runs about 8 cm wide and a few metres long, thicker and thinner along their length.
+  float agRun = mix( wtNoise( vec2( vWtPos.x * 13.0, agY * 0.35 ) ), wtNoise( vec2( vWtPos.z * 13.0 + 17.0, agY * 0.35 ) ), agWx );
+  float agLen = mix( wtNoise( vec2( vWtPos.x * 4.0 + 5.0, agY * 0.9 ) ), wtNoise( vec2( vWtPos.z * 4.0 + 9.0, agY * 0.9 ) ), agWx );
+  // Broad damp stains a metre or two across, darker and a little green.
+  float agStain = mix( wtNoise( vec2( vWtPos.x * 0.7, agY * 0.3 ) + 3.0 ), wtNoise( vec2( vWtPos.z * 0.7, agY * 0.3 ) + 8.0 ), agWx );
+  float agSide = 1.0 - smoothstep( 0.5, 0.8, abs( wtNrm.y ) );
+  // (Value noise seldom goes far from 0.5: the thresholds sit close to it so the runs and stains cover a good part of
+  // the surface, as on the real tank, not a few faint flecks.)
+  float agStreak = agSide * smoothstep( 0.45, 0.72, agRun ) * smoothstep( 0.25, 0.6, agLen );
+  float agTop = smoothstep( 0.6, 0.9, wtNrm.y );
+  float agUnder = smoothstep( 0.6, 0.9, - wtNrm.y );
+  float agBlot = wtNoise( vWtPos.xz * 0.8 + agY * 0.4 );
+  vec3 agC = diffuseColor.rgb * 0.86;
+  agC = mix( agC, agC * vec3( 0.56, 0.6, 0.52 ), smoothstep( 0.38, 0.72, agStain ) * 0.9 );
+  agC *= mix( 1.0, 0.42, agStreak );
+  agC = mix( agC, agC * vec3( 0.38, 0.43, 0.34 ), agTop * ( 0.45 + 0.55 * agBlot ) );
+  agC *= mix( 1.0, 0.7, agUnder );
+  diffuseColor.rgb = agC;
+  roughnessFactor = min( 1.0, roughnessFactor + 0.06 * agStreak );
+`;
+
+/** The stand's frame for TERRACE_GLSL (standTiers sets it): origin and axes of the terraces, then lower level, rise, tread depth and block length. */
+const TERRACE = {
+  uTerO: { value: new THREE.Vector2() }, uTerU: { value: new THREE.Vector2(1, 0) }, uTerV: { value: new THREE.Vector2(0, 1) },
+  uTerDims: { value: new THREE.Vector4(0, 0.45, 0.8, 3) },
+};
+/**
+ * The terraces as cast concrete seats out in the weather: each block a shade of its own and a dark joint
+ * between blocks, the front edge of each seat worn paler, dirt and moss gathered at its back where it meets
+ * the next riser, and on the risers a green-black line at their foot and rain runs down from the edge above.
+ */
+const TERRACE_GLSL = /* glsl */ `
+  vec2 tp = vWtPos.xz - uTerO;
+  float tu = dot( tp, uTerU );
+  float tv = dot( tp, uTerV );
+  float tLower = uTerDims.x;
+  float tRise = uTerDims.y;
+  float tDv = uTerDims.z;
+  float tDu = uTerDims.w;
+  vec3 tc = diffuseColor.rgb;
+  vec2 tCell = vec2( floor( tu / tDu ), floor( ( vWtPos.y - tLower ) / tRise ) );
+  tc *= 0.9 + 0.17 * wtHash( tCell + 4.7 );
+  float tFu = fract( tu / tDu );
+  float tJw = 0.014 / tDu;
+  float tJ = 1.0 - smoothstep( tJw, tJw + fwidth( tu / tDu ) * 1.5, min( tFu, 1.0 - tFu ) );
+  tc *= mix( 1.0, 0.5, tJ );
+  float tTop = smoothstep( 0.7, 0.9, wtNrm.y );
+  float tFace = smoothstep( 0.5, 0.8, - dot( wtNrm.xz, uTerV ) );
+  float tN = wtNoise( vWtPos.xz * 1.7 );
+  float tN2 = wtNoise( vec2( tu * 5.0, vWtPos.y * 0.9 ) + 11.0 );
+  // Seats: paler at the front edge, dirt and moss at the back.
+  float tFv = fract( tv / tDv );
+  float tBack = smoothstep( 0.4, 1.0, tFv ) * ( 0.55 + 0.45 * tN );
+  tc *= mix( 1.0, 1.08, tTop * ( 1.0 - smoothstep( 0.0, 0.12, tFv ) ) );
+  tc = mix( tc, tc * vec3( 0.42, 0.44, 0.33 ), tTop * tBack );
+  // Risers: a green-black line at the foot, rain runs down from the seat edge above.
+  float tG = fract( ( vWtPos.y - tLower ) / tRise );
+  float tFoot = ( 1.0 - smoothstep( 0.0, 0.45, tG ) ) * ( 0.6 + 0.4 * tN );
+  float tRun = smoothstep( 0.46, 0.74, tN2 ) * smoothstep( 0.05, 0.9, tG );
+  tc = mix( tc, tc * vec3( 0.42, 0.47, 0.36 ), tFace * tFoot );
+  tc *= mix( 1.0, 0.58, tFace * tRun );
+  // Old water marks over everything, a metre or two across.
+  tc *= mix( 1.0, 0.74, smoothstep( 0.4, 0.75, wtNoise( vWtPos.xz * 0.45 + 2.0 ) ) );
+  diffuseColor.rgb = tc;
+`;
 
 /** World-mapped surfaces for kit materials (set by buildCampus once the textures are in). */
 let KIT_SURFACES: Partial<Record<KitMat, WorldTexOptions>> = {};
 
 const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?: number; emissive?: string; transparent?: boolean; opacity?: number }> = {
   stone: { color: '#8f8a80', roughness: 0.92 },
-  concrete: { color: '#b3ada2', roughness: 0.9 },
+  concrete: { color: '#aeaaa1', roughness: 0.9 },
+  // The water tank's old concrete (grey, a little warm) and the terraces' (cooler).
+  aged: { color: '#a29f96', roughness: 0.93 },
+  terrace: { color: '#a19e96', roughness: 0.92 },
   metal: { color: '#3c3f42', roughness: 0.5, metalness: 0.6 },
   white: { color: '#e8e6df', roughness: 0.6 },
   wood: { color: '#6a4a30', roughness: 0.8 },
@@ -2485,6 +2710,8 @@ const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?
   slate: { color: '#34332f', roughness: 0.42 },
   // Road kerbs: weathered grey concrete, darker than fresh (worn concrete texture over it, KIT_SURFACES).
   kerb: { color: '#96928a', roughness: 0.92 },
+  // The raised paved footpaths: concrete pavers (their texture's own colour, KIT_SURFACES).
+  pavers: { color: '#ffffff', roughness: 0.9 },
 };
 
 class Kit {
@@ -3005,10 +3232,11 @@ function tap(kit: Kit, x: number, y: number, z: number): void {
 }
 
 /**
- * An overhead water tank as they are built in Nepal: a reinforced-concrete Intze tank (conical bottom,
- * cylindrical wall, shallow dome) on a staging of eight columns tied by ring beams every few metres,
- * a walkway with railings round the foot of the tank, a steel ladder up one column and the supply
- * pipe down the middle. Height and tank radius as surveyed (default: the campus tank, 20 m by 4 m).
+ * An overhead water tank as they are built in Nepal, as the campus's is photographed: a reinforced-concrete
+ * Intze tank (conical bottom, cylindrical wall with two plain ledges, shallow dome) on a staging of six columns
+ * tied by ring beams every few metres, all bare concrete stained by decades of monsoon (kit 'aged'), a walkway
+ * with railings round the foot of the tank, a steel ladder up one column, the supply pipe down the middle,
+ * and a red flag on a pole at the top. Height and tank radius as surveyed (default: the campus tank, 20 m by 4 m).
  */
 function waterTower(kit: Kit, x: number, y: number, z: number, physics: PhysicsWorld, height = 20.4, radius = 4): void {
   const R = Math.max(2.5, radius);
@@ -3017,7 +3245,7 @@ function waterTower(kit: Kit, x: number, y: number, z: number, physics: PhysicsW
   const cone = 1.4;
   const stage = Math.max(6, height - dome - wall - cone);
   const rc = R * 0.7;
-  const cols = 8;
+  const cols = 6;
   const colAt = (k: number) => {
     const a = (k / cols) * Math.PI * 2;
     return { x: x + Math.cos(a) * rc, z: z + Math.sin(a) * rc, a };
@@ -3025,9 +3253,9 @@ function waterTower(kit: Kit, x: number, y: number, z: number, physics: PhysicsW
   // Footings and columns.
   for (let k = 0; k < cols; k += 1) {
     const c = colAt(k);
-    kit.box('stone', 1.0, 0.35, 1.0, c.x, y - 0.2, c.z, -c.a);
-    kit.box('concrete', 0.45, stage, 0.45, c.x, y, c.z, -c.a);
-    physics.addCylinder(c.x, y, c.z, stage / 2, 0.3);
+    kit.box('aged', 1.1, 0.4, 1.1, c.x, y - 0.25, c.z, -c.a);
+    kit.box('aged', 0.5, stage, 0.5, c.x, y, c.z, -c.a);
+    physics.addCylinder(c.x, y, c.z, stage / 2, 0.32);
   }
   // Ring beams tying the columns, every ~3.5 m, and a deeper ring girder under the tank.
   const chord = 2 * rc * Math.sin(Math.PI / cols);
@@ -3039,23 +3267,35 @@ function waterTower(kit: Kit, x: number, y: number, z: number, physics: PhysicsW
       const a = ((k + 0.5) / cols) * Math.PI * 2;
       const mx = x + Math.cos(a) * rc * Math.cos(Math.PI / cols);
       const mz = z + Math.sin(a) * rc * Math.cos(Math.PI / cols);
-      kit.box('concrete', 0.3, top ? 0.7 : 0.4, chord, mx, ly, mz, -a);
+      kit.box('aged', 0.34, top ? 0.7 : 0.4, chord, mx, ly, mz, -a);
     }
   }
   const base = y + stage;
-  // Intze tank: conical bottom out to the wall, the wall, a painted band, and a shallow dome.
-  kit.add('concrete', new THREE.CylinderGeometry(R, rc + 0.25, cone, 28), x, base + cone / 2, z);
-  kit.add('concrete', new THREE.CylinderGeometry(R, R, wall, 28), x, base + cone + wall / 2, z);
-  kit.add('blue', new THREE.CylinderGeometry(R + 0.02, R + 0.02, 0.55, 28, 1, true), x, base + cone + wall * 0.62, z);
-  kit.add('white', new THREE.CylinderGeometry(R + 0.03, R + 0.03, 0.12, 28, 1, true), x, base + cone + wall * 0.62 + 0.36, z);
+  // Intze tank: conical bottom out to the wall, the wall with a plain ledge round it and another at its top
+  // (rain runs off both and darkens the wall under them), and a shallow dome.
+  kit.add('aged', new THREE.CylinderGeometry(R, rc + 0.25, cone, 32), x, base + cone / 2, z);
+  kit.add('aged', new THREE.CylinderGeometry(R, R, wall, 32), x, base + cone + wall / 2, z);
+  kit.add('aged', new THREE.CylinderGeometry(R + 0.12, R + 0.12, 0.18, 32), x, base + cone + wall * 0.58, z);
+  kit.add('aged', new THREE.CylinderGeometry(R + 0.16, R + 0.16, 0.3, 32), x, base + cone + wall - 0.12, z);
   const capR = (R * R + dome * dome) / (2 * dome);
-  kit.add('concrete', new THREE.SphereGeometry(capR, 28, 6, 0, Math.PI * 2, 0, Math.asin(R / capR)), x, base + cone + wall + dome - capR, z);
+  const crown = base + cone + wall + dome;
+  kit.add('aged', new THREE.SphereGeometry(capR, 32, 6, 0, Math.PI * 2, 0, Math.asin(R / capR)), x, crown - capR, z);
   // Manhole and vent on the dome.
-  kit.box('concrete', 0.8, 0.35, 0.8, x + R * 0.35, base + cone + wall + dome * 0.8, z);
+  kit.box('aged', 0.8, 0.35, 0.8, x + R * 0.35, base + cone + wall + dome * 0.8, z);
   kit.cyl('metal', 0.08, 0.9, x - R * 0.3, base + cone + wall + dome * 0.75, z, 8);
+  // The red flag on its pole at the top (a pennant, streaming).
+  kit.cyl('metal', 0.035, 3.0, x, crown - 0.05, z, 6);
+  const pennant = new THREE.Shape();
+  pennant.moveTo(0, 0);
+  pennant.lineTo(1.05, 0.34);
+  pennant.lineTo(0, 0.72);
+  pennant.closePath();
+  const flag = new THREE.ExtrudeGeometry(pennant, { depth: 0.015, bevelEnabled: false });
+  flag.translate(0.04, -0.72, -0.0075);
+  kit.add('red', flag, x, crown + 2.9, z, 0.6);
   // Walkway round the foot of the tank, with railings.
   const walkR = R + 0.75;
-  kit.add('concrete', new THREE.CylinderGeometry(walkR, walkR, 0.15, 32), x, base + cone - 0.05, z);
+  kit.add('aged', new THREE.CylinderGeometry(walkR, walkR, 0.15, 32), x, base + cone - 0.05, z);
   const posts = Math.round((Math.PI * 2 * walkR) / 1.3);
   for (let k = 0; k < posts; k += 1) {
     const a = (k / posts) * Math.PI * 2;
@@ -3318,6 +3558,15 @@ function standTiers(kit: Kit, ground: CampusGround, physics: PhysicsWorld): void
     const nU = Math.max(1, Math.ceil((t.halfLen * 2) / 3));
     const du = (t.halfLen * 2) / nU;
     const dv = t.depth / t.count;
+    // The first stand (the campus has one) gets the weathered terrace look, its frame from the strip's start so
+    // the shader's joints fall between the blocks; any other keeps plain concrete.
+    const mat: KitMat = t === ground.tiers[0] ? 'terrace' : 'concrete';
+    if (mat === 'terrace') {
+      TERRACE.uTerO.value.set(t.ox - t.ux * t.halfLen, t.oz - t.uz * t.halfLen);
+      TERRACE.uTerU.value.set(t.ux, t.uz);
+      TERRACE.uTerV.value.set(t.vx, t.vz);
+      TERRACE.uTerDims.value.set(t.lower, t.rise, dv, du);
+    }
     for (let k = 0; k < t.count; k += 1) {
       const top = t.lower + (k + 1) * t.rise;
       const bottom = t.lower + k * t.rise - 0.5;
@@ -3329,7 +3578,7 @@ function standTiers(kit: Kit, ground: CampusGround, physics: PhysicsWorld): void
         if (steps.some((l) => l.pts.some((p, i) => i > 0 && segDist(x, z, l.pts[i - 1], p).d < 2.2))) continue;
         // Under the pavilion: its own walls and podium take the place of the terraces.
         if (ground.podiums.some((p) => p.t === t && pointInPoly(x, z, p.b.pts))) continue;
-        kit.add('concrete', new THREE.BoxGeometry(du + 0.01, top - bottom, dv + 0.01), x, (top + bottom) / 2, z, ry);
+        kit.add(mat, new THREE.BoxGeometry(du + 0.01, top - bottom, dv + 0.01), x, (top + bottom) / 2, z, ry);
         physics.addBox({ x, y: (top + bottom) / 2, z, hx: du / 2, hy: (top - bottom) / 2, hz: dv / 2, rotY: ry });
       }
     }
@@ -3485,152 +3734,6 @@ function intersect(a: Pt, b: Pt, c: Pt, d: Pt): Pt | null {
   return [a[0] + r[0] * t, a[1] + r[1] * t];
 }
 
-/**
- * The main gate: two pillars and an arch carrying the campus name, across the gate road where it
- * passes through the campus wall (GATE_SITE), about 22 m in from Lamachaur Marg. One pillar stands
- * against the guard room, the other on the wall's corner, where the wall along the road meets it.
- */
-function mainGate(group: THREE.Group, kit: Kit, ground: CampusGround, physics: PhysicsWorld): GateSpot {
-  const site = GATE_SITE;
-  // Pillars: pw across the road, pd along it. The guard-side one touches the guard room (and
-  // stays off the carriageway); the far one is centred on the wall corner. At most 7 m open.
-  const pw = 0.75;
-  const pd = 1.0;
-  const aG = -site.guard + pw / 2 - 0.05;
-  const aF = Math.min(site.far, aG + pw + 7);
-  const aC = (aG + aF) / 2;
-  const gx = site.x + site.ax * aC;
-  const gz = site.z + site.az * aC;
-  // Road direction ang (into campus); pillars sit either side, across it.
-  const ang = Math.atan2(site.iz, site.ix);
-  const px = -Math.sin(ang);
-  const pz = Math.cos(ang);
-  // Pillar centres from the middle, and half the clear opening between them.
-  const span = (aF - aG) / 2;
-  const open = span - pw / 2;
-  const y = ground.heightAt(gx, gz);
-  const ry = -ang;
-  const P = (u: number) => [gx + px * u, gz + pz * u] as const;
-  /** A two-tier pagoda cap (square roofs turned to the gate) with a gold pinnacle, as on Nepali gateways. */
-  const pagoda = (x: number, z: number, base: number, w: number) => {
-    kit.box('white', w + 0.3, 0.22, w + 0.3, x, base, z, ry);
-    kit.add('red', new THREE.ConeGeometry(w * 0.95, w * 0.42, 4), x, base + 0.22 + w * 0.21, z, ry + Math.PI / 4);
-    kit.box('white', w * 0.5, w * 0.3, w * 0.5, x, base + 0.22 + w * 0.36, z, ry);
-    kit.add('red', new THREE.ConeGeometry(w * 0.6, w * 0.34, 4), x, base + 0.22 + w * 0.66 + w * 0.17, z, ry + Math.PI / 4);
-    kit.cyl('gold', 0.06, w * 0.35, x, base + 0.22 + w * 0.98, z, 8);
-    kit.add('gold', new THREE.SphereGeometry(0.11, 10, 8), x, base + 0.22 + w * 0.98 + w * 0.35, z);
-  };
-  /** A plastered pillar on a stone plinth, with brick bands and a moulded cap (d along the road, w across it). */
-  const pillar = (u: number, d: number, w: number, h: number) => {
-    const [x, z] = P(u);
-    // Box local x runs along the road, local z across it.
-    kit.box('stone', d + 0.2, 0.6, w + 0.1, x, y - 0.3, z, ry);
-    kit.box('white', d, h - 0.3, w, x, y + 0.3, z, ry);
-    for (const t of [0.35, 0.72]) kit.box('brick', d + 0.04, 0.22, w + 0.04, x, y + h * t, z, ry);
-    kit.box('white', d + 0.16, 0.18, w + 0.16, x, y + h - 0.18, z, ry);
-    physics.addBox({ x, y: y + h / 2, z, hx: d / 2, hy: h / 2, hz: w / 2, rotY: ry });
-    pagoda(x, z, y + h, Math.max(d, w));
-  };
-  // Main pillars, 6.2 m.
-  for (const s of [-1, 1]) pillar(s * span, pd, pw, 6.2);
-  // Name board between them, clear of lorries (4.1 m), with a maroon backing frame. The sign keeps
-  // its texture's proportions, so a narrower gate gets a shorter board rather than squashed text.
-  const signW = open * 2 - 0.1;
-  const signH = Math.min(1.3, (signW * 230) / 1400);
-  const boardY = y + 4.75;
-  kit.box('red', 0.32, signH + 0.25, open * 2 + 0.2, gx, boardY - (signH + 0.25) / 2, gz, ry);
-  // Segmental arch over the board, springing from the pillars.
-  const arcN = 12;
-  const rise = 0.9;
-  const halfL = open + 0.1;
-  const rad = (halfL * halfL + rise * rise) / (2 * rise);
-  const yc = y + 5.55 + rise - rad;
-  let prev: [number, number] | null = null;
-  for (let k = 0; k <= arcN; k += 1) {
-    const u = -halfL + (2 * halfL * k) / arcN;
-    const ay = yc + Math.sqrt(rad * rad - u * u);
-    if (prev) {
-      const [u0, y0] = prev;
-      const len = Math.hypot(u - u0, ay - y0);
-      const [mx, mz] = P((u + u0) / 2);
-      // Local x runs across the road (the pillar axis), tilted to follow the arc.
-      kit.add('white', new THREE.BoxGeometry(len + 0.05, 0.42, 0.62), mx, (ay + y0) / 2 + 0.21, mz, Math.atan2(-pz, px), 0, Math.atan2(ay - y0, u - u0));
-      kit.add('brick', new THREE.BoxGeometry(len + 0.05, 0.12, 0.66), mx, (ay + y0) / 2 + 0.48, mz, Math.atan2(-pz, px), 0, Math.atan2(ay - y0, u - u0));
-    }
-    prev = [u, ay];
-  }
-  const tex = signTexture(
-    [
-      { text: 'त्रिभुवन विश्वविद्यालय · इन्जिनियरिङ अध्ययन संस्थान', size: 34, color: '#f2d27a', gap: 10 },
-      { text: 'INSTITUTE OF ENGINEERING', size: 46, weight: 700, color: '#ffffff', gap: 6 },
-      { text: 'PASHCHIMANCHAL CAMPUS · LAMACHAUR, POKHARA', size: 34, weight: 600, color: '#ffffff' },
-    ],
-    { w: 1400, h: 230, bg: '#7a1f1f', border: '#f2d27a' },
-  );
-  for (const side of [1, -1]) {
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(signW, signH), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }));
-    const nx = Math.cos(ang) * side;
-    const nz = Math.sin(ang) * side;
-    sign.position.set(gx + nx * 0.17, boardY, gz + nz * 0.17);
-    sign.rotation.y = Math.atan2(nx, nz);
-    group.add(sign);
-  }
-  // Into campus. The guard room stands against one pillar and the campus wall meets the other,
-  // so the gate needs no booth or wall of its own.
-  const rx = Math.cos(ang);
-  const rz = Math.sin(ang);
-
-  // Two iron leaves, hinged on the inner faces of the pillars. Each is one merged mesh in a
-  // pivot group, so swinging it is a single rotation.
-  const hinge = open;
-  const leafW = hinge - 0.04;
-  const leafH = 2.7;
-  const parts: THREE.BufferGeometry[] = [];
-  const rod = (w: number, h: number, d: number, x: number, yy: number) => parts.push(new THREE.BoxGeometry(w, h, d).translate(x, yy, 0));
-  rod(leafW, 0.1, 0.09, leafW / 2, leafH - 0.05);
-  rod(leafW, 0.1, 0.09, leafW / 2, 0.18);
-  rod(leafW, 0.07, 0.07, leafW / 2, leafH * 0.55);
-  rod(0.12, leafH, 0.1, 0.06, leafH / 2);
-  rod(0.12, leafH, 0.1, leafW - 0.06, leafH / 2);
-  for (let x = 0.3; x < leafW - 0.15; x += 0.21) rod(0.035, leafH - 0.25, 0.035, x, leafH / 2 + 0.03);
-  // Spear tips over the bars and a solid sheet along the bottom, as on Nepali steel gates.
-  for (let x = 0.3; x < leafW - 0.15; x += 0.21) parts.push(new THREE.ConeGeometry(0.05, 0.2, 4).translate(x, leafH + 0.1, 0));
-  rod(leafW - 0.1, 0.75, 0.03, leafW / 2, 0.62);
-  const leafGeo = mergeGeometries(parts)!;
-  for (const p of parts) p.dispose();
-  const iron = new THREE.MeshStandardMaterial({ color: '#25282b', metalness: 0.75, roughness: 0.42 });
-  // Rotation that points a leaf's local +x along a world direction (x, z).
-  const yaw = (x: number, z: number) => Math.atan2(-z, x);
-  const leaves: { pivot: THREE.Group; shut: number; delta: number }[] = [];
-  for (const s of [-1, 1]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(gx + px * hinge * s, y, gz + pz * hinge * s);
-    const leaf = new THREE.Mesh(leafGeo, iron);
-    leaf.castShadow = true;
-    pivot.add(leaf);
-    group.add(pivot);
-    // Shut: the leaf reaches from its hinge to the middle. Open: it swings into campus.
-    const shut = yaw(-px * s, -pz * s);
-    let delta = yaw(rx, rz) - shut;
-    delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-    leaves.push({ pivot, shut, delta });
-  }
-  let barrier: ReturnType<PhysicsWorld['addBox']> | null = null;
-  const setOpen = (open: number) => {
-    const o = Math.max(0, Math.min(1, open));
-    for (const l of leaves) l.pivot.rotation.y = l.shut + l.delta * o;
-    const closed = o < 0.2;
-    // Local x runs along the road, so the barrier's length (across the opening) is its z.
-    if (closed && !barrier) barrier = physics.addBox({ x: gx, y: y + 1.35, z: gz, hx: 0.2, hy: 1.35, hz: hinge, rotY: ry });
-    else if (!closed && barrier) {
-      physics.removeCollider(barrier);
-      barrier = null;
-    }
-  };
-  setOpen(1);
-  return { x: gx, y, z: gz, heading: Math.atan2(rx, rz), span, setOpen };
-}
-
 // ==================================================================== trees
 
 /**
@@ -3657,7 +3760,15 @@ const TRUNK_CAP: Record<PlantKind, number> = { broad: 0.24, conifer: 0.07, small
  * that the light level for the instances inside the view. `crowns` gets each tree's position and crown radius
  * (for the leaf litter under it). Returns the per-frame update.
  */
-function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, physics: PhysicsWorld, kit: Map<string, TreeModel>, crowns: { x: number; z: number; r: number }[] = []): (camera: THREE.Camera) => void {
+function plantTrees(
+  group: THREE.Group, o: WorldOptions, ground: CampusGround, physics: PhysicsWorld, kit: Map<string, TreeModel>, crowns: { x: number; z: number; r: number }[] = [],
+  /** The walk-in buildings' outlines and roof levels (world y): trees keep their limbs out of these. */
+  walls: { pts: Pt[]; top: number }[] = [],
+): (camera: THREE.Camera) => void {
+  const bounds = (pts: Pt[]) => ({
+    x0: Math.min(...pts.map((p) => p[0])), x1: Math.max(...pts.map((p) => p[0])),
+    z0: Math.min(...pts.map((p) => p[1])), z1: Math.max(...pts.map((p) => p[1])),
+  });
   const { preset } = o;
   const models: { model: TreeModel; kind: PlantKind }[] = [];
   const index = new Map<string, number>();
@@ -3879,6 +3990,65 @@ function plantTrees(group: THREE.Group, o: WorldOptions, ground: CampusGround, p
       }
     });
   };
+  // Walk-in buildings show their rooms, so nothing grows into them: no trunk inside one or against its wall, and no
+  // branch or leaf below its roof reaching more than 0.3 m through a wall (the island trees' low limbs spread 5 m
+  // and came through A block's lobby wall, G Block's ceiling). A tree that would is made smaller; one that would have
+  // to be under 60 % of its size is not planted. Over the roof, a crown may spread as it likes.
+  const walkIn = walls.map((w) => ({ ...w, box: bounds(w.pts) }));
+  /** Distance from (x, z) to the nearest walk-in wall (-1 inside one), and that building's roof level. */
+  const wallGap = (x: number, z: number, within: number): { d: number; top: number } => {
+    let best = { d: Infinity, top: -Infinity };
+    for (const w of walkIn) {
+      if (x < w.box.x0 - within || x > w.box.x1 + within || z < w.box.z0 - within || z > w.box.z1 + within) continue;
+      if (pointInPoly(x, z, w.pts)) return { d: -1, top: w.top };
+      for (let i = 0; i < w.pts.length; i += 1) {
+        const d = segDist(x, z, w.pts[i], w.pts[(i + 1) % w.pts.length]).d;
+        if (d < best.d) best = { d, top: w.top };
+      }
+    }
+    return best;
+  };
+  /** Per model: its widest reach (model units) from the trunk at or below each half metre of height (wood and leaves). */
+  const reachBelow = models.map(({ model }) => {
+    const bins: number[] = [];
+    for (const parts of model.lods.slice(0, 2)) {
+      for (const p of parts) {
+        const a = p.geometry.attributes.position;
+        for (let i = 0; i < a.count; i += 1) {
+          const b = Math.max(0, Math.floor(a.getY(i) / 0.5));
+          bins[b] = Math.max(bins[b] ?? 0, Math.hypot(a.getX(i), a.getZ(i)));
+        }
+      }
+    }
+    for (let i = 1; i < bins.length; i += 1) bins[i] = Math.max(bins[i] ?? 0, bins[i - 1] ?? 0);
+    return (h: number) => (bins.length ? bins[Math.max(0, Math.min(bins.length - 1, Math.floor(h / 0.5)))] ?? 0 : 0);
+  });
+  let felled = 0;
+  let trimmed = 0;
+  let walled = 0;
+  for (let i = trees.length - 1; i >= 0; i -= 1) {
+    const t = trees[i];
+    const reach = reachBelow[t.m];
+    const g = wallGap(t.x, t.z, models[t.m].model.crownRadius * t.s * 3 + 8);
+    if (g.d < 0.6) {
+      trees.splice(i, 1);
+      walled += 1;
+      continue;
+    }
+    const above = g.top - ground.heightAt(t.x, t.z);
+    let s = t.s;
+    for (let k = 0; k < 4 && reach(above / s) * s > g.d + 0.3; k += 1) s *= (g.d + 0.3) / (reach(above / s) * s);
+    if (s >= t.s) continue;
+    if (s < t.s * 0.6) {
+      trees.splice(i, 1);
+      felled += 1;
+    } else {
+      t.s = s;
+      trimmed += 1;
+    }
+  }
+  for (let i = shrubs.length - 1; i >= 0; i -= 1) if (wallGap(shrubs[i].x, shrubs[i].z, 2).d < 0.4) shrubs.splice(i, 1);
+  if (walled + felled + trimmed) console.info(`Campus Quest: trees by walk-in buildings: ${walled} trunks in or against a wall and ${felled} too big for the gap not planted, ${trimmed} smaller (of ${trees.length + walled + felled})`);
   place(trees, true);
   place(shrubs, false);
   for (const t of trees) crowns.push({ x: t.x, z: t.z, r: models[t.m].model.crownRadius * t.s });
@@ -4206,7 +4376,8 @@ function kerbs(kit: Kit, ground: CampusGround): void {
     if (/^(primary|secondary|tertiary|residential|unclassified|living_street)$/.test(l.kind) || (l.kind === 'service' && paved)) return { mat: 'kerb', half: l.w / 2, w: 0.16, h: 0.15 };
     // The paved footpaths (the pavements along the roads, and the approaches the game adds, like the temple's) keep
     // a low stone edge, flat on the ground; the earth paths between the buildings have no edging.
-    if (/^(footway|pedestrian|path|cycleway)$/.test(l.kind)) return DATA.lines.includes(l) && !isPavement(l) ? null : { mat: 'stone', half: Math.max(1.8, l.w) / 2, w: 0.1, h: 0.045 };
+    // (A raised paved footpath has its own built edges: footpathSlabs.)
+    if (/^(footway|pedestrian|path|cycleway)$/.test(l.kind)) return slabbed(l) || (DATA.lines.includes(l) && !isPavement(l)) ? null : { mat: 'stone', half: Math.max(1.8, l.w) / 2, w: 0.1, h: 0.045 };
     return null;
   };
   const soft = (c: number) => c === CLS.grass || c === CLS.soil;
@@ -4297,6 +4468,215 @@ function kerbs(kit: Kit, ground: CampusGround): void {
   }
 }
 
+// ==================================================================== raised footpaths
+
+/** Height of a paved footpath's top over the ground beside it (m): a pavement, a step up from the road. */
+const SLAB_H = 0.12;
+const PAVED = /^(paved|asphalt|concrete|concrete:plates|paving_stones|sett|bricks)$/;
+
+/** A mapped footpath built as a raised paved slab (footpathSlabs): paved, or a pavement along a road. */
+function slabbed(l: LineData): boolean {
+  if (l.area || l.tunnel || l.pts.length < 2 || !/^(footway|pedestrian|path|cycleway)$/.test(l.kind)) return false;
+  if (l.surface === 'dirt' || l.surface === 'unpaved' || l.surface === 'gravel' || l.surface === 'ground' || l.surface === 'mud') return false;
+  return PAVED.test(l.surface ?? '') || isPavement(l);
+}
+
+/**
+ * The paved footpaths as built pavements, not paint on the ground: a slab SLAB_H high along each one, its top
+ * following the ground, edges chamfered and its sides dropping below the ground, in concrete pavers. A slab stops
+ * short of the roads it crosses (a kerb step down to the road), of buildings, of plazas, car parks and courts
+ * (paved already) and of steps. Each straight stretch (at most 2.5 m, tilted with the slope) is a walkway box
+ * (GROUP.WALKWAY): the player steps up onto it and people walk on it (people.ts walkSurface), while vehicles don't
+ * see it, so Kalki crosses a pavement smoothly instead of jolting over every edge.
+ */
+function footpathSlabs(kit: Kit, ground: CampusGround, physics: PhysicsWorld): void {
+  const roads = DATA.lines.filter((r) => !r.area && !r.tunnel && r.pts.length >= 2 && /^(primary|secondary|tertiary|residential|unclassified|living_street|service|track)$/.test(r.kind));
+  const steps = DATA.lines.filter((l) => l.kind === 'steps' && l.pts.length >= 2);
+  const hard = DATA.areas.filter((a) => a.kind === 'plaza' || a.kind === 'parking' || a.kind === 'pitch');
+  const near = (x: number, z: number, lines: LineData[], pad: number) => lines.some((r) => {
+    for (let j = 0; j + 1 < r.pts.length; j += 1) if (segDist(x, z, r.pts[j], r.pts[j + 1]).d < r.w / 2 + pad) return true;
+    return false;
+  });
+  /** The nearest road to (x, z): how far outside its carriageway (negative: on it), the nearest point of its centreline, its direction. */
+  const nearestRoad = (x: number, z: number) => {
+    let best = { gap: Infinity, cx: 0, cz: 0, half: 0, dx: 1, dz: 0 };
+    for (const r of roads) {
+      for (let j = 0; j + 1 < r.pts.length; j += 1) {
+        const a = r.pts[j], b = r.pts[j + 1];
+        const q = segDist(x, z, a, b);
+        if (q.d - r.w / 2 >= best.gap) continue;
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const t = Math.max(0, Math.min(1, ((x - a[0]) * (b[0] - a[0]) + (z - a[1]) * (b[1] - a[1])) / (l * l)));
+        best = { gap: q.d - r.w / 2, cx: a[0] + (b[0] - a[0]) * t, cz: a[1] + (b[1] - a[1]) * t, half: r.w / 2, dx: (b[0] - a[0]) / l, dz: (b[1] - a[1]) / l };
+      }
+    }
+    return best;
+  };
+  const offRoad = (x: number, z: number) => nearestRoad(x, z).gap;
+  /**
+   * The slab's half width at a sample, or 0 where none goes: off the map's square, on a road (the path crosses it
+   * there), in a building, on a plaza, car park or court, or at steps. Beside a road (a pavement) it narrows so
+   * its edge stays 15 cm off the carriageway.
+   */
+  const widthAt = (x: number, z: number, half: number) => {
+    if (Math.max(Math.abs(x), Math.abs(z)) > WORLD_HALF - 3 || buildingContaining(x, z) || hard.some((a) => pointInPoly(x, z, a.pts)) || near(x, z, steps, half + 0.4)) return 0;
+    const w = Math.min(half, offRoad(x, z) - 0.15);
+    return w < 0.6 ? 0 : w;
+  };
+  const tri: number[] = [];
+  const v = new THREE.Vector3();
+  /** A triangle wound to face away from `mid`. */
+  const face = (a: number[], b: number[], c: number[], mid: number[]) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    v.set(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    const ox = (a[0] + b[0] + c[0]) / 3 - mid[0], oy = (a[1] + b[1] + c[1]) / 3 - mid[1], oz = (a[2] + b[2] + c[2]) / 3 - mid[2];
+    if (v.x * ox + v.y * oy + v.z * oz >= 0) tri.push(...a, ...b, ...c);
+    else tri.push(...a, ...c, ...b);
+  };
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  let boxes = 0;
+  /** One run of centre samples [x, z, tangent x, tangent z, half width]: swept, capped, and given its colliders. */
+  const build = (run: [number, number, number, number, number][]) => {
+    // A stub between a road and a plaza would be a stray block: a slab is at least 5 m long.
+    let runLen = 0;
+    for (let k = 1; k < run.length; k += 1) runLen += Math.hypot(run[k][0] - run[k - 1][0], run[k][1] - run[k - 1][1]);
+    if (run.length < 2 || runLen < 5) return;
+    metres += runLen;
+    const c = 0.025;
+    const prof = (half: number): [number, number][] => [[-half, -0.08], [-half, SLAB_H - c], [-half + c, SLAB_H], [half - c, SLAB_H], [half, SLAB_H - c], [half, -0.08]];
+    const P = 6;
+    const rings = run.map(([x, z, tx, tz, half]) => prof(half).map(([u, h]) => {
+      const px = x - tz * u, pz = z + tx * u;
+      return [px, ground.heightAt(px, pz) + h, pz];
+    }));
+    const mid = (k: number) => [run[k][0], ground.heightAt(run[k][0], run[k][1]) + SLAB_H * 0.4, run[k][1]];
+    for (let k = 0; k + 1 < rings.length; k += 1) {
+      const m = mid(k);
+      for (let j = 0; j + 1 < P; j += 1) {
+        face(rings[k][j], rings[k + 1][j], rings[k + 1][j + 1], m);
+        face(rings[k][j], rings[k + 1][j + 1], rings[k][j + 1], m);
+      }
+    }
+    for (const [k, next] of [[0, 1], [rings.length - 1, rings.length - 2]]) {
+      const inward = mid(next);
+      const r = rings[k];
+      for (let j = 1; j + 1 < r.length; j += 1) face(r[0], r[j], r[j + 1], inward);
+    }
+    // Colliders: straight stretches of at most 2.5 m between samples (the ground under a longer one bows away from
+    // its flat top), as wide as the narrowest sample in them.
+    let a = 0;
+    while (a < run.length - 1) {
+      let b = a + 1;
+      while (b < run.length - 1 && Math.hypot(run[b + 1][0] - run[a][0], run[b + 1][1] - run[a][1]) <= 2.5
+        && Math.abs(run[b + 1][2] * run[a][2] + run[b + 1][3] * run[a][3]) > 0.995) b += 1;
+      let half = Infinity;
+      for (let k = a; k <= b; k += 1) half = Math.min(half, run[k][4]);
+      const [ax, az] = run[a];
+      const [bx, bz] = run[b];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len > 0.05) {
+        const ya = ground.heightAt(ax, az), yb = ground.heightAt(bx, bz);
+        const hy = (SLAB_H + 0.3) / 2;
+        e.set(-Math.atan2(yb - ya, len), Math.atan2(bx - ax, bz - az), 0, 'YXZ');
+        q.setFromEuler(e);
+        // A walkway, not static scenery: people stand on it, Kalki's wheels roll over the ground beneath.
+        physics.addBox({ x: (ax + bx) / 2, y: (ya + yb) / 2 + SLAB_H - hy, z: (az + bz) / 2, hx: half, hy, hz: len / 2 + 0.03, quat: { x: q.x, y: q.y, z: q.z, w: q.w } }, 0.7, GROUP.WALKWAY);
+        boxes += 1;
+      }
+      a = b;
+    }
+  };
+  let metres = 0;
+  for (const l of [...DATA.lines, ...approaches()]) {
+    if (!slabbed(l)) continue;
+    const half = Math.max(1.6, l.w) / 2;
+    let run: [number, number, number, number, number][] = [];
+    /** Which side of the road a run that hugs one is on (+1 / -1; 0: not beside a road). */
+    let runSide = 0;
+    const flush = () => {
+      build(run);
+      run = [];
+      runSide = 0;
+    };
+    for (let i = 0; i + 1 < l.pts.length; i += 1) {
+      const [ax, az] = l.pts[i];
+      const [bx, bz] = l.pts[i + 1];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 0.2) continue;
+      const tx = (bx - ax) / len, tz = (bz - az) / len;
+      const k = Math.max(1, Math.ceil(len / 0.8));
+      for (let s = 0; s <= k; s += 1) {
+        // A bend's corner sample belongs to the next segment (its tangent), except at the path's end.
+        if (s === k && i + 2 < l.pts.length) continue;
+        let x = ax + tx * (len * s) / k, z = az + tz * (len * s) / k;
+        // A footway the map draws over a road's edge (common along the service roads) is a pavement beside it:
+        // moved out to the carriageway's edge on the side it was drawn, so it isn't paint on the road.
+        const r = nearestRoad(x, z);
+        if (r.gap < half + 0.15) {
+          // Crossing the road (not running along it): the slab stops at the carriageway, a kerb step down.
+          if (Math.abs(tx * r.dx + tz * r.dz) < 0.85) {
+            if (r.gap < 0.15) flush();
+            else {
+              const w = widthAt(x, z, half);
+              if (!w) flush();
+              else run.push([x, z, tx, tz, w]);
+            }
+            continue;
+          }
+          const ox = x - r.cx, oz = z - r.cz;
+          const ol = Math.hypot(ox, oz);
+          const side = Math.sign(r.dx * oz - r.dz * ox);
+          if (ol < 0.05 || !side || (runSide && side !== runSide)) {
+            flush();
+            continue;
+          }
+          runSide = side;
+          x = r.cx + (ox / ol) * (r.half + 0.15 + half);
+          z = r.cz + (oz / ol) * (r.half + 0.15 + half);
+        }
+        const w = widthAt(x, z, half);
+        if (!w) flush();
+        else run.push([x, z, tx, tz, w]);
+      }
+    }
+    flush();
+  }
+  // A forecourt's rim (buildingOverrides.ts): a low worn-concrete edge, 6 cm proud, where its paving meets the
+  // bank; none along the building's own walls.
+  const rim: number[] = [];
+  for (const a of DATA.areas) {
+    if (!a.forecourtOf) continue;
+    const pts = a.pts;
+    for (let i = 0; i < pts.length; i += 1) {
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[(i + 1) % pts.length];
+      const len = Math.hypot(bx - ax, bz - az);
+      const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+      if (len < 0.3 || buildingContaining(mx + (bz - az) / len * 0.6, mz - (bx - ax) / len * 0.6) || buildingContaining(mx - (bz - az) / len * 0.6, mz + (bx - ax) / len * 0.6)) continue;
+      const k = Math.max(1, Math.ceil(len / 1.5));
+      for (let s = 0; s < k; s += 1) {
+        const t0 = s / k, t1 = (s + 1) / k;
+        const x0 = ax + (bx - ax) * t0, z0 = az + (bz - az) * t0, x1 = ax + (bx - ax) * t1, z1 = az + (bz - az) * t1;
+        const y = Math.min(ground.heightAt(x0, z0), ground.heightAt(x1, z1));
+        rim.push(x0, z0, x1, z1, y);
+      }
+    }
+  }
+  for (let i = 0; i < rim.length; i += 5) {
+    const [x0, z0, x1, z1, y] = rim.slice(i, i + 5);
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    kit.box('kerb', len + 0.02, 0.16, 0.14, (x0 + x1) / 2, y - 0.1, (z0 + z1) / 2, Math.atan2(z1 - z0, x0 - x1) + Math.PI);
+  }
+  if (!tri.length) return;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
+  g.computeVertexNormals();
+  kit.add('pavers', g, 0, 0, 0);
+  console.info(`[campus] raised footpaths: ${metres.toFixed(0)} m, ${boxes} colliders`);
+}
+
 // ==================================================================== Poly Haven props outdoors
 
 /** Manhole covers in the campus roads, every 45 m or so (the props, and the road's decals keep off them). */
@@ -4320,6 +4700,41 @@ function manholeSpots(): { x: number; z: number; ry: number }[] {
   return out;
 }
 
+let SPECIALS: THREE.MeshStandardMaterial | null = null;
+/** The cafeteria A-frame's chalk (on a transparent ground, over the model's own blackboard): today's specials. */
+function chalkSpecials(): THREE.MeshStandardMaterial {
+  if (SPECIALS) return SPECIALS;
+  const W = 256;
+  const H = 373;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const x = c.getContext('2d')!;
+  const font = (size: number) => `600 ${size}px "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", cursive`;
+  const line = (s: string, y: number, size: number, color = 'rgba(245,243,232,0.93)') => {
+    x.font = font(size);
+    x.fillStyle = color;
+    x.textAlign = 'center';
+    x.fillText(s, W / 2, y);
+  };
+  line('TODAY', 46, 34, 'rgba(250,214,120,0.95)');
+  x.strokeStyle = 'rgba(245,243,232,0.7)';
+  x.lineWidth = 2;
+  x.beginPath();
+  x.moveTo(60, 58);
+  x.lineTo(W - 60, 58);
+  x.stroke();
+  [['Momo', '100'], ['Chiya', '20'], ['Samosa', '25'], ['Chowmein', '90'], ['Sel roti', '30']].forEach(([name, price], i) => {
+    line(name, 104 + i * 54, 26);
+    line(`Rs ${price}`, 128 + i * 54, 19, 'rgba(236,233,220,0.8)');
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  SPECIALS = new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2 });
+  return SPECIALS;
+}
+
 /**
  * Props around campus: flood lights round the sports ground and courts, security cameras high on the
  * corners of the bigger walk-in blocks (MITRA's eyes), clay planters beside some doorways, manhole
@@ -4332,8 +4747,16 @@ function campusProps(o: {
   physics: PhysicsWorld;
   footprints: { b: BuildingData; floor: number; top: number }[];
   walkIn: Map<BuildingData, Entrance>;
+  /** Built shapes (the cafeteria's shelter). */
+  kit: Kit;
+  /** Rooms' own street doors (the cafeteria's), with their signs. */
+  ownDoors: Entrance[];
+  /** Where meshes of their own go (the shelter's roof sheet). */
+  group: THREE.Group;
+  /** Corrugated iron (UVs in metres): painted for a roof's top, bare for its underside. */
+  tin: { top: THREE.Material; under: THREE.Material };
 }): void {
-  const { put, ground, physics } = o;
+  const { put, ground, physics, kit } = o;
   const onCampus = (x: number, z: number) => pointInPoly(x, z, DATA.boundary);
   /** A clear spot near (x, z) off roads, paths and doorways, or null. */
   const clear = (x: number, z: number, r: number): Pt | null => {
@@ -4415,7 +4838,10 @@ function campusProps(o: {
       }
       wall = { d: sd.d, px: sd.px, pz: sd.pz, nx, nz };
     }
-    const { px, pz, nx: ox, nz: oz } = wall;
+    // Laid out round the cafeteria's own door (its tables either side of the way in, under the shelter) when it has
+    // one; otherwise outside the wall nearest its mapped point.
+    const door = o.ownDoors.find((d) => /cafeteria|canteen/i.test(d.label ?? ''));
+    const { px, pz, nx: ox, nz: oz } = door ? { px: door.doorX, pz: door.doorZ, nx: Math.sin(door.facing), nz: Math.cos(door.facing) } : wall;
     const lx = -oz, lz = ox;
     const facing = Math.atan2(ox, oz);
     for (const lat of [-3.4, 3.4]) {
@@ -4431,7 +4857,77 @@ function campusProps(o: {
       }
     }
     const m = clear(px + ox * 1.3 - lx * 5.2, pz + oz * 1.3 - lz * 5.2, 0.6);
-    if (m && put('standing_chalkboard_01', m[0], m[1], facing)) physics.addBox({ x: m[0], y: ground.heightAt(m[0], m[1]) + 0.75, z: m[1], hx: 0.46, hy: 0.75, hz: 0.35, rotY: facing });
+    if (m && put('standing_chalkboard_01', m[0], m[1], facing)) {
+      physics.addBox({ x: m[0], y: ground.heightAt(m[0], m[1]) + 0.75, z: m[1], hx: 0.46, hy: 0.75, hz: 0.35, rotY: facing });
+      // Today's specials chalked on both faces of the A-frame. Its boards (in the model: 0.77 m wide, from 0.32 to
+      // 1.44 m up, 0.30 m out at the foot and 0.03 m at the top) lean 13.6° back from upright.
+      const board = new THREE.Group();
+      board.position.set(m[0], ground.heightAt(m[0], m[1]), m[1]);
+      board.rotation.y = facing;
+      for (const side of [0, Math.PI]) {
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 1.02), chalkSpecials());
+        face.position.set(0.0135, 0.879, 0.169);
+        face.rotation.x = -0.237;
+        const turn = new THREE.Group();
+        turn.rotation.y = side;
+        turn.add(face);
+        board.add(turn);
+      }
+      board.name = 'cafeteria-specials';
+      o.group.add(board);
+    }
+    // The seating's shelter, as campus canteens have: a blue-painted corrugated iron roof on four steel posts over the
+    // tables, falling gently away from the building (rain runs off the front), the way to the cafeteria's door left
+    // clear between them. Skipped where a post would stand on a path, a road or in a building.
+    const LAT = 5.4;
+    const OUT0 = 2.6;
+    const OUT1 = 8.6;
+    const corners: Pt[] = [];
+    for (const out of [OUT0, OUT1]) for (const lat of [-LAT, LAT]) corners.push([px + ox * out + lx * lat, pz + oz * out + lz * lat]);
+    if (corners.every(([x, z]) => {
+      const s = clear(x, z, 0.3);
+      return !!s && Math.hypot(s[0] - x, s[1] - z) < 0.05;
+    })) {
+      const mid = (OUT0 + OUT1) / 2;
+      const y0 = ground.heightAt(px + ox * mid, pz + oz * mid);
+      // High enough to clear the door's signboard (it hangs from the floor, 2.52 to 3.38 m up, and the floor stands
+      // above the ground out here): lower, the roof's back edge cut across the sign from everywhere out front.
+      const floorY = (door && o.footprints.find((f) => f.b === door.building)?.floor) ?? y0;
+      const back = Math.max(y0 + 2.95, floorY + 3.38 + 0.32);
+      const front = back - 0.4;
+      corners.forEach(([x, z], k) => {
+        const gy = ground.heightAt(x, z);
+        const top = (k < 2 ? back : front) - 0.06;
+        kit.cyl('metal', 0.05, top - gy, x, gy, z, 8);
+        physics.addCylinder(x, gy, z, (top - gy) / 2, 0.07);
+      });
+      const span = LAT * 2 + 0.3;
+      // Beams along the back and the front, then the sheet resting on them.
+      for (const [out, h] of [[OUT0, back], [OUT1, front]] as const) {
+        kit.add('metal', new THREE.BoxGeometry(span, 0.1, 0.08), px + ox * out, h - 0.11, pz + oz * out, facing);
+      }
+      const depth = OUT1 - OUT0 + 0.8;
+      const tilt = Math.atan2(back - front, OUT1 - OUT0);
+      // The sheet: Poly Haven's corrugated iron with its UVs in metres, the ridges running down the slope; painted blue
+      // on top, bare galvanised steel underneath (what you see sitting at the tables).
+      const sheetW = span + 0.4;
+      const sheetD = depth / Math.cos(tilt);
+      for (const [mat, down] of [[o.tin.top, false], [o.tin.under, true]] as const) {
+        const g = new THREE.PlaneGeometry(sheetW, sheetD);
+        const uv = g.attributes.uv as THREE.BufferAttribute;
+        for (let i = 0; i < uv.count; i += 1) uv.setXY(i, uv.getX(i) * sheetW, uv.getY(i) * sheetD);
+        g.rotateX(down ? Math.PI / 2 : -Math.PI / 2);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(px + ox * mid, (back + front) / 2 - (down ? 0.035 : 0.02), pz + oz * mid);
+        m.rotation.set(tilt, facing, 0, 'YXZ');
+        m.castShadow = !down;
+        m.receiveShadow = true;
+        m.name = 'cafeteria-shelter';
+        o.group.add(m);
+      }
+      // The gutter along the low edge.
+      kit.add('metal', new THREE.BoxGeometry(span + 0.4, 0.08, 0.1), px + ox * (OUT1 + 0.4), front - 0.1, pz + oz * (OUT1 + 0.4), facing);
+    }
   }
   // Tyres along the wall by the automobile workshop's door; cement bags stacked by a store's.
   const beside = (re: RegExp, draw: (x: number, z: number, along: [number, number], facing: number) => void) => {

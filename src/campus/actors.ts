@@ -3,6 +3,8 @@
 
 import * as THREE from 'three';
 import { placeModel } from '../render/models.ts';
+import { propObject, propSize } from './propModels.ts';
+import { droneDef, type DroneLook } from './droneModels.ts';
 import type { ItemModel } from './story.ts';
 
 /** Gold light column with a floating marker over the current objective. */
@@ -110,11 +112,26 @@ export async function itemModel(kind: ItemModel): Promise<THREE.Group> {
     rx.position.y = 1.58;
     g.add(rx);
   } else if (kind === 'sandbag') {
-    const bag = std('#b49a6a', { roughness: 1 });
-    for (let i = 0; i < 5; i += 1) {
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 6).scale(1.3, 0.45, 0.8), bag);
-      b.position.set((i % 3) * 0.55 - 0.55 + (i > 2 ? 0.28 : 0), 0.14 + (i > 2 ? 0.26 : 0), 0);
-      g.add(b);
+    // Real sacks (propModels.ts `sandbag`, the Poly Haven cement bag as a woven sandbag): three side by side, two
+    // across the gaps on top, each a little askew. The old blobs only if the model did not load.
+    const one = propObject('sandbag');
+    if (one) {
+      const sz = propSize('sandbag');
+      const step = sz.x + 0.03;
+      const spots: [number, number, number][] = [[-step, 0, 0.05], [0, 0, -0.04], [step, 0, 0.08], [-step / 2, sz.y * 0.82, -0.07], [step / 2, sz.y * 0.82, 0.05]];
+      spots.forEach(([x, y, turn], i) => {
+        const b = i === 0 ? one : one.clone(true);
+        b.position.set(x, y, (i % 2 ? 0.04 : -0.03));
+        b.rotation.y = turn;
+        g.add(b);
+      });
+    } else {
+      const bag = std('#b49a6a', { roughness: 1 });
+      for (let i = 0; i < 5; i += 1) {
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 6).scale(1.3, 0.45, 0.8), bag);
+        b.position.set((i % 3) * 0.55 - 0.55 + (i > 2 ? 0.28 : 0), 0.14 + (i > 2 ? 0.26 : 0), 0);
+        g.add(b);
+      }
     }
   } else {
     g.add(stand);
@@ -134,10 +151,51 @@ export async function itemModel(kind: ItemModel): Promise<THREE.Group> {
       tag.position.set(0.08, top + 0.03, 0.12);
       g.add(bagM, tag);
     } else if (kind === 'module') {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshStandardMaterial({ color: '#0b2a33', emissive: '#2ad4ff', emissiveIntensity: 1.2, roughness: 0.3, metalness: 0.5 }));
-      m.position.y = top + 0.2;
-      m.name = 'spin';
-      g.add(m);
+      // One of MITRA's core modules: a real board (Poly Haven's circuit board, propModels.ts), tilted up to show
+      // its face, turning slowly. The glowing cube only if the model did not load.
+      const board = propObject('circuit_board');
+      if (board) {
+        // Powered: its own print glows faintly, so it reads in a dark room (its own materials, not the rooms' boards).
+        board.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          const mat = (m.material as THREE.MeshStandardMaterial).clone();
+          mat.emissive = new THREE.Color('#9fe8ff');
+          mat.emissiveMap = mat.map;
+          mat.emissiveIntensity = 0.45;
+          m.material = mat;
+        });
+        board.rotation.x = 0.45;
+        const turn = new THREE.Group();
+        turn.add(board);
+        turn.position.y = top + 0.16;
+        turn.name = 'spin';
+        g.add(turn);
+      } else {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshStandardMaterial({ color: '#0b2a33', emissive: '#2ad4ff', emissiveIntensity: 1.2, roughness: 0.3, metalness: 0.5 }));
+        m.position.y = top + 0.2;
+        m.name = 'spin';
+        g.add(m);
+      }
+    } else if (kind === 'fuse') {
+      // A spare HRC fuse (Poly Haven has none): a white ceramic barrel with brass end caps and blade contacts, the
+      // kind a backup bus takes, lying on its side on the stand.
+      const ceramic = std('#eeeae2', { roughness: 0.55 });
+      const brass = std('#c9a24a', { roughness: 0.35, metalness: 0.85 });
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.11, 16).rotateZ(Math.PI / 2), ceramic);
+      body.position.y = top + 0.04;
+      g.add(body);
+      for (const s of [-1, 1]) {
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.02, 16).rotateZ(Math.PI / 2), brass);
+        cap.position.set(s * 0.065, top + 0.04, 0);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.006, 0.022), brass);
+        blade.position.set(s * 0.092, top + 0.04, 0);
+        g.add(cap, blade);
+      }
+      // The rating band printed on the ceramic.
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.0355, 0.0355, 0.03, 16, 1, true).rotateZ(Math.PI / 2), std('#c0392b', { roughness: 0.6 }));
+      band.position.y = top + 0.04;
+      g.add(band);
     } else if (model) {
       model.position.y = top;
       g.add(model);
@@ -238,28 +296,50 @@ export class Drone {
   divePos: THREE.Vector3 | null = null;
 
   private searchlight: boolean;
+  /** Where its eye is (model space): a cutscene's glow goes there (props.ts DroneEyes). */
+  readonly eyeAt = new THREE.Vector3(0, -0.1, 0.25);
 
-  constructor(radius = 3.4, searchlight = true) {
+  /**
+   * `look`: which real quadcopter (droneModels.ts): the white camera drone for a searchlight patrol, the black racing
+   * quad for the courier (no searchlight). The simple box body if the models did not load.
+   */
+  constructor(radius = 3.4, searchlight = true, look: DroneLook = searchlight ? 'patrol' : 'courier') {
     this.radius = radius;
     this.searchlight = searchlight;
-    const shell = std('#e8eaee', { metalness: 0.3, roughness: 0.35 });
-    const dark = std('#24272c', { metalness: 0.5, roughness: 0.4 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.18, 0.6), shell);
-    this.obj.add(body);
-    for (let i = 0; i < 4; i += 1) {
-      const a = Math.PI / 4 + (i * Math.PI) / 2;
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.07), dark);
-      arm.position.set(Math.cos(a) * 0.36, 0, Math.sin(a) * 0.36);
-      arm.rotation.y = -a;
-      const rotor = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.01, 0.05), dark);
-      rotor.position.set(Math.cos(a) * 0.62, 0.09, Math.sin(a) * 0.62);
-      this.obj.add(arm, rotor);
-      this.rotors.push(rotor);
-    }
     this.eye = new THREE.MeshStandardMaterial({ color: '#300', emissive: '#ff2a3a', emissiveIntensity: 2 });
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), this.eye);
-    eye.position.set(0, -0.1, 0.25);
-    this.obj.add(eye);
+    const def = droneDef(look);
+    if (def) {
+      for (const p of def.body) this.obj.add(new THREE.Mesh(p.geometry, p.material));
+      for (const r of def.rotors) {
+        const m = new THREE.Mesh(r.geometry, r.material);
+        m.position.copy(r.at);
+        this.obj.add(m);
+        this.rotors.push(m);
+      }
+      // MITRA's eye: a small red lamp by the camera under the nose.
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), this.eye);
+      eye.position.copy(def.eye);
+      this.eyeAt.copy(def.eye);
+      this.obj.add(eye);
+    } else {
+      const shell = std('#e8eaee', { metalness: 0.3, roughness: 0.35 });
+      const dark = std('#24272c', { metalness: 0.5, roughness: 0.4 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.18, 0.6), shell);
+      this.obj.add(body);
+      for (let i = 0; i < 4; i += 1) {
+        const a = Math.PI / 4 + (i * Math.PI) / 2;
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.07), dark);
+        arm.position.set(Math.cos(a) * 0.36, 0, Math.sin(a) * 0.36);
+        arm.rotation.y = -a;
+        const rotor = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.01, 0.05), dark);
+        rotor.position.set(Math.cos(a) * 0.62, 0.09, Math.sin(a) * 0.62);
+        this.obj.add(arm, rotor);
+        this.rotors.push(rotor);
+      }
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), this.eye);
+      eye.position.set(0, -0.1, 0.25);
+      this.obj.add(eye);
+    }
     this.coneMat = new THREE.MeshBasicMaterial({ color: '#cfe8ff', transparent: true, opacity: 0.1, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
     this.cone = new THREE.Mesh(new THREE.ConeGeometry(radius, 1, 24, 1, true).translate(0, -0.5, 0), this.coneMat);
     this.cone.visible = searchlight;

@@ -23,17 +23,22 @@ export const RING_TO_GATE: Pt[] = [[229, -56], [229, -73], [228, -92], [165, -16
 export const RING_TO_INSIDE_GATE: Pt[] = [...RING_TO_GATE.slice(0, -4), [149.3, -237.1]];
 /** Mission 10: Mama, out of the guard room, just inside the gate on its side. */
 export const BY_GUARD_ROOM: Pt = [152.7, -242.1];
-/** The time-trial sprint: the east ring road north, then west to the hostels. */
+/** The time-trial sprint: the east ring road north, then west to the hostels (story 3's mission 8 chase runs it all). */
 export const TRIAL_ROUTE: Pt[] = [[229, -73], ...RING_EAST, ...RING_NORTH];
+/**
+ * The Kalki Time Trial's course: TRIAL_ROUTE as far as the hostel gate, where the road passes the Hostel Guard
+ * Room (at -24, 121), instead of on in among the hostel blocks.
+ */
+export const TRIAL_COURSE: Pt[] = [[229, -73], ...RING_EAST, ...RING_NORTH.slice(0, -1), [-20.2, 124]];
 /** Where Kalki waits when the story starts (the asphalt ring road by the workshops). */
 export const KART_HOME = { x: 229, z: -45, heading: 0 };
 
 
-/** Time-trial medals (seconds). */
+/** Time-trial medals (seconds), for TRIAL_COURSE (about 440 m; the longer course to the hostels was 52 / 62 / 78). */
 export const TRIAL_MEDALS = [
-  { name: 'Gold', time: 52, coins: 200 },
-  { name: 'Silver', time: 62, coins: 110 },
-  { name: 'Bronze', time: 78, coins: 60 },
+  { name: 'Gold', time: 49, coins: 200 },
+  { name: 'Silver', time: 58, coins: 110 },
+  { name: 'Bronze', time: 73, coins: 60 },
 ];
 
 /**

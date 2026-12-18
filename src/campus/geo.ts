@@ -2,7 +2,7 @@
 // amount of 2D geometry the world builder needs. Coordinates: +x east, +z south, metres.
 
 import raw from './campusData.json';
-import { BUILDING_OVERRIDES, BUILDING_REPLACEMENTS } from './buildingOverrides.ts';
+import { BUILDING_OVERRIDES, BUILDING_REPLACEMENTS, BUILDINGS_AT } from './buildingOverrides.ts';
 
 export type Pt = [number, number];
 
@@ -54,6 +54,8 @@ export interface AreaData {
   sport?: string;
   name?: string;
   surface?: string;
+  /** A building's forecourt (buildingOverrides.ts): levelled at that building's floor, not the ground's mean. */
+  forecourtOf?: string;
 }
 
 export interface LineData {
@@ -103,6 +105,18 @@ DATA.buildings = clearRoads(dedupeBuildings(DATA.buildings)).filter(
   (b) => !(Math.abs(polyArea(b.pts)) < 150 && DATA.points.some((p) => p.kind === 'watertower' && pointInPoly(p.x, p.z, b.pts))),
 );
 for (const b of DATA.buildings) {
+  // An unnamed footprint known by where it stands (buildingOverrides.ts BUILDINGS_AT): its ref and corrections.
+  if (!b.name && !b.ref) {
+    const [cx, cz] = centroid(b.pts);
+    const at = BUILDINGS_AT.find((e) => Math.hypot(e.at[0] - cx, e.at[1] - cz) < 1.5);
+    if (at) {
+      b.ref = at.ref;
+      if (at.o?.levels !== undefined) b.levels = at.o.levels;
+      if (at.o?.height !== undefined) b.height = at.o.height;
+      if (at.o?.enterable !== undefined) b.enterable = at.o.enterable;
+      if (at.o?.use) b.use = at.o.use;
+    }
+  }
   const o = b.name ? BUILDING_OVERRIDES[b.name] : undefined;
   if (!o) continue;
   if (o.levels !== undefined) b.levels = o.levels;
@@ -110,6 +124,7 @@ for (const b of DATA.buildings) {
   if (o.enterable !== undefined) b.enterable = o.enterable;
   if (o.use) b.use = o.use;
   if (o.door) b.door = o.door;
+  if (o.forecourt) DATA.areas.push({ kind: 'plaza', pts: o.forecourt.map(([x, z]) => [x, z] as Pt), name: `${b.name} forecourt`, surface: 'paving_stones', forecourtOf: b.name });
 }
 // The "Table Tennis" building is the table itself (its footprint is 1.3 x 2.6 m): an outdoor table.
 for (const b of DATA.buildings) if (/^table tennis$/i.test(b.name ?? '') && Math.abs(polyArea(b.pts)) < 12) b.standIn = 'table-tennis';
@@ -244,6 +259,9 @@ function dedupeBuildings(list: BuildingData[]): BuildingData[] {
 export const WORLD_HALF = 420;
 /** Where the campus road meets Lamachaur Marg, outside the main gate on the north side. */
 export const GATE: Pt = [172.6, -257.3];
+/** The campus road that starts at GATE and runs in through the main gate (yellow edge lines, no centre line). */
+export const GATE_ROAD: LineData | null = DATA.lines.find((l) => !l.area && l.pts.length > 1 && (l.kind === 'service' || l.kind === 'residential')
+  && [l.pts[0], l.pts[l.pts.length - 1]].some((p) => Math.hypot(p[0] - GATE[0], p[1] - GATE[1]) < 1)) ?? null;
 
 /**
  * The main gate's place: not at the junction but where the gate road crosses the campus wall,

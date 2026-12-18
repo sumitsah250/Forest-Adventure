@@ -7,8 +7,22 @@ The player's body moves with real motion capture (see CREDITS.md). Two parts:
   a left heel strike, with the pace it was recorded at) and JumpStart, JumpAir, Fall, Land.
 - **`PlayerClips`** in `src/character/playerModel.ts` plays them every frame from what the game already knows:
   the player's speed, whether it is on the ground, its vertical speed, and its own walk / jog / sprint paces.
-  The procedural animator still drives the T-scale swings, crouching, the Kalki seat and binoculars; the clips
-  hand over to it and back with a crossfade.
+  The procedural animator still drives a swing's crouch, the Kalki seat and binoculars; the clips hand over to it
+  and back with a crossfade.
+
+**With something in the hands** (a gun, a melee weapon out, a grenade) the clips keep the legs and the pelvis, and the
+procedural animator keeps everything from the waist up: it aims, grips and swings. The upper body hangs from the
+clips' pelvis, a few centimetres from where the animator put its own, and a gun is placed from the animator's pose. So
+the pelvis first eases toward the animator's waist with the feet kept planted. It follows the slow differences: the knees
+bend for a swing's slight crouch, straighten out of the crouched clips (which squat deeper than the animator's crouch),
+and the hips sit back over the heels. The gait's quick bob stays the clips'. Then the spine joint is pinned back to the
+animator's spot and the waist takes up the rest (a few cm). Both hands stay on the gun. While aiming the body faces the aim and strafes. The legs turn toward the direction of travel, and
+backing off plays the gait in reverse. `node scripts/armed-check.mjs <label>` films all of this in slow motion
+(contact sheets in `test-results/armed-<label>-*.png`; `TRACE=1` prints the blend per frame).
+
+Over the clips, Campus Quest adds body language (the upper body leaning with acceleration and braking, banking
+into turns, leaning into slopes, the feet stepping round on a quick turn) and the poses for vaulting and climbing.
+Both are documented, with their tuning, in `docs/TRAVERSAL.md`.
 
 ## Tuning (constants at the top of the clips section in `src/character/playerModel.ts`)
 
@@ -31,5 +45,10 @@ The player's body moves with real motion capture (see CREDITS.md). Two parts:
 | Glances too wide / too small | `LOOK_YAW` (the widest turn to either side; past about 30° the chest helps the neck) |
 | Glances too frequent / too rare | `LOOK_HOLD` (how long each look lasts, s: shortest, longest) |
 | The head turns too fast / too slow | `LOOK_RATE` (higher is quicker) |
+| Taking a weapon out or putting it away snaps / drifts at the waist | The upper body hands over at the state's `fadeOut` (the player's `clipFade`) and comes back at `UPPER_BACK` |
+| Weapon in hand: the waist looks stretched or squashed | `PIN_DIP` / `PIN_RISE` / `PIN_SLIDE` (how far the pelvis may drop, rise or slide toward the procedural animator's waist), `PIN_RATE` (how quickly it follows; higher takes more of the animator's gait bob into the legs). `TRACE=1 node scripts/armed-check.mjs` prints the shift and the stretch left |
+| Strafing while aiming: feet slide sideways | `LEG_TURN` higher (how far the legs turn toward the way the body goes; past about 75° the waist twists visibly), `HIP_SHARE` (the pelvis's part of it) |
+| Strafing: the legs swing round too slowly / too suddenly | `LEG_RATE` |
+| Backing off diagonally switches between walking backward and forward | `BACK_FROM` (how far off the facing the gait plays backward), `BACK_SLACK` (the dead band) |
 | Shoulders look raised (shrugging) | `tools/retarget_player.py`, the "relaxed shoulders" step: it takes out each capture's average collarbone lift. Delete the step to get the captured shoulders back |
 | Feet float or sink on flat ground, a clip faces the wrong way, a different take | `tools/retarget_player.py` (`CLIPS`: file, loop window; the printed "floor offset" is how far the feet were moved) |

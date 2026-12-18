@@ -18,5 +18,17 @@ art-source/
 # which commits only the game-sized copies it makes (public/assets/textures/).
 props texture and 3d  models/
 
+# Downloaded elevation tiles and Sentinel-2 imagery (hundreds of MB): local input to scripts/build-himalaya.mjs,
+# which commits only what it derives (public/assets/environment/terrain/).
+assets-src/
+
 # Teaser reels filmed by scripts/capture-reels.mjs (large videos, kept out of git)
 marketing/reels/
+
+# Windows desktop release (npm run dist:win)
+release/
+# Mac release (npm run dist:mac)
+release-mac/
+
+# Old voice takes moved aside by scripts/dialogue-rewrite.mjs (a local backup)
+.voice-replaced/

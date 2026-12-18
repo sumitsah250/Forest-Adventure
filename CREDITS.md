@@ -55,7 +55,10 @@ brown_planks_04, rusty_metal_02, rusty_corrugated_iron, corrugated_iron_02, conc
 
 **Campus Quest surfaces** (sized for the game by `scripts/build-textures.mjs`): clean_asphalt (the roads, with its AO map), concrete_pavers,
 painted_concrete, plastered_wall_03, worn_cracked_plaster, yellow_plaster, peeling_painted_wall,
-white_plaster_rough_01, corrugated_iron, painted_worn_brick, brick_wall_02, terrazzo_tiles, granite_tile, grass_ground,
+white_plaster_rough_01, corrugated_iron, painted_worn_brick, brick_wall_02, rough_block_wall (Rob Tuytel; the Administration
+building's stone), red_brick (Rob Tuytel; the RIC's exposed-brick piers), rock_wall_14 (Dimitrios Savva; the main gate's guard room and walls),
+brick_wall_003 (Rob Tuytel, Dimitrios Savva; the grey block inside the gate), roof_slates_02 (Rob Tuytel; the main gate's roof), grey_roof_tiles_02 (Rob Tuytel; the Civil department's slate
+canopies), terrazzo_tiles, granite_tile, grass_ground,
 park_dirt, stony_dirt_path, dry_decay_leaves (and rusty_corrugated_iron, above, on the old tin roofs).
 
 **Foliage maps** (used on procedurally built cards): fern_02, grass_medium_01, shrub_02, shrub_04.
@@ -75,6 +78,17 @@ cardboard_box_01.
 
 **Campus Quest trees and bushes** (turned into game trees by `scripts/build-trees.mjs`): island_tree_01,
 island_tree_02, island_tree_03, fir_sapling_medium, searsia_burchellii, searsia_lucida.
+
+Campus Quest's sandbags are Poly Haven's cement_bag model re-dressed as a woven sack (`src/campus/propModels.ts`).
+
+## Assets: the drones, CC-BY 3.0
+
+Campus Quest's drones (`public/assets/models/drone_white/`, `public/assets/models/drone_black/`,
+`src/campus/droneModels.ts`), used unchanged apart from being merged into fewer parts at load. Both are
+licensed Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/) and were found on Poly Pizza.
+
+- MITRA's searchlight drones: "Drone" by Silly Fear, https://poly.pizza/m/3Ae_y67lzvd
+- The runaway courier drone: "Drone" by NateGazzard, https://poly.pizza/m/DNbUoMtG3H
 
 ## Player animation (motion capture)
 
@@ -99,6 +113,12 @@ The raw source files are not redistributed in this repository.
 - Elevation: SRTM 1 arc-second (NASA/USGS, public domain) via the AWS Terrain Tiles (Mapzen/Tilezen,
   https://github.com/tilezen/joerd/blob/master/docs/attribution.md), sampled every 10 m by
   `scripts/build-campus-dem.mjs`.
+- The landscape round the campus, out to the Annapurna range (`public/assets/environment/`, built by
+  `scripts/build-himalaya.mjs`; per-file details in `public/assets/environment/ATTRIBUTION.md`):
+  - Elevation: SRTM 1 arc-second (NASA/USGS, public domain) via the AWS Terrain Tiles (Mapzen/Tilezen).
+  - Surface colour and forest cover: Copernicus Sentinel-2 L2A, 16 November 2023, from the AWS Open Data
+    sentinel-cogs archive (Element 84). **Contains modified Copernicus Sentinel data 2023.**
+  - Ground detail: Poly Haven (CC0) aerial_rocks_02, aerial_grass_rock and dirt_aerial_02, by Rob Tuytel.
 - Extra building footprints (buildings OpenStreetMap does not have yet): Microsoft Global ML Building
   Footprints, © Microsoft, Open Database License (ODbL 1.0), merged by `scripts/merge-ms-buildings.mjs`.
 - Institute of Engineering, Tribhuvan University and Pashchimanchal Campus are real institutions; the game is an

@@ -29,6 +29,8 @@ export class AudioEngine implements SfxApi {
   private amb: GainNode;
   private veh: GainNode;
   private guns: GainNode;
+  /** In-game music (Campus Quest's race score): its own level, through the master like everything else. */
+  private music: GainNode;
   private echo: DelayNode;
   private reverb: ConvolverNode;
   private reverbSend: GainNode;
@@ -74,6 +76,9 @@ export class AudioEngine implements SfxApi {
     this.veh = c.createGain();
     this.guns = c.createGain();
     this.guns.gain.value = 0.9;
+    this.music = c.createGain();
+    this.music.gain.value = 0.7;
+    this.music.connect(this.master);
     this.sfx.connect(this.master);
     this.amb.connect(this.master);
     this.veh.connect(this.master);
@@ -103,8 +108,14 @@ export class AudioEngine implements SfxApi {
   }
 
   /** Output buses and state for other sound modules (the campus soundscape). */
-  get buses(): { sfx: GainNode; amb: GainNode; veh: GainNode; reverb: GainNode } {
-    return { sfx: this.sfx, amb: this.amb, veh: this.veh, reverb: this.reverbSend };
+  get buses(): { sfx: GainNode; amb: GainNode; veh: GainNode; reverb: GainNode; music: GainNode } {
+    return { sfx: this.sfx, amb: this.amb, veh: this.veh, reverb: this.reverbSend, music: this.music };
+  }
+
+  /** The in-game music level (the player's music setting, 0..1). */
+  setMusic(v: number): void {
+    this.music.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.music.gain.value = v;
   }
 
   get running(): boolean {
@@ -637,6 +648,91 @@ export class AudioEngine implements SfxApi {
       this.burst(out, t + 0.01, { buf: this.pink, type: 'bandpass', freq: 1500 + Math.random() * 700, q: 0.7, dur: 0.16, vol: 0.4 * w, attack: 0.008 });
       this.burst(out, t + 0.04, { buf: this.white, type: 'highpass', freq: 4200, dur: 0.12, vol: 0.12 * w, attack: 0.01 });
     }
+  }
+
+  // ------------------------------------------------------------ the body against the world (vaults, climbs, bumps)
+
+  private bodyOut(gain: number, pos: THREE.Vector3): GainNode {
+    const out = this.ctx.createGain();
+    out.gain.value = gain;
+    out.connect(this.panner(pos, 2, 1)).connect(this.sfx);
+    return out;
+  }
+
+  /** A palm slapping down on a ledge or a wall top (`surface`), as hard as `strength` (0..1). */
+  handPlant(surface: Surface, strength: number, pos: THREE.Vector3): void {
+    if (!this.started) return;
+    const k = Math.min(1, Math.max(0.2, strength));
+    const out = this.bodyOut(0.3 * (0.5 + 0.6 * k), pos);
+    const t = this.ctx.currentTime + 0.005;
+    const v = 0.85 + Math.random() * 0.3;
+    // The slap: skin on a hard surface is a bright, short crack with a body thud under it.
+    this.burst(out, t, { type: 'bandpass', freq: 1700 + Math.random() * 600, q: 0.9, dur: 0.045, vol: 0.75 * v });
+    this.burst(out, t, { buf: this.pink, type: 'lowpass', freq: 900, dur: 0.08, vol: 0.4 * v });
+    if (surface === 'metal') this.tone(out, t, 520 + Math.random() * 80, 500, 0.22, 0.12 * v, 'triangle');
+    else if (surface === 'wood') this.tone(out, t, 190, 120, 0.1, 0.35 * v);
+    else this.tone(out, t, 140, 80, 0.06, 0.25 * v);
+  }
+
+  /** Clothes and a bag moving with a sudden move (a jump, a vault, a climb): a soft whoosh, `strength` 0..1. */
+  cloth(strength: number, pos: THREE.Vector3): void {
+    if (!this.started) return;
+    const k = Math.min(1, Math.max(0.15, strength));
+    const out = this.bodyOut(0.22 * k, pos);
+    const t = this.ctx.currentTime + 0.005;
+    const len = 0.16 + 0.12 * k;
+    // Fabric rush: band-passed noise sweeping up then fading, with a rustle on top.
+    const s = this.src(this.pink, false);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 0.8;
+    f.frequency.setValueAtTime(500, t);
+    f.frequency.exponentialRampToValueAtTime(1600 + Math.random() * 500, t + len * 0.6);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.8, t + len * 0.35);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    s.connect(f).connect(g).connect(out);
+    s.start(t, Math.random(), len + 0.05);
+    for (let i = 0; i < 3; i += 1) this.burst(out, t + len * (0.2 + i * 0.2) + Math.random() * 0.02, { type: 'highpass', freq: 3500 + Math.random() * 2500, dur: 0.03, vol: 0.18 });
+  }
+
+  /** Shoes scraping on `surface` (pushing up a wall, skidding to a stop), as hard as `strength` (0..1), `len` s long. */
+  scuff(surface: Surface, strength: number, pos: THREE.Vector3, len = 0.18): void {
+    if (!this.started) return;
+    const k = Math.min(1, Math.max(0.15, strength));
+    const out = this.bodyOut(0.26 * k, pos);
+    const t = this.ctx.currentTime + 0.005;
+    const soft = surface === 'grass' || surface === 'moss' || surface === 'mud';
+    const grit = surface === 'gravel';
+    // Rubber dragging: a rough band of noise held for the scrape, grittier on a path, duller on earth and grass.
+    this.burst(out, t, { buf: soft ? this.pink : this.white, type: 'bandpass', freq: soft ? 900 : grit ? 2600 : 1900, q: soft ? 0.6 : 1.4, dur: len, vol: 0.6, attack: len * 0.25 });
+    if (grit) for (let i = 0; i < 5; i += 1) this.burst(out, t + Math.random() * len, { type: 'bandpass', freq: 2500 + Math.random() * 3000, q: 1.5, dur: 0.02, vol: 0.35 });
+    if (!soft) this.burst(out, t + len * 0.1, { type: 'highpass', freq: 4200, dur: len * 0.7, vol: 0.15, attack: len * 0.2 });
+  }
+
+  /** A heavy landing's body thud under the footstep (knees taking it), as hard as `strength` (0..1). */
+  bodyLand(strength: number, pos: THREE.Vector3): void {
+    if (!this.started || strength < 0.3) return;
+    const k = Math.min(1, strength);
+    const out = this.bodyOut(0.5 * k, pos);
+    const t = this.ctx.currentTime + 0.008;
+    this.tone(out, t, 95, 42, 0.22, 0.7);
+    this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 320, dur: 0.24, vol: 0.8 });
+    this.burst(out, t + 0.02, { buf: this.pink, type: 'bandpass', freq: 1100, q: 0.7, dur: 0.12, vol: 0.2 });
+  }
+
+  /** Running into something solid (`surface`): a shoulder and a bag thumping it, as hard as `strength` (0..1). */
+  bump(strength: number, surface: Surface, pos: THREE.Vector3): void {
+    if (!this.started) return;
+    const k = Math.min(1, Math.max(0.2, strength));
+    const out = this.bodyOut(0.42 * k, pos);
+    const t = this.ctx.currentTime + 0.005;
+    this.burst(out, t, { buf: this.brown, type: 'lowpass', freq: 420, dur: 0.16, vol: 0.9 });
+    this.tone(out, t, 120, 60, 0.12, 0.5);
+    if (surface === 'metal') this.tone(out, t, 340 + Math.random() * 60, 320, 0.4, 0.18, 'triangle');
+    else if (surface === 'wood') this.tone(out, t, 210, 150, 0.12, 0.3);
+    this.cloth(0.5 * k, pos);
   }
 
   // ------------------------------------------------------------ vehicle

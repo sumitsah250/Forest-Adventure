@@ -789,57 +789,196 @@ body.cq-cinematic .touch > :not(.touch-look) { opacity: 0; pointer-events: none;
 .cq-cluecard span { font-size: 13px; line-height: 1.4; color: rgba(255, 255, 255, 0.82); }
 
 /* ---------------------------------------------------------------- evidence board (evidence.ts) */
+/* A cork board. Suspects are pinned photos heading their columns; clues are pinned index cards (gold pin:
+   the player found it, silver: Asha did); the three questions sit on the frame at the bottom, each a dashed
+   outline the card drops into. The cards stay straight: tilted 13 px text renders soft, so the pinned-by-hand
+   look comes from the photos' tilt and the pins. One colour, one meaning: red = the accusation (the suspect
+   picked, the string), blue = the card in hand and where it can go, green = holds up or clears someone,
+   gold glow = a hint. */
 .cq-overlay--board { z-index: 35; background: rgba(6, 8, 12, 0.82); backdrop-filter: blur(3px); align-items: start; overflow: auto; }
+.cq-board, .cq-board__card.ghost {
+  --eb-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --eb-paper: #fffaf0; --eb-paper-2: #f1f2f0; --eb-ink: #2a1f12; --eb-ink-2: #65533f;
+  --eb-gold: #e1a91a; --eb-silver: #aab4be; --eb-brass: #b9a27a; --eb-red: #c8141f; --eb-hand: #2f6fd8; --eb-hand-lt: #9cc0ff; --eb-good: #2f9e5a;
+  --eb-lift: 0 1px 1px rgba(0, 0, 0, 0.22), 0 4px 10px -3px rgba(0, 0, 0, 0.42);
+  --eb-lift-hi: 0 1px 1px rgba(0, 0, 0, 0.2), 0 12px 22px -6px rgba(0, 0, 0, 0.55);
+}
 .cq-board {
-  position: relative; width: min(1100px, 100%); margin: 2vh auto; display: grid; gap: 14px; padding: 18px; border-radius: 16px;
-  background: #7a5a3a radial-gradient(circle at 20% 30%, #8a6a46 0, transparent 40%), radial-gradient(circle at 80% 70%, #6c4e31 0, transparent 45%);
-  box-shadow: inset 0 0 0 10px #4a3420, 0 24px 60px rgba(0, 0, 0, 0.6); color: #1b140c;
+  position: relative; width: min(1100px, 100%); margin: 2vh auto; display: grid; gap: 16px; padding: 20px 20px 18px; border-radius: 16px;
+  background:
+    radial-gradient(circle at 18% 22%, rgba(255, 222, 170, 0.12) 0, transparent 42%),
+    radial-gradient(circle at 82% 78%, rgba(0, 0, 0, 0.16) 0, transparent 46%),
+    radial-gradient(rgba(58, 36, 16, 0.2) 0.8px, transparent 1.4px) 0 0 / 6px 7px,
+    radial-gradient(rgba(58, 36, 16, 0.14) 1px, transparent 1.6px) 2px 3px / 13px 11px,
+    radial-gradient(rgba(255, 228, 186, 0.09) 1px, transparent 1.6px) 4px 1px / 9px 10px,
+    #866240;
+  box-shadow: inset 0 0 0 10px #4a3420, inset 0 0 0 11px rgba(255, 236, 200, 0.08), 0 24px 60px rgba(0, 0, 0, 0.6); color: var(--eb-ink);
+  animation: cq-eb-in 260ms var(--eb-ease) backwards;
 }
-.cq-board__head h2 { margin: 0; font-size: clamp(22px, 3.4vw, 30px); color: #fff8e8; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }
-.cq-board__head p { margin: 2px 0 0; color: #f3e6cc; font-size: 14px; }
-.cq-board__cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.cq-board__col { display: grid; gap: 8px; align-content: start; }
+.cq-board__head { display: grid; gap: 4px; padding: 0 4px; }
+.cq-board__head h2 { margin: 0; font-size: clamp(22px, 3.4vw, 30px); line-height: 1.1; color: #fff8e8; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }
+.cq-board__head p { margin: 0; color: #f3e6cc; font-size: 14px; line-height: 1.4; }
+.cq-board__cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.cq-board__col { display: grid; gap: 12px; align-content: start; }
+/* Opening: photos and cards settle onto the board one after another (evidence.ts drops .entering once they
+   have, so a later state animation such as .clearing never replays this one when it ends). */
+.cq-board.entering .cq-board__who, .cq-board.entering .cq-board__card { animation: cq-eb-card 280ms var(--eb-ease) backwards; animation-delay: var(--d, 0ms); }
+
+/* Pins: one look for photos, cards and the cards on the questions; --pin sets the colour. */
+.cq-board__who::before, .cq-board__card::before, .cq-board__slot.filled .cq-board__slotcard::before {
+  content: ''; position: absolute; left: 50%; top: -5px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.6) 0 2px, transparent 3px), var(--pin, var(--eb-brass));
+  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* The suspects: pinned photos, slightly askew. */
 .cq-board__who {
-  display: grid; justify-items: center; gap: 4px; padding: 8px; border: 0; border-radius: 10px; background: #f6efe0;
-  font: 800 14px var(--font); color: #1b140c; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); transform: rotate(-1.2deg);
+  position: relative; display: grid; justify-items: center; gap: 6px; margin: 2px 8px 2px; padding: 8px 8px 9px; border: 0; border-radius: 3px;
+  background: #fbf7ee; font: 800 14px var(--font); color: var(--eb-ink); box-shadow: var(--eb-lift);
+  transform: rotate(var(--tilt, -1.5deg)); transition: transform 180ms var(--eb-ease), box-shadow 180ms var(--eb-ease), filter 200ms ease;
 }
-.cq-board__who img { width: 76px; height: 76px; border-radius: 8px; background: #ddd; transition: filter 1.2s, transform 1.2s; }
-.cq-board__who.other { min-height: 40px; align-content: center; background: #e9e1cf; font-style: italic; }
-.cq-board.accuse .cq-board__who:not(.other), .cq-board.accuse .cq-board__who.pickable { cursor: pointer; }
+.cq-board__col:nth-child(even) .cq-board__who { --tilt: 1.2deg; }
+.cq-board__who img, .cq-board__sil { width: 84px; height: 84px; border-radius: 2px; object-fit: cover; background: #ddd; transition: filter 1.2s, transform 1.2s; }
 /* Story 3's outsiders: a head-and-shoulders silhouette where a portrait would be. */
-.cq-board__sil {
-  width: 76px; height: 76px; border-radius: 8px; transition: filter 1.2s, transform 1.2s;
-  background: radial-gradient(circle at 50% 38%, #3b3833 0 15px, transparent 16px), radial-gradient(ellipse 30px 24px at 50% 100%, #3b3833 0 98%, transparent 100%), #cfc5ae;
-}
-.cq-board__who.cold .cq-board__sil { filter: sepia(0.7) hue-rotate(-30deg) contrast(1.3) brightness(0.85); transform: scale(1.06); }
-.cq-board__who.picked { box-shadow: 0 0 0 4px #d4141e, 0 6px 14px rgba(0, 0, 0, 0.45); }
+.cq-board__sil { background: radial-gradient(circle at 50% 38%, #3b3833 0 16px, transparent 17px), radial-gradient(ellipse 32px 26px at 50% 100%, #3b3833 0 98%, transparent 100%), #cfc5ae; }
+/* Story 2's "Unclear": a label, not a person. */
+.cq-board__who.other { min-height: 44px; align-content: center; background: #ece3cf; font-style: italic; font-weight: 700; color: var(--eb-ink-2); }
+.cq-board.accuse button.cq-board__who { cursor: pointer; }
+.cq-board.has-pick button.cq-board__who:not(.picked) { filter: saturate(0.25) brightness(0.86); }
 .cq-board__who.cold img { filter: grayscale(1) contrast(1.4) brightness(0.8) sepia(0.4) hue-rotate(-30deg); transform: scale(1.06); }
+.cq-board__who.cold .cq-board__sil { filter: sepia(0.7) hue-rotate(-30deg) contrast(1.3) brightness(0.85); transform: scale(1.06); }
+
+/* The clue cards: pinned index cards, the whole text readable. */
 .cq-board__card {
-  display: grid; gap: 3px; text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: #fffbe9;
-  font: 13px/1.35 var(--font); color: #2a1f12; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3); transform: rotate(0.8deg); cursor: default;
+  position: relative; display: grid; gap: 4px; padding: 12px 12px 11px; border: 0; border-radius: 3px; background: var(--eb-paper);
+  text-align: left; font: 12.5px/1.42 var(--font); color: var(--eb-ink-2); box-shadow: var(--eb-lift);
+  transition: transform 180ms var(--eb-ease), box-shadow 180ms var(--eb-ease), opacity 200ms ease;
 }
-.cq-board__card:nth-child(odd) { transform: rotate(-0.8deg); }
-.cq-board__card b { font-size: 13.5px; }
-.cq-board__card.gold { box-shadow: inset 4px 0 0 #e1a91a, 0 3px 8px rgba(0, 0, 0, 0.3); }
-.cq-board__card.silver { box-shadow: inset 4px 0 0 #9aa5b1, 0 3px 8px rgba(0, 0, 0, 0.3); background: #f1f2f2; }
-.cq-board.accuse .cq-board__card { cursor: grab; touch-action: none; }
-.cq-board__card.held { outline: 3px solid #d4141e; }
-.cq-board__card.clearing { outline: 3px solid #2f9e5a; animation: cq-pop 0.6s ease-out 2; }
-.cq-board__card.ghost { position: fixed; left: 0; top: 0; width: 220px; z-index: 50; pointer-events: none; opacity: 0.9; }
-.cq-board__empty { font-size: 12px; color: #f3e6cc; font-style: italic; }
-.cq-board__qs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.cq-board__slot { display: grid; gap: 6px; padding: 10px; border: 2px dashed #f3e6cc; border-radius: 10px; background: rgba(0, 0, 0, 0.25); color: #fff; text-align: left; font: 13px var(--font); cursor: pointer; }
-.cq-board__slot small { font-weight: 800; }
-.cq-board__slot.filled { border-style: solid; border-color: #f2c84b; }
-.cq-board__slotcard { font-weight: 700; color: #f2c84b; }
-.cq-board__msg { min-height: 20px; color: #fff; font-weight: 700; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
-.cq-board > .cq-btn { justify-self: end; }
-.cq-board__string { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.cq-board__string path { fill: none; stroke: #c4141e; stroke-width: 3; stroke-dasharray: 2000; stroke-dashoffset: 2000; animation: cq-string 1.4s ease-out forwards; }
+.cq-board__card b { font-size: 14px; line-height: 1.25; color: var(--eb-ink); }
+.cq-board__card.gold { --pin: var(--eb-gold); }
+.cq-board__card.silver { --pin: var(--eb-silver); background: var(--eb-paper-2); }
+.cq-board__empty { padding: 12px; border: 1.5px dashed rgba(243, 230, 204, 0.35); border-radius: 3px; font-size: 12px; font-style: italic; text-align: center; color: #f3e6cc; }
+
+/* Help after failed tries: a slow gold glow (under the picked and in-hand rings below). */
+.cq-board__who.hint, .cq-board__card.hint { box-shadow: 0 0 0 3px #f2c84b, 0 0 22px 6px rgba(242, 200, 75, 0.6); animation: cq-hint 1.4s ease-in-out infinite; }
+
+/* Accusing: everything on the board can be picked up or picked. */
+.cq-board.accuse .cq-board__card { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+@media (hover: hover) and (pointer: fine) {
+  .cq-board.accuse .cq-board__card:hover { transform: translateY(-2px); box-shadow: var(--eb-lift-hi); }
+  .cq-board.accuse button.cq-board__who:hover { transform: rotate(0deg) translateY(-2px); box-shadow: var(--eb-lift-hi); filter: none; }
+  .cq-board.accuse .cq-board__slot:hover { background: rgba(255, 255, 255, 0.08); }
+}
+.cq-board.accuse .cq-board__card:active, .cq-board.accuse button.cq-board__who:active, .cq-board__slot:active { transform: scale(0.97); transition-duration: 100ms; }
+.cq-board__card:focus-visible, .cq-board__who:focus-visible, .cq-board__slot:focus-visible { outline: 2px solid #fff8e8; outline-offset: 3px; }
+/* The suspect named: red pin, red ring, straightened. */
+.cq-board__who.picked, .cq-board.accuse .cq-board__who.picked:hover {
+  --pin: var(--eb-red); filter: none; transform: rotate(0deg) translateY(-2px); box-shadow: 0 0 0 3px var(--eb-red), var(--eb-lift-hi);
+}
+/* The card in hand: lifted, ringed in blue. */
+.cq-board__card.held, .cq-board.accuse .cq-board__card.held:hover { z-index: 1; transform: translateY(-4px); box-shadow: 0 0 0 2px var(--eb-hand), var(--eb-lift-hi); }
+/* A card already on a question: faded, with that question's number. */
+.cq-board__card.used > * { opacity: 0.45; }
+.cq-board__card.used { background: #efe8d8; box-shadow: 0 1px 1px rgba(0, 0, 0, 0.18); }
+.cq-board__card.used::after {
+  content: attr(data-q); position: absolute; right: -7px; top: -7px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  font: 800 11px var(--mono); color: #fff8e8; background: #3e2b19; box-shadow: 0 0 0 2px #efe8d8, 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+.cq-board__card.held.used > * { opacity: 1; }
+.cq-board__card.dragging { opacity: 0.3; transform: none; box-shadow: none; }
+.cq-board__card.ghost {
+  position: fixed; left: 0; top: 0; z-index: 60; margin: 0; pointer-events: none; animation: none; transition: none; cursor: grabbing;
+  box-shadow: 0 0 0 2px var(--eb-hand), 0 20px 34px -8px rgba(0, 0, 0, 0.6);
+}
+/* A wrong suspect: the cards that clear them, in green. */
+.cq-board__card.clearing { --pin: var(--eb-good); box-shadow: 0 0 0 2px var(--eb-good), var(--eb-lift); animation: cq-eb-clear 900ms var(--eb-ease) 2; }
+
+/* The questions: on the frame, always in view while the cards scroll. Opaque: at 0.97 alpha Chrome
+   composited the cards scrolling under it clearly through it. Flush to the screen edge (bottom: minus
+   the overlay's 16 px padding), so no strip of cards shows below it either. */
+.cq-board__foot {
+  position: sticky; bottom: -16px; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; margin: 0 -20px -18px; padding: 14px 20px 16px;
+  border-radius: 0 0 16px 16px; background: #3e2b19; box-shadow: inset 0 1px 0 rgba(255, 236, 200, 0.08), 0 -12px 24px rgba(0, 0, 0, 0.35);
+}
+.cq-board__qs { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 4px; }
+.cq-board__foot > .cq-board__msg, .cq-board__foot > .cq-board__hint { grid-column: 1; align-self: center; }
+.cq-board__foot > .cq-board__actions { grid-column: 2; grid-row: 2 / span 2; align-self: center; }
+.cq-board__slot {
+  display: grid; grid-template-rows: auto auto auto; align-content: start; gap: 8px; padding: 10px; border: 0; border-radius: 10px;
+  background: rgba(0, 0, 0, 0.24); box-shadow: inset 0 0 0 1px rgba(243, 230, 204, 0.14); color: #f3e6cc; text-align: left; font: 13px/1.35 var(--font); cursor: pointer;
+  transition: background 160ms ease, box-shadow 160ms ease, transform 160ms var(--eb-ease);
+}
+.cq-board__q { display: block; font-size: 13px; font-weight: 700; line-height: 1.32; }
+.cq-board__qn {
+  display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 7px; border-radius: 50%; vertical-align: 1px;
+  font: 800 11px var(--mono); font-style: normal; color: #3e2b19; background: #f3e6cc;
+}
+.cq-board__slotcard {
+  position: relative; display: grid; align-content: center; min-height: 42px; padding: 8px 10px; border-radius: 3px;
+  border: 1.5px dashed rgba(243, 230, 204, 0.32); font-size: 13.5px; font-weight: 800; line-height: 1.25; color: var(--eb-ink);
+  transition: border-color 160ms ease, background 160ms ease;
+}
+.cq-board__slot.filled .cq-board__slotcard { --pin: var(--eb-gold); border: 0; background: var(--eb-paper); box-shadow: var(--eb-lift); animation: cq-eb-slot 200ms var(--eb-ease); }
+.cq-board__slot.filled .cq-board__slotcard[data-state="silver"] { --pin: var(--eb-silver); background: var(--eb-paper-2); }
+/* A card in hand: every question shows it can take it; the one under a dragged card, most of all. */
+.cq-board.holding .cq-board__slot { background: rgba(47, 111, 216, 0.16); box-shadow: inset 0 0 0 1.5px rgba(156, 192, 255, 0.6); }
+.cq-board.holding .cq-board__slot:not(.filled) .cq-board__slotcard { border-color: rgba(156, 192, 255, 0.85); background: rgba(156, 192, 255, 0.08); }
+.cq-board__slot.over { background: rgba(47, 111, 216, 0.32); box-shadow: inset 0 0 0 2px var(--eb-hand-lt); transform: scale(1.02); }
+/* After a weak accusation: each question says whether its card holds up, and a wrong one says why. */
+.cq-board__slotcard::after { position: absolute; right: -7px; top: -7px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font: 900 12px var(--font); color: #fff; }
+.cq-board__slot[data-verdict="ok"] { box-shadow: inset 0 0 0 1.5px rgba(111, 214, 146, 0.7); }
+.cq-board__slot[data-verdict="ok"] .cq-board__slotcard::after { content: '✓'; background: var(--eb-good); box-shadow: 0 0 0 2px var(--eb-paper); }
+.cq-board__slot[data-verdict="no"] { background: rgba(200, 20, 31, 0.14); box-shadow: inset 0 0 0 1.5px rgba(255, 140, 128, 0.8); }
+.cq-board__slot[data-verdict="no"] .cq-board__slotcard::after { content: '✕'; background: var(--eb-red); box-shadow: 0 0 0 2px var(--eb-paper); }
+.cq-board__why { font-size: 12.5px; font-weight: 700; line-height: 1.35; color: #ffb7ab; }
+.cq-board__why:empty { display: none; }
+
+.cq-board__msg { min-height: 20px; font-size: 14px; font-weight: 700; line-height: 1.35; color: #f3e6cc; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+.cq-board__msg[data-tone="bad"] { color: #ffb7ab; }
+.cq-board__msg[data-tone="good"] { color: #ffe39a; }
+.cq-board__hint { min-height: 0; color: #ffe39a; font-weight: 700; font-size: 14px; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+.cq-board__hint:empty { display: none; }
+.cq-board__actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cq-board__count { font: 700 12px var(--mono); }
+.cq-board__count:empty { display: none; }
+.cq-board > .cq-btn, .cq-board__foot > .cq-btn { justify-self: end; }
+
+/* Solved: red string from the culprit to the three questions. */
+.cq-board__string { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; pointer-events: none; }
+.cq-board__string path { fill: none; stroke: var(--eb-red); stroke-width: 3; stroke-dasharray: 2000; stroke-dashoffset: 2000; animation: cq-string 1.4s ease-out forwards; }
+
 @keyframes cq-string { to { stroke-dashoffset: 0; } }
+@keyframes cq-hint { 50% { filter: brightness(1.15); } }
+@keyframes cq-eb-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes cq-eb-card { from { opacity: 0; transform: translateY(6px); } }
+@keyframes cq-eb-slot { from { opacity: 0; transform: scale(0.96); } }
+@keyframes cq-eb-clear { from { box-shadow: 0 0 0 2px var(--eb-good), 0 0 0 0 rgba(47, 158, 90, 0.75), var(--eb-lift); } to { box-shadow: 0 0 0 2px var(--eb-good), 0 0 0 14px rgba(47, 158, 90, 0), var(--eb-lift); } }
+
 @media (max-width: 760px) {
-  .cq-board__cols { grid-template-columns: 1fr 1fr; }
-  .cq-board__qs { grid-template-columns: 1fr; }
+  .cq-board { padding: 14px 12px 12px; gap: 12px; }
+  .cq-board__cols { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .cq-board__foot { margin: 0 -12px -12px; padding: 10px 10px 12px; gap: 8px; }
+  .cq-board__qs { gap: 6px; }
+  .cq-board__slot { padding: 7px; gap: 8px; }
+  .cq-board__q { font-size: 11px; line-height: 1.28; }
+  .cq-board__qn { width: 16px; height: 16px; margin-right: 4px; font-size: 10px; }
+  .cq-board__slotcard { min-height: 32px; padding: 6px 8px; font-size: 12px; }
+  .cq-board__why { font-size: 11px; }
+  .cq-board__msg { min-height: 0; font-size: 13px; }
+}
+/* Landscape phones: the frame keeps the questions to one tidy band, with the button beside them. */
+@media (max-height: 520px) {
+  .cq-board__foot { grid-template-columns: minmax(0, 1fr) auto; align-items: end; column-gap: 10px; row-gap: 6px; padding-top: 8px; padding-bottom: 10px; }
+  .cq-board__foot > .cq-board__qs { grid-column: 1; grid-row: 1; }
+  .cq-board__foot > .cq-board__actions { grid-column: 2; grid-row: 1; flex-direction: column; align-items: stretch; }
+  .cq-board__foot > .cq-board__msg, .cq-board__foot > .cq-board__hint { grid-column: 1 / -1; }
+  .cq-board__q { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .cq-board__slotcard { min-height: 30px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cq-board, .cq-board.entering .cq-board__card, .cq-board.entering .cq-board__who, .cq-board__slot.filled .cq-board__slotcard { animation: none; }
+  .cq-board__card, .cq-board__who, .cq-board__slot { transition-property: opacity, box-shadow, background; }
+  .cq-board__who.hint, .cq-board__card.hint, .cq-board__card.clearing { animation: none; }
 }
 
 /* ---------------------------------------------------------------- C5 static, look closer, sunrise clock, radio pins */
@@ -893,23 +1032,6 @@ body.cq-cinematic .touch > :not(.touch-look) { opacity: 0; pointer-events: none;
 }
 .cq-credits h3 { font-size: clamp(22px, 3.6vw, 34px); color: #ffd98a; letter-spacing: 0.06em; }
 @keyframes cq-credits { from { transform: translateY(100vh); } to { transform: translateY(-40vh); } }
-/* Opaque: at 0.97 alpha Chrome composited the tilted cards scrolling under it clearly through it (the
-   accusation questions sat over legible card text). It sticks flush to the screen edge (bottom: minus the
-   overlay's 16 px padding), so no strip of cards shows below it either. */
-.cq-board__foot {
-  position: sticky; bottom: -16px; z-index: 2; display: grid; gap: 8px; margin: 0 -18px -18px; padding: 12px 18px 16px;
-  border-radius: 0 0 16px 16px; background: #4a3420; box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.35);
-}
-.cq-board__foot > .cq-btn { justify-self: end; }
-.cq-board.accuse .cq-board__card span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-@media (max-width: 760px) {
-  .cq-board { padding: 12px; }
-  .cq-board__foot { margin: 0 -12px -12px; padding: 8px 10px 10px; gap: 6px; }
-  .cq-board.accuse .cq-board__qs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .cq-board.accuse .cq-board__slot { padding: 6px; font-size: 11px; gap: 3px; }
-  .cq-board.accuse .cq-board__slot small { font-weight: 700; line-height: 1.25; }
-  .cq-board__msg { min-height: 0; font-size: 13px; }
-}
 
 /* ---------------------------------------------------------------- Phase 7: mini-games */
 .mg-scope.mg-vial { height: auto; max-height: 46vh; object-fit: contain; }
@@ -925,15 +1047,8 @@ body.cq-cinematic .touch > :not(.touch-look) { opacity: 0; pointer-events: none;
 @media (max-width: 520px) { .mg-chiya { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ---------------------------------------------------------------- help when stuck: board hints, skip buttons */
-.cq-board__actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.cq-board__hint { min-height: 0; color: #ffe39a; font-weight: 700; font-size: 14px; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
-.cq-board__hint:empty { display: none; }
-.cq-board__who.hint { box-shadow: 0 0 0 4px #f2c84b, 0 0 22px 6px rgba(242, 200, 75, 0.75); animation: cq-hint 1.4s ease-in-out infinite; }
-.cq-board__card.hint { box-shadow: inset 4px 0 0 #e1a91a, 0 0 0 3px #f2c84b, 0 0 18px 4px rgba(242, 200, 75, 0.7); animation: cq-hint 1.4s ease-in-out infinite; }
-@keyframes cq-hint { 50% { filter: brightness(1.15); } }
 .cq-quiz .mg-skip { justify-self: start; align-self: flex-start; margin-top: 6px; font: 700 13px var(--font); padding: 7px 14px; border-radius: 8px; background: transparent; color: #4a3a26; border: 1.5px solid rgba(74, 58, 38, 0.45); box-shadow: none; }
 .cq-quiz .mg-skip:hover { background: rgba(74, 58, 38, 0.08); }
-@media (prefers-reduced-motion: reduce) { .cq-board__who.hint, .cq-board__card.hint { animation: none; } }
 
 /* ---------------------------------------------------------------- phones and tablets (body.is-touch)
    The touch layer (src/ui/touch.ts) owns the corners: joystick / steering bottom left, action buttons bottom
@@ -1216,3 +1331,34 @@ body.is-touch .cq-ammo { bottom: auto; top: 120px; }
 .cq-ww.peek .cq-ww-veil { opacity: 0 !important; }
 .cq-ww.peek .cq-ww-hub-hint { opacity: 0 !important; }
 .cq-ww.open.peek .cq-ww-dial { transform: translate(-50%, -50%) scale(0.78); opacity: 0.94; }
+
+/* Story scenes (scenes.ts, sceneUi.ts): the planning beat's menu, a close-up's caption, a scene's title card line. */
+.cq-scene-menu {
+  position: absolute; left: max(22px, env(safe-area-inset-left)); top: 50%; z-index: 9; transform: translate(-12px, -50%);
+  display: flex; flex-direction: column; gap: 8px; min-width: min(340px, 80vw); opacity: 0; pointer-events: none;
+  transition: opacity 0.3s, transform 0.3s;
+}
+.cq-scene-menu.on { opacity: 1; pointer-events: auto; transform: translate(0, -50%); }
+.cq-scene-menu__q { font-size: 12px; font-weight: 800; letter-spacing: 0.32em; text-transform: uppercase; color: var(--cq-gold); text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8); margin-bottom: 4px; }
+.cq-scene-menu__o {
+  display: flex; align-items: center; gap: 12px; padding: 10px 16px; border: 0; border-left: 3px solid var(--cq-gold); border-radius: 6px;
+  background: rgba(6, 10, 18, 0.72); color: #fff; font: 600 16px/1.2 inherit; text-align: left; cursor: pointer; backdrop-filter: blur(4px);
+}
+.cq-scene-menu__o:hover, .cq-scene-menu__o:focus-visible { background: rgba(28, 36, 52, 0.85); outline: none; }
+.cq-scene-menu__o.seen { opacity: 0.55; }
+.cq-scene-menu__o.done { border-left-color: rgba(255, 255, 255, 0.35); font-weight: 500; color: rgba(255, 255, 255, 0.8); }
+.cq-scene-menu__o kbd { min-width: 22px; padding: 2px 6px; border-radius: 4px; background: rgba(255, 255, 255, 0.14); font: 700 12px var(--mono); text-align: center; }
+.cq-scene-cap {
+  position: absolute; left: 50%; top: calc(11vh + 18px); z-index: 7; transform: translateX(-50%); max-width: min(720px, 86vw);
+  padding: 8px 16px; border-radius: 6px; background: rgba(6, 10, 18, 0.66); color: #fff; font-size: 17px; font-weight: 600; text-align: center;
+  opacity: 0; transition: opacity 0.35s; pointer-events: none;
+}
+.cq-scene-cap.on { opacity: 1; }
+.cq-passed {
+  position: absolute; left: 50%; top: 32%; z-index: 8; transform: translate(-50%, -50%); text-align: center; pointer-events: none;
+  color: var(--cq-gold); text-shadow: 0 3px 22px rgba(0, 0, 0, 0.75); opacity: 0;
+}
+.cq-passed.on { animation: cq-passed 4.2s ease both; }
+.cq-passed b { display: block; font-size: clamp(38px, 7vw, 76px); font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
+.cq-passed span { display: block; margin-top: 8px; font-size: 16px; font-weight: 700; letter-spacing: 0.22em; color: #fff; text-transform: uppercase; }
+@keyframes cq-passed { 0% { opacity: 0; transform: translate(-50%, -40%) scale(1.06); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }

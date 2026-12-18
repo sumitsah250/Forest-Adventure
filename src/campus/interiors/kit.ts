@@ -17,7 +17,7 @@ export type Mat =
   // furniture and fittings
   | 'wood' | 'darkwood' | 'plywood' | 'metal' | 'steel' | 'chrome' | 'machine' | 'machineDark' | 'yellow' | 'red' | 'orange' | 'blue'
   | 'green' | 'cream' | 'white' | 'black' | 'rubber' | 'fabric' | 'mattress' | 'pillow' | 'cushion' | 'chair' | 'paper' | 'books'
-  | 'board' | 'greenboard' | 'screen' | 'light' | 'plant' | 'soil' | 'water' | 'sign'
+  | 'board' | 'greenboard' | 'screen' | 'light' | 'plant' | 'soil' | 'water' | 'sign' | 'menu'
   // invisible (colliders only)
   | 'none';
 
@@ -46,6 +46,11 @@ export interface Room {
   doors: { u: number; v: number; side: Side | null }[];
   /** Wall to treat as the front (board, stage, counter): the one farthest from the doors. */
   front: Side;
+  /**
+   * The windows in the room's walls: the side they are on, their span along it (a..b, in u for the v sides and in
+   * v for the u sides) and their height above the floor (sill y0 to head y1). Hang nothing over them.
+   */
+  windows: { side: Side; a: number; b: number; y0: number; y1: number }[];
   /** True when the point is on this room's floor, clear of doorways and of solid things placed so far. */
   free(u: number, v: number, r?: number): boolean;
   /** True when a w (along u) × d (along v) footprint centred at (u, v) fits the same way. */
@@ -80,6 +85,18 @@ export interface Kit {
    * is π/2). False when the model isn't loaded: the caller draws its own version.
    */
   prop?(id: PropId, u: number, v: number, y: number, rot: number): boolean;
+  /**
+   * A named spot in the room for story scenes (interiors/sets.ts): where someone stands or sits, or what the camera
+   * looks at, at (u, v) and `y` above the floor, facing `rot` (as for `prop`). Kept after the room's contents are
+   * dropped, so a scene can find it again.
+   */
+  mark?(name: string, u: number, v: number, y: number, rot: number): void;
+  /**
+   * A picture on a plane (a campus map, an evidence board, a drawing, a screen): w × h metres, centred at (u, v)
+   * and `y` above the floor, its face turned `rot` (as for `prop`); `flat` lays it face up (y is then its height).
+   * `tex` names a texture in interiors/storyTex.ts. Only the story's rooms use these: each is a draw call.
+   */
+  poster?(tex: string, u: number, v: number, y: number, w: number, h: number, rot: number, flat?: boolean): void;
 }
 
 export type Furnisher = (room: Room, k: Kit) => void;
@@ -116,12 +133,15 @@ export class Batch {
   /**
    * Box centred at (x, y, z), w × h × d, turned by ry about y (three.js rotation.y). A metric material's v
    * runs up the sides from the box's foot, or from `vFrom` metres (a wall over a door: its height above the floor).
+   * `pitch` tilts it about its own x first (rotation.x, Euler order 'YXZ'): a stair's waist slab or handrail.
    */
-  box(m: Mat, w: number, h: number, d: number, x: number, y: number, z: number, ry: number, vFrom = 0): void {
+  box(m: Mat, w: number, h: number, d: number, x: number, y: number, z: number, ry: number, vFrom = 0, pitch = 0): void {
     if (m === 'none') return;
     const L = this.get(m);
     const c = Math.cos(ry);
     const s = Math.sin(ry);
+    const pc = Math.cos(pitch);
+    const ps = Math.sin(pitch);
     const hw = w / 2;
     const hh = h / 2;
     const hd = d / 2;
@@ -135,17 +155,22 @@ export class Batch {
       [0, 0, 1, 1, 0, 0, 0, 1, 0, hw, hh],
       [0, 0, -1, -1, 0, 0, 0, 1, 0, hw, hh],
     ];
-    for (const [nx, ny, nz, ax, ay, az, bx, by, bz, ha, hb] of faces) {
+    for (const [nx, ny0, nz0, ax, ay, az, bx, by, bz, ha, hb] of faces) {
       const cxl = nx * hw;
-      const cyl = ny * hh;
-      const czl = nz * hd;
+      const cyl = ny0 * hh;
+      const czl = nz0 * hd;
       const base = L.pos.length / 3;
+      // The tilt about x (none when pitch is 0), then the turn about y.
+      const ny = ny0 * pc - nz0 * ps;
+      const nz = ny0 * ps + nz0 * pc;
       const wnx = nx * c + nz * s;
       const wnz = -nx * s + nz * c;
       for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
         const lx = cxl + ax * ha * sa + bx * hb * sb;
-        const ly = cyl + ay * ha * sa + by * hb * sb;
-        const lz = czl + az * ha * sa + bz * hb * sb;
+        const ly0 = cyl + ay * ha * sa + by * hb * sb;
+        const lz0 = czl + az * ha * sa + bz * hb * sb;
+        const ly = ly0 * pc - lz0 * ps;
+        const lz = ly0 * ps + lz0 * pc;
         L.pos.push(x + lx * c + lz * s, y + ly, z - lx * s + lz * c);
         L.nor.push(wnx, ny, wnz);
         if (metric) L.uv.push(((sa + 1) * ha) / metric, ((sb + 1) * hb + vFrom) / metric);
@@ -458,6 +483,8 @@ export function palette(): Record<Mat, THREE.Material> {
     books: std('#ffffff', { map: booksTexture(), roughness: 0.8 }),
     board: std('#f7f7f2', { roughness: 0.3 }),
     greenboard: std('#ffffff', { map: chalkTexture(), roughness: 0.85 }),
+    // The canteen's menu board (each face shows the whole board, the right way round).
+    menu: std('#ffffff', { map: menuTexture(), roughness: 0.9 }),
     screen: glow(std('#15181c', { roughness: 0.25, metalness: 0.2, emissive: '#29486b' }), 0.55, 0),
     light: glow(new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fff4dc' }), 1.6, 0.05),
     plant: std('#3d7a2c', { roughness: 0.85 }),
@@ -725,6 +752,52 @@ function booksTexture(): THREE.CanvasTexture {
       x.fillStyle = '#5a3b24';
       x.fillRect(0, top + 45, 256, 6);
     }
+  });
+}
+
+/** A campus canteen's menu chalked on a blackboard in a wooden frame: what's on, and the price in rupees. */
+function menuTexture(): THREE.CanvasTexture {
+  const r = seeded(29);
+  const W = 512;
+  const H = 288;
+  return canvasTex(W, H, (x) => {
+    x.fillStyle = '#20262a';
+    x.fillRect(0, 0, W, H);
+    // Old chalk wiped off, in smudges.
+    for (let i = 0; i < 60; i += 1) {
+      x.fillStyle = `rgba(230,230,220,${0.02 + r() * 0.04})`;
+      x.fillRect(r() * W, r() * H, 40 + r() * 120, 8 + r() * 24);
+    }
+    const chalk = (s: string, px: number, py: number, size: number, color = 'rgba(245,243,232,0.92)', align: CanvasTextAlign = 'left') => {
+      x.font = `600 ${size}px "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", cursive`;
+      x.textAlign = align;
+      x.fillStyle = color;
+      x.fillText(s, px, py);
+    };
+    chalk('CANTEEN MENU', W / 2, 46, 34, 'rgba(250,214,120,0.95)', 'center');
+    x.strokeStyle = 'rgba(245,243,232,0.6)';
+    x.lineWidth = 2;
+    x.beginPath();
+    x.moveTo(120, 60);
+    x.lineTo(W - 120, 60);
+    x.stroke();
+    const items: [string, string][] = [
+      ['Chiya', '20'], ['Black coffee', '35'], ['Samosa', '25'], ['Aloo chop', '25'], ['Sel roti', '30'],
+      ['Chowmein', '90'], ['Momo (veg)', '100'], ['Momo (buff)', '130'], ['Thukpa', '110'], ['Dal bhat set', '150'],
+    ];
+    items.forEach(([name, price], i) => {
+      const col = i < 5 ? 0 : 1;
+      const row = i % 5;
+      const px = 34 + col * 244;
+      const py = 98 + row * 38;
+      chalk(name, px, py, 21);
+      chalk(`Rs ${price}`, px + 214, py, 21, 'rgba(245,243,232,0.92)', 'right');
+    });
+    x.textAlign = 'left';
+    // The frame.
+    x.strokeStyle = '#7a5434';
+    x.lineWidth = 14;
+    x.strokeRect(0, 0, W, H);
   });
 }
 

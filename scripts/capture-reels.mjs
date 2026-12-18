@@ -525,6 +525,41 @@ const REELS = {
       { card: 'end', name: 'end', dur: 6.0 },
     ],
   },
+  // The view: slow held shots of the campus and the real range behind it (Machhapuchhre, Annapurna South), from
+  // first light to dusk; then the storm, the lights out, a flash on the mountains, and SOMETHING IS COMING.
+  // Telephoto keys are absolute (a fourth `true`), aimed from the summits' real coordinates.
+  9: {
+    file: 'day-4-the-view.mp4',
+    story: 2,
+    style: 'dawn',
+    grade: 'contrast(1.06) saturate(1.08)',
+    segs: [
+      { card: 'open', name: 'open', dur: 4.0 },
+      { name: 'first-light', dur: 5.4, sky: 'dawn', ...DAY, fadeIn: 0.8, fadeOut: 0.35,
+        cam: [[40, 95, 150, true], [36, 98, 138, true]], look: [[-389, 554, -2784, true], [-351, 582, -2797, true]], fov: [26, 22],
+        titles: [TAG('MACHHAPUCHHRE · 6,993 M', [-2960, -26960], 1.0, 5.1)] },
+      { name: 'rise', dur: 5.6, sky: 'dawn', ...DAY, fadeIn: 0.35,
+        cam: [[60, 20, 160], [58, 46, 175], [55, 90, 198]], look: [[55, 10, 90, true], [45, 60, -400, true], [35, 180, -1300, true]], fov: 58,
+        titles: [T('THE MOUNTAINS', 1.2, 5.4, 0.45, { size: 92, style: 'spread' }), T('ARE REAL', 2.0, 5.4, 0.52, { size: 92, style: 'spread' })] },
+      { name: 'campus', dur: 5.0, sky: 'day', ...DAY,
+        cam: [[250, 110, 290], [205, 88, 200], [165, 66, 120]], look: [[60, 10, -150], [60, 14, -160], [58, 20, -170]], fov: 52,
+        titles: [T('THE CAMPUS', 0.6, 4.8, 0.45, { size: 92, style: 'spread' }), T('IS REAL', 1.4, 4.8, 0.52, { size: 92, style: 'spread' })] },
+      { name: 'kalki', dur: 4.4, sky: 'dusk', ...DAY, kalki: { x: -40, z: 50, heading: 2, lights: true },
+        orbit: { x: -40, z: 50, r: [6.8, 5.2], h: [0.7, 1.05], a: [2.7, 1.5], lookH: 0.95 }, fov: 40 },
+      { name: 'alpenglow', dur: 5.2, sky: 'dusk', ...DAY, fadeOut: 0.5,
+        cam: [[-20, 150, 120, true], [-14, 151, 114, true]], look: [[-1419, 497, -2511, true], [-1034, 483, -2688, true]], fov: 28,
+        titles: [TAG('ANNAPURNA SOUTH · 7,219 M', [-16656, -29197], 0.8, 4.9)] },
+      { name: 'storm', dur: 4.6, ...NIGHT, power: 0, flashes: [1.3, 3.4], fadeIn: 0.4,
+        cam: [[205, 70, 120], [170, 46, 40], [140, 30, -20]], look: [[95, 6, -120], [90, 6, -140], [85, 8, -160]], fov: 66 },
+      { name: 'text-coming', black: true, dur: 3.4, titles: [
+        T('SOMETHING', 0.3, 3.2, 0.45, { size: 104, weight: 700, track: 0.24 }),
+        T('IS COMING', 1.2, 3.2, 0.53, { size: 104, weight: 700, track: 0.24 }),
+      ] },
+      { name: 'dawn', dur: 4.4, sky: 'dawn', day: 1, fadeIn: 0.4, fadeOut: 0.8,
+        cam: [[150, 18, 160], [125, 52, 190], [100, 96, 225]], look: [[95, 12, 0], [75, 40, -150], [60, 80, -400]], fov: 62 },
+      { card: 'end', name: 'end', dur: 5.8 },
+    ],
+  },
 };
 
 // ------------------------------------------------------------------ server, browser, ffmpeg
@@ -1790,7 +1825,8 @@ function installFilm({ W, H, grade }) {
     return x;
   };
   const where = (k) => {
-    if (Array.isArray(k)) return new V3(k[0], hAt(k[0], k[2]) + k[1], k[2]);
+    // A fourth element `true` makes the height absolute (game y), for aiming at something far off.
+    if (Array.isArray(k)) return new V3(k[0], (k[3] ? 0 : hAt(k[0], k[2])) + k[1], k[2]);
     const s = C.missions.resolve(k.at, 'film');
     // (A Where with dx/dz is already offset; `off` adds the camera's own offset and height.)
     const x = s.x + k.off[0];
@@ -2196,7 +2232,7 @@ function installFilm({ W, H, grade }) {
       if (film.fx) C.explosions.update(1 / 30, cam);
       // The names: in after half a second, out before the cut.
       film.labelA = film.labels ? Math.max(0, Math.min(1, (t - 0.5) / 0.4, (s.dur - 0.2 - t) / 0.3)) : 0;
-      film.fov = fovNow ?? s.fov ?? 52;
+      film.fov = fovNow ?? (Array.isArray(s.fov) ? lerp(s.fov[0], s.fov[1], smooth(k)) : s.fov) ?? 52;
       film.shadowAt = s.top || s.split || s.drop ? film.look.clone() : film.look.clone().lerp(film.pos, 0.35);
       if (s.power !== undefined) film.power = powerAt(s.power, t);
       film.flash = 0;
@@ -3411,6 +3447,61 @@ async function composeScore({ id, plan }) {
     boom(campus.big[0], 1.1);
     chord(campus.big[0], end.t - campus.big[0] + 0.5, [98, 146.8, 196, 246.9, 293.7], 0.04);
     swell(campus.big[1], 1.0, 0.2);
+  } else if (id === 9) {
+    // THE VIEW. Birdsong at first light over a slow pad (D A Bm G at 66 bpm) and a soft pluck that grows a gentle
+    // kick over the campus; a ping and a bell on each summit's name, a soft hit and a bell on each big line, warm
+    // chords at dusk. Then it all stops on the cut to the storm: a drone, rain, thunder on the lightning, heartbeats,
+    // a riser into the last words and a hit on each; dawn's chord into the end card.
+    sting('dawn', 'open', open.t, open.dur);
+    sting('dawn', 'end', end.t, end.dur);
+    const first = S('first-light');
+    const campus = S('campus');
+    const kalki = S('kalki');
+    const glow = S('alpenglow');
+    const storm = S('storm');
+    const coming = S('text-coming');
+    const dawn = S('dawn');
+    birds(first.t, campus.t + campus.dur);
+    const beat = 60 / 66;
+    const prog = [[146.8, 185, 220], [110, 138.6, 164.8], [123.5, 146.8, 185], [98, 123.5, 146.8]];
+    for (let t = first.t + 0.2, n = 0; t < storm.t - 0.3; t += beat / 2, n += 1) {
+      const ch = prog[Math.floor(n / 8) % 4];
+      const grow = Math.min(1, (t - first.t) / 10);
+      pluck(t, ch[[0, 1, 2, 1][n % 4]] * 2, 0.022 + 0.018 * grow, 0.6, n % 2 ? 0.25 : -0.25);
+      if (n % 8 === 0) {
+        chord(t, beat * 4 + 0.3, ch, 0.03);
+        osc('sine', ch[0] / 2, t, t + beat * 4, bass, 0.18, { a: 0.3, r: 0.8 });
+      }
+      if (t >= campus.t && t < glow.t && n % 4 === 0) kick(t, 0.45);
+      if (t >= kalki.t && t < glow.t && n % 2 === 1) hat(t, 0.3);
+    }
+    for (const s of plan.segs) {
+      for (const tt of s.tags ?? []) {
+        for (let i = 0; i < 4; i += 1) tick(tt + i * 0.06, 0.7);
+        bell(tt + 0.05, 1174.7, 0.03, 2.4);
+      }
+      if (s.name !== 'text-coming') {
+        for (const tt of s.big ?? []) {
+          boom(tt, 0.5);
+          bell(tt + 0.02, 880, 0.025, 2.2);
+        }
+      }
+      for (const f of s.flashes) thunder(f);
+    }
+    chord(glow.t, glow.dur + 0.6, [146.8, 220, 293.7, 370, 440], 0.035);
+    rain(storm.t, coming.t + 0.4, 0.9);
+    drone(storm.t, coming.t + coming.dur, 49, 0.035);
+    boom(storm.t + 0.05, 0.9);
+    braam(storm.t + 0.05, 3.4, 49);
+    heartbeat(storm.t + 0.6, 0.8);
+    heartbeat(storm.t + 1.9, 0.7);
+    riser(coming.t - 1.8, coming.t - 0.02);
+    const [c1, c2] = coming.titles;
+    boom(c1, 1.1);
+    boom(c2, 1.4);
+    braam(c2, 3.0, 49);
+    chord(dawn.t + 0.1, dawn.dur + 0.4, [146.8, 220, 293.7, 370], 0.04);
+    swell(end.t + 0.3, 1.2, 0.2);
   }
 
   const buf = await ac.startRendering();

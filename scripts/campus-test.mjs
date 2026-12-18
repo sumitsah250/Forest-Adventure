@@ -6,12 +6,12 @@
 //
 // Starts its own Vite server on port 5198. Add `low` / `medium` / `high` to pick a preset, then 1 or 2 for the story version.
 
-import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const mode = process.argv[2] ?? 'shots';
@@ -22,16 +22,14 @@ const outDir = join(root, 'test-results');
 await mkdir(outDir, { recursive: true });
 const executablePath = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((p) => existsSync(p));
 
-function startServer() {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), '--port', String(port), '--strictPort'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
-    let done = false;
-    proc.stdout.on('data', (d) => {
-      if (!done && /Local:|ready in/i.test(d.toString())) { done = true; resolve(proc); }
-    });
-    proc.stderr.on('data', (d) => process.stderr.write(d));
-    proc.on('exit', (code) => { if (!done) reject(new Error(`vite exited ${code}`)); });
-  });
+/**
+ * Vite in this process with no hot reload and no file watching: an edit to src (another session's, say) mid-run
+ * would otherwise reload the page and end the run. It serves what src held when each module was first asked for.
+ */
+async function startServer() {
+  const server = await createServer({ root, logLevel: 'error', server: { port, strictPort: true, hmr: false, watch: null } });
+  await server.listen();
+  return { kill: () => void server.close() };
 }
 
 const server = await startServer();
@@ -120,6 +118,11 @@ try {
           c.cutscenes.skip();
           return { ui: 'cutscene' };
         }
+        // Story 2's scenes (scenes.ts): skipped too (a skipped scene still finds its clues and moves its people).
+        if (c.scenes?.playing) {
+          c.scenes.skip();
+          return { ui: 'scene' };
+        }
         if (q('.cq-complete')) return { ui: 'complete' };
         // A finished story shows its ending screen (checked first: free roam waits behind it).
         if (q('.cq-ending')) return { ui: 'ending' };
@@ -136,11 +139,30 @@ try {
         }
         if (q('.cq-dialog, .cq-message')) return { ui: 'dialog' };
         const st = m.stepDef;
-        return { ui: 'none', index: m.index, step: m.step, kind: st?.kind ?? null, target: m.riddle ? { x: m.riddle.spot.x, z: m.riddle.spot.z, label: 'riddle' } : m.targets(c.kart.position).main, mode: c.mode };
+        // A scene that waits for the player: inside its room's door (or at its place outdoors).
+        let room = null;
+        if (st?.kind === 'scene') {
+          const sd = c.scenes?.get(st.id);
+          const ms = sd?.room ? c.world.interiors.marks(sd.room.building, sd.room.room, sd.room.floor ?? 0, sd.room.near) : null;
+          const d = ms?.get('door:in') ?? ms?.get('centre');
+          if (d) room = { x: d.x, y: d.y, z: d.z };
+        }
+        return { ui: 'none', index: m.index, step: m.step, kind: st?.kind ?? null, room, target: m.riddle ? { x: m.riddle.spot.x, z: m.riddle.spot.z, label: 'riddle' } : m.targets(c.kart.position).main, mode: c.mode };
       });
       const key = JSON.stringify(s);
       same = key === lastKey ? same + 1 : 0;
       lastKey = key;
+      // The real-driving autopilot wedged on a kerb for a ring (it only reverses so far): put Kalki at the ring and go
+      // on, so the rest of the story is still played. Logged, so a run that needs it says so.
+      if (same === 40 && s.kind === 'drive' && s.mode === 'kart' && s.target) {
+        console.log(`  autopilot wedged before ${s.target.label}: Kalki placed at it`);
+        await page.evaluate(([x, z]) => {
+          const c = window.__campus;
+          c.kart.place(x, z, c.kart.heading, c.ground);
+        }, [s.target.x, s.target.z]);
+        await wait(200);
+        continue;
+      }
       if (same > 60) {
         // Where things stand, for the report: player and kart positions and a screenshot.
         const where = await page.evaluate(() => { const c = window.__campus; const f = (v) => `(${v.x.toFixed(1)}, ${v.y.toFixed(1)}, ${v.z.toFixed(1)})`; return `player ${f(c.player.renderPos)} kart ${f(c.kart.position)} speed ${c.kart.vehicle.phys.speed.toFixed(2)}`; });
@@ -164,6 +186,15 @@ try {
         await wait(1800);
         await shot('accuse-solved');
         await wait(4000);
+      }
+      else if (s.ui === 'none' && s.kind === 'scene' && s.room) {
+        // Walk into the scene's room (a teleport to just inside its door).
+        await page.evaluate(([x, y, z]) => {
+          const c = window.__campus;
+          if (c.mode === 'kart') c.exitKart();
+          c.player.teleport(x, y + 0.05, z, 0);
+        }, [s.room.x, s.room.y, s.room.z]);
+        await wait(400);
       }
       else if (s.ui === 'none' && s.kind === 'hold' && s.target) {
         // Hold-to-pull: stand at the device and hold E.

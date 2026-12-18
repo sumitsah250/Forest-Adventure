@@ -1,6 +1,6 @@
 CAMPUS QUEST V2
 
-> **Superseded as the active campaign by story 3, [STORY_V3_TECHFEST.md](STORY_V3_TECHFEST.md) (2026-12-02).** Story 2 stays playable, unchanged, with `?story=2`; this document still describes it exactly. Nothing in it (Sumit as culprit, the meanings of c1-c14) applies to story 3.
+> **Superseded as the active campaign by story 3, [STORY_V3_TECHFEST.md](STORY_V3_TECHFEST.md) (2026-12-02).** Story 2 stays playable with `?story=2` (or its name on the title menu); this document still describes it exactly. Nothing in it (Sumit as culprit, the meanings of c1-c14) applies to story 3. Since 2026-12-09 story 2 also has its own score, to BUILD_PLAN.md's SOUND DIRECTION (`src/campus/storyMusic.ts`, see PROGRESS.md); the story itself is unchanged.
 
 1. PREMISE
 The night before the tech fest at IOE Pashchimanchal Campus (WRC), Pokhara. At 6:52 PM the power dies. MITRA, the campus AI, locks every gate and names the PLAYER as the intruder on every speaker and screen. At 6:00 AM MITRA will send the breach report to the Campus Chief and the exam paper will leak under the player's login. The player has one night to find out who really did it. Tone: a fast campus thriller with humour. MITRA is not evil. It is obeying a poisoned order, planted by the hacker who built it.
@@ -96,3 +96,11 @@ Phase 5: M2 to M7, sunrise clock, C3 to C6.
 Phase 6: evidence board, M8 to M10, C7 to C10, ending and share card.
 Phase 7: mini-games and the long wait.
 Phase 8: polish: sound, MITRA voice, par times, phone performance, and one file listing every text string for my review.
+
+10. PRESENTATION (2026-12-17; the plan is STORY_V2_CINEMATIC_PLAN.md, the choices DECISIONS.md 107-110)
+The story above is unchanged; this is how it is told.
+- Scenes: briefings, discoveries and turns are played in real rooms with the people in them acting and a camera that cuts between them (src/campus/scenes.ts; the scenes are src/campus/story/v2/scenes.ts, their words text.ts `sc` and the missions' own lines). Tap for the next line, hold to skip.
+- Each mission: a scene (indoors where it can be), a planning beat where there is one, the mission's title card, the gameplay as in section 4, an outro scene, "Mission passed" and the results. The next briefing waits in its room; the player walks or drives there.
+- Rooms: the MITRA Lab (RIC Computer Lab 1) is Asha's base and holds the evidence board. The Exam Section (prologue), Automobile Workshop II, the Power House control room, the Cafeteria, Chhetri sir's office, the Store, the WRC Library's issue desk, the Geomatics GIS Lab, the boys' hostel common room (Mama's night base, where Asha hides in M8-M9), Computer Lab 2 of the Dept. of Electronics and Computer, the Administration Block's meeting room (M10's plan) and the Auditorium's stage (the ending).
+- M1 opens at 6:40 PM with the volunteer pass swiped at the Exam Section (section 2's 6:40 PM); a man in a navy suit with a yellow lanyard leaves the exam console as the player comes in. He is never named there.
+- M7's briefing is in the Geomatics GIS Lab, not BP Park (decision 108 replaces decision 7).

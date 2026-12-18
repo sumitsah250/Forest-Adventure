@@ -49,6 +49,13 @@ pages and bundles; the launcher (`src/launcher/`) downloads the assets listed in
 cache the worker serves from. A new release only downloads the files that changed. Icons come from
 `npm run icons` (needs local Chrome or Edge). None of this runs under `npm run dev`.
 
+## Windows desktop game
+
+`npm run dist:win` builds Campus Quest as a normal Windows program: `release/CampusAdventure-Setup.exe` (one
+installer to send to anyone, about 325 MB; no browser, Node.js or internet needed to play) and
+`release/README.txt` for players. Electron around the same production build; saves in `%APPDATA%\Campus Quest`.
+How it works, signing and testing (`npm run test:desktop`): [docs/DESKTOP.md](docs/DESKTOP.md).
+
 ## Deploy
 
 `Dockerfile` builds the site and serves it with nginx on port 80 (`docker-compose.yml` wraps it). On Coolify:

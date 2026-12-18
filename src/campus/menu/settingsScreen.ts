@@ -2,6 +2,7 @@
 // reads. Changes are a draft until Apply; volumes and brightness are heard and seen while you change them,
 // and Cancel puts them back. The graphics rows rebuild the world, so applying one of them asks to restart.
 
+import { desktop } from '../../desktop.ts';
 import { DEFAULTS, PRESETS, SHADOW_LEVELS, detectQuality, presetShadows, resolvePreset, saveSettings, type GraphicsCustom, type Quality, type Settings, type ShadowQuality } from '../../core/settings.ts';
 import { confirmBox, el, esc, hint, isBack, isDown, isLeft, isRight, isUp, tabs, type MenuHost, type Sfx } from './kit.ts';
 
@@ -58,15 +59,26 @@ function rows(noGraphics: boolean): { tab: string; rows: Row[] }[] {
     {
       tab: 'Display',
       rows: [
-        {
-          id: 'window', label: 'Window mode', desc: 'Fill the whole screen, or play in the browser window. Esc leaves full screen too (the browser asks for it).',
-          opts: () => [{ v: false, label: 'Windowed' }, { v: true, label: 'Fullscreen' }],
-          get: () => !!document.fullscreenElement, instant: true, hidden: !fsOk,
-          set: (_d, v) => {
-            if (v) void document.documentElement.requestFullscreen?.().catch(() => undefined);
-            else if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+        desktop
+          ? {
+            // The desktop app: its own window, full screen (the whole monitor) or windowed; Esc stays the game's
+            // pause key. F11 and Alt+Enter switch too on Windows, Ctrl+Cmd+F on a Mac.
+            id: 'window', label: 'Window mode', desc: desktop.mac
+              ? 'Fullscreen covers the whole display; Windowed can be moved and resized. Ctrl+Cmd+F or the green window button switches at any time.'
+              : 'Fullscreen covers the whole monitor (borderless); Windowed can be moved, resized and maximised. F11 or Alt+Enter switches at any time.',
+            opts: () => [{ v: false, label: 'Windowed' }, { v: true, label: 'Fullscreen' }],
+            get: () => desktop?.isFullscreen() ?? false, instant: true,
+            set: (_d, v) => desktop?.setFullscreen(v as boolean),
+          }
+          : {
+            id: 'window', label: 'Window mode', desc: 'Fill the whole screen, or play in the browser window. Esc leaves full screen too (the browser asks for it).',
+            opts: () => [{ v: false, label: 'Windowed' }, { v: true, label: 'Fullscreen' }],
+            get: () => !!document.fullscreenElement, instant: true, hidden: !fsOk,
+            set: (_d, v) => {
+              if (v) void document.documentElement.requestFullscreen?.().catch(() => undefined);
+              else if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+            },
           },
-        },
         {
           id: 'res', label: 'Render resolution', desc: 'How many pixels the 3D view draws, against your screen\'s. Lower is smoother on a laptop. When frames run slow the game also lowers it by itself for a while.',
           opts: () => [0.5, 0.6, 0.75, 0.85, 1, 1.25, 1.5].map((v) => ({ v, label: pct(v) })),
@@ -132,11 +144,11 @@ function rows(noGraphics: boolean): { tab: string; rows: Row[] }[] {
       tab: 'Audio',
       rows: [
         { id: 'master', label: 'Master volume', desc: 'Everything.', slider: { min: 0, max: 1, step: 0.05, fmt: pct }, get: (d) => d.masterVolume, set: (d, v) => (d.masterVolume = v as number) },
-        { id: 'music', label: 'Music', desc: 'The music under the menus and in the garage. (Play itself has no music: the campus has its own sound.)', slider: { min: 0, max: 1, step: 0.05, fmt: pct }, get: (d) => d.musicVolume, set: (d, v) => (d.musicVolume = v as number) },
+        { id: 'music', label: 'Music', desc: 'The music under the menus and in the garage, and the score of the Go-Kart Grand Prix. (Walking and driving round campus have no music: the campus has its own sound.)', slider: { min: 0, max: 1, step: 0.05, fmt: pct }, get: (d) => d.musicVolume, set: (d, v) => (d.musicVolume = v as number) },
         { id: 'sfx', label: 'Sound effects', desc: 'Footsteps, the T-scale, impacts, pick-ups, voices in conversations and the interface clicks.', slider: { min: 0, max: 1, step: 0.05, fmt: pct }, get: (d) => d.sfxVolume, set: (d, v) => (d.sfxVolume = v as number) },
         { id: 'amb', label: 'Ambience', desc: 'Rain, thunder, wind, crickets and the town; in the menus, the road beyond the wall and the workshop.', slider: { min: 0, max: 1, step: 0.05, fmt: pct }, get: (d) => d.ambienceVolume, set: (d, v) => (d.ambienceVolume = v as number) },
         { id: 'veh', label: 'Vehicles', desc: 'Kalki\'s engine, tyres and wind, the motorbike, and the rivals in the Grand Prix.', slider: { min: 0, max: 1, step: 0.05, fmt: pct }, get: (d) => d.vehicleVolume, set: (d, v) => (d.vehicleVolume = v as number) },
-        { id: 'voice', label: 'Character voices', desc: 'The story\'s conversations, radio calls and cutscene lines read aloud, each character in a voice of their own (your browser\'s speech voices). 0% turns them off.', slider: { min: 0, max: 1, step: 0.05, fmt: (v) => (v <= 0 ? 'Off' : pct(v)) }, get: (d) => d.voiceVolume, set: (d, v) => (d.voiceVolume = v as number) },
+        { id: 'voice', label: 'Character voices', desc: 'The story\'s conversations, radio calls and cutscene lines read aloud, each character in a voice of their own (recorded voices in Blackout at WRC; your browser\'s speech voices in the other stories). 0% turns them off.', slider: { min: 0, max: 1, step: 0.05, fmt: (v) => (v <= 0 ? 'Off' : pct(v)) }, get: (d) => d.voiceVolume, set: (d, v) => (d.voiceVolume = v as number) },
       ],
     },
     {
@@ -146,6 +158,8 @@ function rows(noGraphics: boolean): { tab: string; rows: Row[] }[] {
         { id: 'pad', label: 'Controller look speed', desc: 'How fast the right stick turns the camera.', slider: { min: 0.5, max: 2, step: 0.05, fmt: (v) => `${v.toFixed(2)}×` }, get: (d) => d.padLook, set: (d, v) => (d.padLook = v as number) },
         { id: 'invert', label: 'Invert Y axis', desc: 'On foot: pushing the mouse (or stick) up looks down.', opts: () => [{ v: false, label: 'Off' }, { v: true, label: 'On' }], get: (d) => d.invertY, set: (d, v) => (d.invertY = v as boolean) },
         { id: 'fov', label: 'Field of view', desc: 'How much of the world the camera takes in. Kalki widens it further with speed and boost.', slider: { min: 55, max: 90, step: 1, fmt: (v) => `${Math.round(v)}°` }, get: (d) => d.fov, set: (d, v) => (d.fov = v as number) },
+        { id: 'shake', label: 'Camera shake', desc: 'How much the view jolts on hard landings, impacts and explosions, and drifts at a full sprint. 0% keeps it steady.', slider: { min: 0, max: 1, step: 0.05, fmt: (v) => (v <= 0 ? 'Off' : pct(v)) }, get: (d) => d.cameraShake ?? 1, set: (d, v) => (d.cameraShake = v as number) },
+        { id: 'slowmo', label: 'Slow motion', desc: 'A beat of slow motion on big moments (a heavy blow, a crash, a near miss) and a split-second pause on hard impacts.', opts: () => [{ v: true, label: 'On' }, { v: false, label: 'Off' }], get: (d) => d.slowMotion ?? true, set: (d, v) => (d.slowMotion = v as boolean) },
       ],
     },
   ];

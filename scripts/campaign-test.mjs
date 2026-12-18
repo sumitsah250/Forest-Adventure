@@ -438,7 +438,7 @@ try {
       await page.waitForTimeout(800);
       const t = await page.evaluate(() => {
         const c = window.__campus;
-        return { trial: !!c.extras.trial, best: c.profile.best['v3-side-sprint'] ?? null, ghost: !!localStorage.getItem('campus-trial-ghost-fest-v1'), ringGhost: !!localStorage.getItem('campus-trial-ghost-v1'), trialBest: c.profile.trialBest, story: c.profile.story, stars: c.profile.stars['v3-side-sprint'] ?? null };
+        return { trial: !!c.extras.trial, best: c.profile.best['v3-side-sprint'] ?? null, ghost: !!localStorage.getItem('campus-trial-ghost-fest-v1'), ringGhost: !!localStorage.getItem('campus-trial-ghost-v2'), trialBest: c.profile.trialBest, story: c.profile.story, stars: c.profile.stars['v3-side-sprint'] ?? null };
       });
       check('sprint: the run starts at its gate and finishes at its last ring', started === 'v3-side-sprint' && !t.trial && t.best !== null, `started ${started} best ${t.best}`);
       check('sprint: its own best and ghost; the ring trial\'s best and ghost untouched', t.ghost && !t.ringGhost && t.trialBest === 58.4 && t.story === 12, JSON.stringify(t));

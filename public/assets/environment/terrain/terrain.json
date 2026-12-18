@@ -1,0 +1,187 @@
+{
+  "generatedBy": "scripts/build-himalaya.mjs",
+  "origin": {
+    "lat": 28.25425085,
+    "lon": 83.97595835
+  },
+  "base": 901.1,
+  "sources": [
+    "Elevation: SRTM 1 arc-second (NASA/USGS, public domain) via AWS Terrain Tiles (Mapzen/Tilezen, terrarium)",
+    "Surface reflectance: Copernicus Sentinel-2 L2A, 2023-11-16, tiles 44RQS 45RTM 44RQR 45RTL 44RQT 45RTN (AWS Open Data sentinel-cogs). Contains modified Copernicus Sentinel data 2023."
+  ],
+  "imageSun": {
+    "azimuth": 161,
+    "elevation": 41
+  },
+  "regions": [
+    {
+      "name": "inner",
+      "x0": -10240,
+      "z0": -10240,
+      "size": [
+        20480,
+        20480
+      ],
+      "px": [
+        2048,
+        2048
+      ],
+      "metresPerPixel": 10
+    },
+    {
+      "name": "mid",
+      "x0": -32768,
+      "z0": -49152,
+      "size": [
+        65536,
+        65536
+      ],
+      "px": [
+        2048,
+        2048
+      ],
+      "metresPerPixel": 32
+    },
+    {
+      "name": "outer",
+      "x0": -81920,
+      "z0": -81920,
+      "size": [
+        163840,
+        163840
+      ],
+      "px": [
+        2048,
+        2048
+      ],
+      "metresPerPixel": 80
+    }
+  ],
+  "meshes": {
+    "inner": {
+      "grid": 2048,
+      "step": 10,
+      "half": 10240,
+      "vertexCount": 65941,
+      "chunks": {
+        "high": [
+          {
+            "start": 0,
+            "count": 136302
+          },
+          {
+            "start": 136302,
+            "count": 119016
+          },
+          {
+            "start": 255318,
+            "count": 39105
+          },
+          {
+            "start": 294423,
+            "count": 100113
+          }
+        ],
+        "low": [
+          {
+            "start": 394536,
+            "count": 44973
+          },
+          {
+            "start": 439509,
+            "count": 40995
+          },
+          {
+            "start": 480504,
+            "count": 14010
+          },
+          {
+            "start": 494514,
+            "count": 37167
+          }
+        ]
+      },
+      "positions": 0,
+      "indices": 395646
+    },
+    "outer": {
+      "grid": 4096,
+      "step": 40,
+      "half": 81920,
+      "vertexCount": 59160,
+      "chunks": {
+        "high": [
+          {
+            "start": 0,
+            "count": 174474
+          },
+          {
+            "start": 174474,
+            "count": 52494
+          },
+          {
+            "start": 226968,
+            "count": 77301
+          },
+          {
+            "start": 304269,
+            "count": 49386
+          }
+        ],
+        "low": [
+          {
+            "start": 353655,
+            "count": 57087
+          },
+          {
+            "start": 410742,
+            "count": 12774
+          },
+          {
+            "start": 423516,
+            "count": 22260
+          },
+          {
+            "start": 445776,
+            "count": 11907
+          }
+        ]
+      },
+      "positions": 2522370,
+      "indices": 2877330
+    }
+  },
+  "bytes": 4708062,
+  "detail": {
+    "file": "detail.png",
+    "size": 512,
+    "layers": [
+      {
+        "id": "aerial_rocks_02",
+        "tile": 50,
+        "source": "https://polyhaven.com/a/aerial_rocks_02",
+        "license": "CC0"
+      },
+      {
+        "id": "aerial_grass_rock",
+        "tile": 15,
+        "source": "https://polyhaven.com/a/aerial_grass_rock",
+        "license": "CC0"
+      },
+      {
+        "id": "dirt_aerial_02",
+        "tile": 20,
+        "source": "https://polyhaven.com/a/dirt_aerial_02",
+        "license": "CC0"
+      }
+    ]
+  },
+  "trees": {
+    "count": 23530,
+    "within": [
+      470,
+      1150
+    ],
+    "file": "trees.bin"
+  }
+}

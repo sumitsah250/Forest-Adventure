@@ -14,11 +14,12 @@ const EPS = 1e-6;
 
 // ==================================================================== frames
 
-type Wall = 'front' | 'back' | 'left' | 'right';
+export type Wall = 'front' | 'back' | 'left' | 'right';
 
 /** Wall things already hung (boards, frames) or stood (cupboards), so others avoid them. */
 interface Mark { side: Side; a: number; b: number; y0: number; y1: number }
-interface Ctx { room: Room; k: Kit; marks: Mark[] }
+/** marks; and `glass`: the room's windows in the same terms (each wall's across axis), for wall things to keep off. */
+interface Ctx { room: Room; k: Kit; marks: Mark[]; glass: Mark[] }
 
 /** Unit (u, v) vectors of the depth axis (away from the front wall) and the across axis. */
 const AXES: Record<Side, readonly [number, number, number, number]> = {
@@ -30,9 +31,9 @@ const AXES: Record<Side, readonly [number, number, number, number]> = {
 const OPP: Record<Side, Side> = { u0: 'u1', u1: 'u0', v0: 'v1', v1: 'v0' };
 /** The wall whose outward normal is (du, dv). */
 const sideOf = (du: number, dv: number): Side => (du > 0.5 ? 'u1' : du < -0.5 ? 'u0' : dv > 0.5 ? 'v1' : 'v0');
-const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n));
+export const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n));
 
-class Frame {
+export class Frame {
   readonly c: Ctx;
   readonly side: Side;
   /** Across (x) and deep (f) extents and the clear height. */
@@ -91,6 +92,18 @@ class Frame {
     const du = df * this.fu + dx * this.xu;
     const dv = df * this.fv + dx * this.xv;
     return this.c.k.prop?.(id, u, v, y, Math.atan2(du, dv)) ?? false;
+  }
+
+  /** A named spot for story scenes (Kit.mark) at (f, x), y up, facing (df, dx) of this frame. */
+  stage(name: string, f: number, x: number, df: number, dx: number, y = 0): void {
+    const [u, v] = this.uv(f, x);
+    this.c.k.mark?.(name, u, v, y, Math.atan2(df * this.fu + dx * this.xu, df * this.fv + dx * this.xv));
+  }
+
+  /** A picture (Kit.poster) centred at (f, x), y up, its face toward (df, dx) of this frame; `flat`: face up. */
+  poster(tex: string, f: number, x: number, y: number, w: number, h: number, df: number, dx: number, flat = false): void {
+    const [u, v] = this.uv(f, x);
+    this.c.k.poster?.(tex, u, v, y, w, h, Math.atan2(df * this.fu + dx * this.xu, df * this.fv + dx * this.xv), flat);
   }
 
   local(u: number, v: number): { f: number; x: number } {
@@ -168,12 +181,21 @@ class Frame {
     this.c.marks.push({ side: this.side, a: x - w / 2, b: x + w / 2, y0, y1 });
   }
 
-  /** The clear spot on the front wall nearest `prefer` for a w-wide wall thing, or null. */
-  spot(w: number, y0: number, y1: number, prefer = 0): number | null {
+  /** True when a w-wide span of the front wall at x, heights y0..y1, stays off its windows (5 cm round them). */
+  glassFree(x: number, w: number, y0: number, y1: number): boolean {
+    return !this.c.glass.some((m) => m.side === this.side && x - w / 2 < m.b + 0.05 && x + w / 2 > m.a - 0.05 && y0 < m.y1 + 0.05 && y1 > m.y0 - 0.05);
+  }
+
+  /**
+   * The clear spot on the front wall nearest `prefer` for a w-wide wall thing, or null. Between the windows where it
+   * fits; over one only for `overGlass` (a classroom's board must go up: a front wall of windows still gets it).
+   */
+  spot(w: number, y0: number, y1: number, prefer = 0, overGlass = false): number | null {
     const xs: number[] = [];
     for (let x = -this.W / 2 + w / 2; x <= this.W / 2 - w / 2 + EPS; x += 0.1) xs.push(x);
     xs.sort((p, q) => Math.abs(p - prefer) - Math.abs(q - prefer));
-    for (const x of xs) if (this.wallFree(x, w, y0, y1)) return x;
+    for (const x of xs) if (this.wallFree(x, w, y0, y1) && this.glassFree(x, w, y0, y1)) return x;
+    if (overGlass) for (const x of xs) if (this.wallFree(x, w, y0, y1)) return x;
     return null;
   }
 
@@ -199,30 +221,39 @@ class Frame {
   }
 }
 
-function frameOf(room: Room, k: Kit): Frame {
-  return new Frame({ room, k, marks: [] }, room.front);
+export function frameOf(room: Room, k: Kit): Frame {
+  const c: Ctx = { room, k, marks: [], glass: [] };
+  // Each window as a mark on its wall's frame: its ends' across positions there.
+  for (const w of room.windows) {
+    const G = new Frame(c, w.side);
+    const along = w.side === 'u0' || w.side === 'u1';
+    const at = along ? room[w.side] : 0;
+    const [x0, x1] = [w.a, w.b].map((t) => (along ? G.local(at, t) : G.local(t, room[w.side])).x);
+    c.glass.push({ side: w.side, a: Math.min(x0, x1), b: Math.max(x0, x1), y0: w.y0, y1: w.y1 });
+  }
+  return new Frame(c, room.front);
 }
 
 /** Scores for Frame.run: lower is better. */
-const corners = (x: number): number => -Math.abs(x);
-const middle = (x: number): number => Math.abs(x);
+export const corners = (x: number): number => -Math.abs(x);
+export const middle = (x: number): number => Math.abs(x);
 /** Along wall frame G, nearer the back (door side) of frame F first. */
-const towardBack = (F: Frame, G: Frame) => (x: number): number => -F.from(G, 0.4, x).f;
-const towardFront = (F: Frame, G: Frame) => (x: number): number => F.from(G, 0.4, x).f;
+export const towardBack = (F: Frame, G: Frame) => (x: number): number => -F.from(G, 0.4, x).f;
+export const towardFront = (F: Frame, G: Frame) => (x: number): number => F.from(G, 0.4, x).f;
 /** Filter for Frame.run on wall G: the sb-wide thing stays out of F's depth band f0..f1. */
-const outside = (F: Frame, G: Frame, sb: number, f0: number, f1: number) => (x: number): boolean => {
+export const outside = (F: Frame, G: Frame, sb: number, f0: number, f1: number) => (x: number): boolean => {
   const c = F.from(G, 0.3, x).f;
   return c + sb / 2 <= f0 || c - sb / 2 >= f1;
 };
 
 // ==================================================================== objects
 
-type Dir = 0 | 1 | 2 | 3;
+export type Dir = 0 | 1 | 2 | 3;
 /** Facing vectors in (f, x): 0 = toward the front wall, 2 = toward the back. */
 const FACE: readonly (readonly [number, number])[] = [[-1, 0], [0, 1], [1, 0], [0, -1]];
 
 /** A thing at (f, x) of a frame, facing `dir`: a = forward, b = sideways. */
-class Obj {
+export class Obj {
   readonly F: Frame;
   readonly f: number;
   readonly x: number;
@@ -291,6 +322,20 @@ class Obj {
     return this.F.prop(id, f, x, y, df, dx);
   }
 
+  /** A picture (Kit.poster) centred at (a, b), y up: facing -a (a screen, as `monitor` draws it) or +a; `flat` lies face up. */
+  poster(tex: string, a: number, b: number, y: number, w: number, h: number, faceMinusA = true, flat = false): void {
+    const [f, x] = this.pt(a, b);
+    const [df, dx] = FACE[(this.dir + (faceMinusA ? 2 : 0)) % 4];
+    this.F.poster(tex, f, x, y, w, h, df, dx, flat);
+  }
+
+  /** A named spot for story scenes at (a, b), facing +a (this one's way), or -a with `back`. */
+  stage(name: string, a: number, b: number, back = false, y = 0): void {
+    const [f, x] = this.pt(a, b);
+    const [df, dx] = FACE[(this.dir + (back ? 2 : 0)) % 4];
+    this.F.stage(name, f, x, df, dx, y);
+  }
+
   /** A thing at (a, b) of this one, turned `turn` quarter turns from this one's facing. */
   sub(a: number, b: number, turn = 0): Obj {
     const [f, x] = this.pt(a, b);
@@ -298,7 +343,7 @@ class Obj {
   }
 }
 
-const at = (F: Frame, f: number, x: number, dir: Dir = 0): Obj => new Obj(F, f, x, dir);
+export const at = (F: Frame, f: number, x: number, dir: Dir = 0): Obj => new Obj(F, f, x, dir);
 
 // ==================================================================== layout helpers
 
@@ -326,7 +371,7 @@ function columns(W: number, w: number, gap: number, side: number, aisle: number,
   return out;
 }
 
-interface GridOpts {
+export interface GridOpts {
   /** Depth range the units may use. */
   f0: number;
   f1: number;
@@ -345,7 +390,7 @@ interface GridOpts {
 }
 
 /** Rows of units facing the front, with aisles; calls `cb` for each unit that fits. */
-function grid(F: Frame, o: GridOpts, cb: (f: number, x: number, row: number) => void): number {
+export function grid(F: Frame, o: GridOpts, cb: (f: number, x: number, row: number) => void): number {
   const xs = o.xs ?? columns(F.W, o.w, o.gap ?? 0.1, o.side ?? 0.8, o.aisle ?? 1.0, o.block ?? 1e9).flat();
   let n = 0;
   // First pick the cells (with their clearance, before any unit is placed), then place them.
@@ -384,50 +429,50 @@ const has = (room: Room, re: RegExp): boolean => re.test(room.name);
 
 // ==================================================================== furniture
 
-function chair(o: Obj, mat: Mat = 'chair', legs: Mat = 'metal'): void {
+export function chair(o: Obj, mat: Mat = 'chair', legs: Mat = 'metal'): void {
   o.box(mat, 0, 0, 0.43, 0.42, 0.04, 0.44);
   o.box(mat, -0.2, 0, 0.47, 0.03, 0.42, 0.42);
   for (const s of [-1, 1]) o.box(legs, 0, s * 0.19, 0, 0.4, 0.43, 0.03);
 }
 
-function officeChair(o: Obj, mat: Mat = 'black', high = false): void {
+export function officeChair(o: Obj, mat: Mat = 'black', high = false): void {
   o.box(mat, 0, 0, 0.42, 0.46, 0.07, 0.46);
   o.box(mat, -0.22, 0, 0.5, 0.06, high ? 0.75 : 0.48, high ? 0.5 : 0.44);
   o.cyl('metal', 0, 0, 0.07, 0.03, 0.35, { seg: 8 });
   o.cyl('black', 0, 0, 0.02, 0.27, 0.05, { seg: 10 });
 }
 
-function stool(o: Obj, top: Mat = 'wood', h = 0.62): void {
+export function stool(o: Obj, top: Mat = 'wood', h = 0.62): void {
   o.cyl(top, 0, 0, h - 0.04, 0.17, 0.04, { seg: 10 });
   o.cyl('metal', 0, 0, 0.03, 0.025, h - 0.07, { seg: 8 });
   o.cyl('metal', 0, 0, 0, 0.19, 0.03, { seg: 10 });
 }
 
 /** A four-legged table: sa deep, sb wide, h high (from y0). */
-function table(o: Obj, sa: number, sb: number, h = 0.75, top: Mat = 'wood', legs: Mat = 'metal', y0 = 0): void {
+export function table(o: Obj, sa: number, sb: number, h = 0.75, top: Mat = 'wood', legs: Mat = 'metal', y0 = 0): void {
   o.box(top, 0, 0, y0 + h - 0.04, sa, 0.04, sb);
   for (const s of [-1, 1]) for (const t of [-1, 1]) o.box(legs, s * (sa / 2 - 0.05), t * (sb / 2 - 0.05), y0, 0.04, h - 0.04, 0.04);
 }
 
 /** A desk with panel ends and a modesty panel on its far (+a) side. */
-function desk(o: Obj, sa: number, sb: number, top: Mat = 'wood', body: Mat = 'wood', y0 = 0): void {
+export function desk(o: Obj, sa: number, sb: number, top: Mat = 'wood', body: Mat = 'wood', y0 = 0): void {
   o.box(top, 0, 0, y0 + 0.72, sa, 0.04, sb);
   for (const s of [-1, 1]) o.box(body, 0, s * (sb / 2 - 0.02), y0, sa - 0.04, 0.72, 0.03);
   o.box(body, sa / 2 - 0.04, 0, y0 + 0.3, 0.02, 0.4, sb - 0.06);
 }
 
 /** A monitor at (a, b) standing on a surface at y, its screen facing -a. */
-function monitor(o: Obj, a: number, b: number, y: number, w = 0.5): void {
+export function monitor(o: Obj, a: number, b: number, y: number, w = 0.5): void {
   o.box('black', a, b, y, 0.12, 0.1, 0.16);
   o.box('screen', a - 0.02, b, y + 0.1, 0.03, w * 0.6, w);
 }
 
-function keyboard(o: Obj, a: number, b: number, y: number): void {
+export function keyboard(o: Obj, a: number, b: number, y: number): void {
   o.box('black', a, b, y, 0.15, 0.02, 0.42);
 }
 
 /** A single-faced bookshelf with its back to the wall, books on the +a face. */
-function bookshelf(o: Obj, sb: number, sa: number, h: number, carcass: Mat = 'darkwood'): void {
+export function bookshelf(o: Obj, sb: number, sa: number, h: number, carcass: Mat = 'darkwood'): void {
   o.box(carcass, 0, 0, 0, sa, h, sb);
   const n = Math.max(1, Math.ceil((sb - 0.04) / 1.0));
   const cw = (sb - 0.04) / n;
@@ -443,14 +488,14 @@ function stack(o: Obj, sb: number, sa: number, h: number): void {
 }
 
 /** A steel almirah (two-door cupboard). */
-function almirah(o: Obj, sb: number, h: number, mat: Mat = 'metal'): void {
+export function almirah(o: Obj, sb: number, h: number, mat: Mat = 'metal'): void {
   o.box(mat, 0, 0, 0, 0.45, h, sb);
   o.box('black', 0.226, 0, 0.1, 0.004, h - 0.2, 0.012);
   for (const s of [-1, 1]) o.box('chrome', 0.235, s * 0.05, h * 0.5, 0.02, 0.16, 0.02);
 }
 
 /** An open steel rack, sb long, filled with bundles of `fills`. */
-function rack(o: Obj, sb: number, sa: number, h: number, fills: readonly Mat[], shelves = 5): void {
+export function rack(o: Obj, sb: number, sa: number, h: number, fills: readonly Mat[], shelves = 5): void {
   const bays = Math.max(1, Math.round(sb / 1.0));
   const bw = sb / bays;
   for (let i = 0; i <= bays; i += 1) o.box('metal', 0, -sb / 2 + 0.015 + i * ((sb - 0.03) / bays), 0, sa, h, 0.03);
@@ -468,36 +513,36 @@ function rack(o: Obj, sb: number, sa: number, h: number, fills: readonly Mat[], 
 }
 
 /** A sofa sb long, seat facing +a. */
-function sofa(o: Obj, sb: number, mat: Mat = 'cushion'): void {
+export function sofa(o: Obj, sb: number, mat: Mat = 'cushion'): void {
   o.box(mat, 0.04, 0, 0, 0.72, 0.42, sb - 0.3);
   o.box(mat, -0.32, 0, 0, 0.16, 0.82, sb);
   for (const s of [-1, 1]) o.box(mat, 0, s * (sb / 2 - 0.075), 0, 0.8, 0.6, 0.15);
 }
 
-function bench(o: Obj, sb: number, mat: Mat = 'wood', legs: Mat = 'metal'): void {
+export function bench(o: Obj, sb: number, mat: Mat = 'wood', legs: Mat = 'metal'): void {
   o.box(mat, 0, 0, 0.42, 0.4, 0.04, sb);
   for (const s of [-1, 1]) o.box(legs, 0, s * (sb / 2 - 0.1), 0, 0.36, 0.42, 0.04);
 }
 
-function plant(o: Obj, s = 1): void {
+export function plant(o: Obj, s = 1): void {
   o.cyl('orange', 0, 0, 0, 0.14 * s, 0.32 * s, { r2: 0.18 * s, seg: 10 });
   o.cyl('soil', 0, 0, 0.3 * s, 0.165 * s, 0.02, { seg: 10 });
   o.cyl('plant', 0, 0, 0.32 * s, 0.21 * s, 0.6 * s, { r2: 0.08 * s, seg: 8 });
   o.cyl('plant', 0, 0, 0.55 * s, 0.17 * s, 0.45 * s, { r2: 0.02, seg: 8 });
 }
 
-function dustbin(o: Obj, mat: Mat = 'blue'): void {
+export function dustbin(o: Obj, mat: Mat = 'blue'): void {
   o.cyl(mat, 0, 0, 0, 0.14, 0.38, { r2: 0.17, seg: 10 });
 }
 
-function dispenser(o: Obj): void {
+export function dispenser(o: Obj): void {
   o.box('white', 0, 0, 0, 0.32, 0.95, 0.32);
   o.cyl('blue', 0, 0, 0.95, 0.13, 0.42, { seg: 10 });
   o.box('chrome', 0.17, 0, 0.68, 0.04, 0.06, 0.06);
 }
 
 /** A flag on a stand: Nepal's crimson with a blue border, or other colours. It flies toward the room's middle. */
-function flag(o: Obj, field: Mat = 'red', border: Mat = 'blue'): void {
+export function flag(o: Obj, field: Mat = 'red', border: Mat = 'blue'): void {
   const ph = Math.min(2.0, o.F.H - 0.1);
   const [, xp] = o.pt(0, 1);
   const s = (xp - o.x) * o.x > 0 ? -1 : 1;
@@ -520,7 +565,7 @@ function greenboard(G: Frame, x: number, w: number): void {
   G.mark(x, w + 0.12, y0, top);
 }
 
-function whiteboard(G: Frame, x: number, w: number): void {
+export function whiteboard(G: Frame, x: number, w: number): void {
   const top = Math.min(2.1, G.H - 0.2);
   const y0 = 0.9;
   if (top - y0 < 0.6) return;
@@ -530,7 +575,7 @@ function whiteboard(G: Frame, x: number, w: number): void {
   G.mark(x, w + 0.06, y0, top);
 }
 
-function noticeBoard(G: Frame, x: number, w: number, y = 1.05, h = 0.9): void {
+export function noticeBoard(G: Frame, x: number, w: number, y = 1.05, h = 0.9): void {
   if (y + h > G.H - 0.05) return;
   G.box('darkwood', 0.015, x, y, w, h, 0.03);
   G.box('cream', 0.034, x, y + 0.04, w - 0.08, h - 0.08, 0.01);
@@ -541,7 +586,7 @@ function noticeBoard(G: Frame, x: number, w: number, y = 1.05, h = 0.9): void {
   G.mark(x, w, y, y + h);
 }
 
-function projScreen(G: Frame, x: number, w: number): void {
+export function projScreen(G: Frame, x: number, w: number): void {
   const top = Math.min(2.8, G.H - 0.15);
   const h = Math.min(w * 0.62, top - 0.95);
   if (h < 0.7) return;
@@ -550,7 +595,7 @@ function projScreen(G: Frame, x: number, w: number): void {
   G.mark(x, w + 0.12, top - 0.09 - h, top);
 }
 
-function tv(G: Frame, x: number, y: number, w: number): void {
+export function tv(G: Frame, x: number, y: number, w: number): void {
   const h = w * 0.58;
   if (y + h > G.H - 0.05) return;
   G.box('black', 0.03, x, y, w, h, 0.05);
@@ -558,14 +603,14 @@ function tv(G: Frame, x: number, y: number, w: number): void {
   G.mark(x, w, y, y + h);
 }
 
-function picture(G: Frame, x: number, y: number, w: number, h: number, inner: Mat = 'paper'): void {
+export function picture(G: Frame, x: number, y: number, w: number, h: number, inner: Mat = 'paper'): void {
   if (y + h > G.H - 0.05) return;
   G.box('darkwood', 0.015, x, y, w, h, 0.03);
   G.box(inner, 0.033, x, y + 0.05, w - 0.1, h - 0.1, 0.006);
   G.mark(x, w, y, y + h);
 }
 
-function clock(G: Frame, x: number): void {
+export function clock(G: Frame, x: number): void {
   const y = Math.min(2.3, G.H - 0.3);
   G.cyl('white', 0.02, x, y, 0.15, 0.04, { axis: 'f', seg: 12 });
   G.cyl('black', 0.045, x, y, 0.02, 0.01, { axis: 'f', seg: 8 });
@@ -573,7 +618,7 @@ function clock(G: Frame, x: number): void {
 }
 
 /** Hang a w-wide wall thing on one of F's walls, at the spot nearest the middle. */
-function hang(F: Frame, walls: readonly Wall[], w: number, y0: number, y1: number, draw: (G: Frame, x: number) => void): boolean {
+export function hang(F: Frame, walls: readonly Wall[], w: number, y0: number, y1: number, draw: (G: Frame, x: number) => void): boolean {
   for (const wl of walls) {
     const G = F.wall(wl);
     const x = G.spot(w, y0, y1);
@@ -594,7 +639,7 @@ function fan(F: Frame, f: number, x: number): void {
   F.box('metal', f, x, yb + 0.01, 0.12, 0.012, 1.2);
 }
 
-function fans(F: Frame, spacing = 3.6, cap = 12): void {
+export function fans(F: Frame, spacing = 3.6, cap = 12): void {
   if (F.H < 2.55) return;
   let nx = Math.max(1, Math.round(F.W / spacing));
   let nf = Math.max(1, Math.round(F.D / spacing));
@@ -611,7 +656,7 @@ function fans(F: Frame, spacing = 3.6, cap = 12): void {
 }
 
 /** A ceiling projector at (f, x), lens toward the front. */
-function projector(F: Frame, f: number, x: number): void {
+export function projector(F: Frame, f: number, x: number): void {
   if (F.H < 2.6) return;
   const y = F.H - 0.47;
   F.cyl('metal', f, x, y + 0.12, 0.02, F.H - y - 0.12, { seg: 8 });
@@ -620,7 +665,7 @@ function projector(F: Frame, f: number, x: number): void {
 }
 
 /** A thing in a free corner of the room (front corners first, or back ones). */
-function inCorner(F: Frame, size: number, back: boolean, draw: (o: Obj) => void): boolean {
+export function inCorner(F: Frame, size: number, back: boolean, draw: (o: Obj) => void): boolean {
   const fs = back ? [F.D - size / 2 - 0.05, size / 2 + 0.05] : [size / 2 + 0.05, F.D - size / 2 - 0.05];
   for (const f of fs) {
     for (const s of [1, -1]) {
@@ -634,7 +679,7 @@ function inCorner(F: Frame, size: number, back: boolean, draw: (o: Obj) => void)
 }
 
 /** The teacher's / instructor's table at the front, its user facing the room. */
-function frontTable(F: Frame, f: number, x: number, y0 = 0, withMonitor = false): boolean {
+export function frontTable(F: Frame, f: number, x: number, y0 = 0, withMonitor = false): boolean {
   const o = at(F, f, x, 2);
   if (y0 === 0 && !o.fits(-0.2, 0, 1.2, 1.2)) return false;
   if (y0 === 0) o.reserve(0, 0, 0.6, 1.2, 0.76);
@@ -660,10 +705,12 @@ function frontTable(F: Frame, f: number, x: number, y0 = 0, withMonitor = false)
 const classroom: Furnisher = (room, k) => {
   const F = frameOf(room, k);
   const { W, D } = F;
-  // Green chalkboard on the front wall.
-  let bw = clamp(W * 0.55, 1.2, 5);
+  // Green chalkboard on the front wall: between its windows if a board of 60 % of the width or more fits there.
+  const want = clamp(W * 0.55, 1.2, 5);
+  let bw = want;
   let bx: number | null = null;
-  for (; bw >= 1.2 && bx === null; bw -= 0.4) bx = F.spot(bw + 0.12, 0.85, 2.2);
+  for (bw = want; bw >= Math.max(1.2, want * 0.6) && bx === null; bw -= 0.4) bx = F.spot(bw + 0.12, 0.85, 2.2);
+  if (bx === null) for (bw = want; bw >= 1.2 && bx === null; bw -= 0.4) bx = F.spot(bw + 0.12, 0.85, 2.2, 0, true);
   bw += 0.4;
   if (bx !== null) greenboard(F, bx, bw);
   // Teacher's platform (one step) with the table and chair.
@@ -704,7 +751,7 @@ const classroom: Furnisher = (room, k) => {
 const drawing: Furnisher = (room, k) => {
   const F = frameOf(room, k);
   const { W, D } = F;
-  const wx = F.spot(Math.min(3, W * 0.5), 0.9, 2.1);
+  const wx = F.spot(Math.min(3, W * 0.5), 0.9, 2.1, 0, true);
   if (wx !== null) whiteboard(F, wx, Math.min(3, W * 0.5) - 0.06);
   frontTable(F, 0.95, W >= 3.6 ? (W / 2 - 1.0) : 0);
   // Plan chests along the back wall.
@@ -730,7 +777,7 @@ const computerLab: Furnisher = (room, k) => {
   const F = frameOf(room, k);
   const { W, D } = F;
   const sw = clamp(W * 0.45, 1.5, 3.5);
-  const sx = F.spot(sw + 0.12, 0.9, 2.8);
+  const sx = F.spot(sw + 0.12, 0.9, 2.8, 0, true);
   if (sx !== null) projScreen(F, sx, sw);
   projector(F, Math.min(D * 0.45, 4.5), sx ?? 0);
   frontTable(F, 1.0, W >= 3.6 ? (W / 2 - 1.0) : 0, 0, true);
@@ -909,7 +956,7 @@ const scienceLab: Furnisher = (room, k) => {
   const { W, D } = F;
   const kind = labKind(room);
   const bw = clamp(W * 0.4, 1.2, 3);
-  const bx = F.spot(bw + 0.12, 0.85, 2.2);
+  const bx = F.spot(bw + 0.12, 0.85, 2.2, 0, true);
   if (bx !== null) greenboard(F, bx, bw);
   // Demonstration bench at the front, the instructor facing the class.
   const demo = at(F, 1.2, bx !== null && Math.abs(bx) < 0.5 ? 0 : (bx ?? 0), 2);
@@ -1002,7 +1049,7 @@ const scienceLab: Furnisher = (room, k) => {
 const electronicsLab: Furnisher = (room, k) => {
   const F = frameOf(room, k);
   const { W, D } = F;
-  const wx = F.spot(Math.min(3, W * 0.5), 0.9, 2.1);
+  const wx = F.spot(Math.min(3, W * 0.5), 0.9, 2.1, 0, true);
   if (wx !== null) whiteboard(F, wx, Math.min(3, W * 0.5) - 0.06);
   frontTable(F, 0.95, W >= 3.6 ? -(W / 2 - 1.0) : 0, 0, true);
   // Component drawer cabinets on the side walls.
@@ -1040,7 +1087,7 @@ const seminar: Furnisher = (room, k) => {
   const F = frameOf(room, k);
   const { W, D } = F;
   const sw = clamp(W * 0.45, 1.8, 4);
-  const sx = F.spot(sw + 0.12, 0.9, 2.8);
+  const sx = F.spot(sw + 0.12, 0.9, 2.8, 0, true);
   if (sx !== null) projScreen(F, sx, sw);
   projector(F, Math.min(D * 0.45, 6), sx ?? 0);
   // A raised dais with the head table, and a lectern to the side.
@@ -1084,7 +1131,7 @@ const seminar: Furnisher = (room, k) => {
 };
 
 /** A long meeting table down a frame's depth with chairs all round. */
-function meetingTable(F: Frame, f0: number, maxL: number, top: Mat, seat: (o: Obj) => void): boolean {
+export function meetingTable(F: Frame, f0: number, maxL: number, top: Mat, seat: (o: Obj) => void): boolean {
   const tw = F.W >= 3.8 ? 1.2 : F.W >= 3.0 ? 0.9 : 0;
   if (!tw) return false;
   let L = Math.min(F.D - f0 - 1.5, maxL);
@@ -1608,14 +1655,18 @@ const canteen: Furnisher = (room, k) => {
       o.cyl('steel', 0, kl / 4, 0.86, 0.2, 0.35, { seg: 10 });
     });
   }
-  // Menu board above it.
-  const mx = F.spot(1.6, 1.4, 2.4);
-  if (mx !== null && H > 2.5) {
+  // The menu, chalked on a board above it: between the front wall's windows (a smaller board if that is what fits
+  // there), else on a side wall. Never over a window (it used to hang across one).
+  if (H > 2.5) {
     const top = Math.min(2.4, H - 0.1);
-    F.box('black', 0.02, mx, top - 0.9, 1.6, 0.9, 0.03);
-    F.box('sign', 0.04, mx, top - 0.22, 1.5, 0.16, 0.01);
-    for (let i = 0; i < 5; i += 1) F.box('white', 0.04, mx - 0.25 + (i % 2) * 0.1, top - 0.36 - i * 0.1, 0.9 - (i % 3) * 0.15, 0.03, 0.006);
-    F.mark(mx, 1.6, top - 0.9, top);
+    for (const [G, w] of [[F, 1.6], [F, 1.15], [F.wall('left'), 1.15], [F.wall('right'), 1.15]] as const) {
+      const h = w * 0.5625;
+      const x = G.spot(w + 0.08, top - h - 0.04, top + 0.04);
+      if (x === null) continue;
+      G.box('menu', 0.02, x, top - h, w, h, 0.03);
+      G.mark(x, w + 0.08, top - h - 0.04, top + 0.04);
+      break;
+    }
   }
   // Serving counter with trays, urns, the chiya urn and a snack case.
   const cf = deep ? 1.55 : 0.4;
@@ -1632,8 +1683,11 @@ const canteen: Furnisher = (room, k) => {
       o.cyl('chrome', 0, b0 + 0.35, 0.94, 0.2, 0.55, { seg: 12 });
       o.cyl('chrome', 0, b0 + 0.35, 1.49, 0.12, 0.08, { r2: 0.04, seg: 10 });
       o.box('black', 0.21, b0 + 0.35, 1.05, 0.06, 0.05, 0.04);
-      o.cyl('white', 0.1, b0 + 0.75, 0.94, 0.045, 0.2, { seg: 8 });
-      o.cyl('white', -0.1, b0 + 0.75, 0.94, 0.045, 0.15, { seg: 8 });
+      // Chiya flasks beside the urn.
+      if (!o.prop('plastic_thermos', 0.1, b0 + 0.72, 0.94) || !o.prop('plastic_thermos', -0.08, b0 + 0.82, 0.94, 1)) {
+        o.cyl('white', 0.1, b0 + 0.75, 0.94, 0.045, 0.2, { seg: 8 });
+        o.cyl('white', -0.1, b0 + 0.75, 0.94, 0.045, 0.15, { seg: 8 });
+      }
       if (cl >= 2) {
         for (let i = 0; i < 2; i += 1) {
           o.cyl('steel', 0, b0 + 1.2 + i * 0.4, 0.94, 0.15, 0.36, { seg: 10 });
@@ -1650,32 +1704,50 @@ const canteen: Furnisher = (room, k) => {
       }
     }
   }
-  // Tables for four with plastic chairs or benches.
-  grid(F, { f0: Math.max(cEnd + 1.2, 1.4), f1: D - 1.0, w: 1.2, d: 1.9, pitch: 2.25, gap: 0.8, side: 0.75, aisle: 1.0, block: 4.0, clear: 0.7 }, (f, x) => {
+  // Tables for four: Poly Haven's wooden table with white monobloc chairs (or painted benches), a steel water jug
+  // and glasses on most, as in any campus canteen. The drawn versions stand in where a model isn't loaded.
+  grid(F, { f0: Math.max(cEnd + 1.2, 1.4), f1: D - 1.0, w: 1.3, d: 2.05, pitch: 2.4, gap: 0.8, side: 0.75, aisle: 1.0, block: 4.0, clear: 0.7 }, (f, x) => {
     const o = at(F, f, x, 0);
-    o.reserve(0, 0, 0.7, 1.0, 0.76);
-    table(o, 0.7, 1.0, 0.75, F.rand() < 0.5 ? 'cream' : 'wood', 'metal');
+    const real = o.prop('wooden_table_02', 0, 0, 0);
+    const ty = real ? 0.8 : 0.75;
+    o.reserve(0, 0, 0.72, 1.14, ty + 0.01);
+    if (!real) table(o, 0.7, 1.0, 0.75, F.rand() < 0.5 ? 'cream' : 'wood', 'metal');
     if (F.rand() < 0.25) {
-      for (const s of [-1, 1]) bench(o.sub(s * 0.6, 0, s > 0 ? 2 : 0), 1.0, 'wood', 'metal');
+      for (const s of [-1, 1]) {
+        const b = o.sub(s * 0.62, 0, s > 0 ? 2 : 0);
+        if (!b.prop('painted_wooden_bench', 0, 0, 0)) bench(b, 1.0, 'wood', 'metal');
+      }
     } else {
       const mat: Mat = F.rand() < 0.5 ? 'red' : 'blue';
-      for (const s of [-1, 1]) for (const b of [-0.25, 0.25]) chair(o.sub(s * 0.6, b, s > 0 ? 2 : 0), mat, mat);
-    }
-    if (F.rand() < 0.5) o.cyl('white', 0, 0.1, 0.75, 0.04, 0.09, { seg: 8 });
-  });
-  // Hand-wash sinks on a side wall, a bin, a water filter.
-  for (const wl of ['left', 'right'] as const) {
-    const G = F.wall(wl);
-    const n = G.run(1.3, 0.5, 1.9, 1, towardBack(F, G), (o) => {
       for (const s of [-1, 1]) {
-        o.box('white', 0, s * 0.32, 0, 0.18, 0.8, 0.18);
-        o.box('white', 0.03, s * 0.32, 0.8, 0.45, 0.06, 0.55);
-        o.box('water', 0.05, s * 0.32, 0.81, 0.3, 0.05, 0.4);
-        o.cyl('chrome', -0.17, s * 0.32, 0.86, 0.015, 0.2, { seg: 8 });
-        if (H > 2) o.box('glass', -0.24, s * 0.32, 1.3, 0.01, 0.5, 0.45);
+        for (const b of [-0.32, 0.32]) {
+          const c = o.sub(s * 0.68, b, s > 0 ? 2 : 0);
+          if (!c.prop('plastic_monobloc_chair_01', 0, 0, 0)) chair(c, mat, mat);
+        }
       }
-    });
-    if (n) break;
+    }
+    if (F.rand() < 0.6) {
+      const jb = (F.rand() - 0.5) * 0.5;
+      if (!o.prop('metal_jug', 0.06, jb, ty, F.rand() < 0.5 ? 1 : 3)) o.cyl('chrome', 0.06, jb, ty, 0.07, 0.22, { seg: 10 });
+      for (const [a, b] of [[-0.12, jb + 0.2], [0.14, jb - 0.18]]) o.cyl('chrome', a, clamp(b, -0.5, 0.5), ty, 0.032, 0.1, { seg: 8 });
+    }
+  });
+  // Hand-wash sinks on a side wall, a bin, a water filter. The sinks' mirrors go on wall between the windows; where
+  // neither side wall has that much, the sinks stand under a window without them.
+  sinks: for (const mirrors of [true, false]) {
+    for (const wl of ['left', 'right'] as const) {
+      const G = F.wall(wl);
+      const n = G.run(1.3, 0.5, 1.9, 1, towardBack(F, G), (o) => {
+        for (const s of [-1, 1]) {
+          o.box('white', 0, s * 0.32, 0, 0.18, 0.8, 0.18);
+          o.box('white', 0.03, s * 0.32, 0.8, 0.45, 0.06, 0.55);
+          o.box('water', 0.05, s * 0.32, 0.81, 0.3, 0.05, 0.4);
+          o.cyl('chrome', -0.17, s * 0.32, 0.86, 0.015, 0.2, { seg: 8 });
+          if (mirrors && H > 2) o.box('glass', -0.24, s * 0.32, 1.3, 0.01, 0.5, 0.45);
+        }
+      }, mirrors ? (x) => G.glassFree(x, 1.3, 1.25, 1.85) : undefined);
+      if (n) break sinks;
+    }
   }
   inCorner(F, 0.45, true, (o) => dustbin(o, 'green'));
   inCorner(F, 0.4, true, (o) => dispenser(o));
@@ -1793,8 +1865,11 @@ const lobby: Furnisher = (room, k) => {
   }
   hang(F, ['left'], 1.8, 1.05, 1.95, (G, x) => noticeBoard(G, x, 1.8));
   hang(F, ['right'], 1.8, 1.05, 1.95, (G, x) => noticeBoard(G, x, 1.8));
-  // Seating along the side walls.
-  for (const wl of ['left', 'right'] as const) {
+  // Seating along the side walls (0.8 m deep), leaving a 1.2 m walkway between them: both sides in a hall at least
+  // 2.8 m across, one side from 2.0 m, none in a narrower one. A long thin entrance hall (the Administration
+  // Block's is 1.3 m across) is a corridor, and benches on both of its walls shut the way through.
+  const seatSides = W >= 2.8 ? ['left', 'right'] as const : W >= 2.0 ? ['left'] as const : [];
+  for (const wl of seatSides) {
     const G = F.wall(wl);
     G.run(1.8, 0.8, 0.85, clamp(Math.floor(D / 4), 1, 4), middle, (s, i) => {
       if ((i + (wl === 'left' ? 0 : 1)) % 2) bench(s.sub(-0.2, 0), 1.8, 'steel', 'metal');

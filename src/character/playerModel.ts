@@ -399,9 +399,19 @@ export interface ClipState {
   grounded: boolean;
   /** Vertical speed (m/s, + up). */
   vy: number;
-  /** Clips drive the body (false: the procedural animator does, e.g. weapons out). */
+  /** Clips drive the body (false: the procedural animator does, e.g. a swing's crouch, the Kalki seat). */
   active: boolean;
-  /** How fast the clips hand over when they stop driving the body (1/s; default 8). A swing needs it at once. */
+  /**
+   * Something in the hands (a weapon held, a swing, a throw): the clips keep the legs and the pelvis, and the upper
+   * body (waist up, arms, head) stays the procedural animator's, which aims and grips.
+   */
+  hands?: boolean;
+  /**
+   * Strafing (the body faces the aim): the way it moves relative to where it faces (rad, + toward the character's
+   * left). The legs turn toward it, and walk backward when it backs off. Null or left out: it goes the way it faces.
+   */
+  strafeYaw?: number | null;
+  /** How fast the clips hand over when they stop driving the body or the upper body (1/s; default 8). A swing needs it at once. */
   fadeOut?: number;
   /**
    * The player's own paces (m/s): at each one its gait clip plays on its own; between two, both blend by
@@ -412,6 +422,38 @@ export interface ClipState {
   look?: THREE.Vector3 | null;
   /** Crouched (sneaking, in cover): the crouched idle and walk in place of the standing gaits. */
   crouch?: boolean;
+  /**
+   * Body language (null: none): forward acceleration along the heading (m/s²), the heading's turn rate (rad/s,
+   * + to the left) and the grade underfoot (+ uphill). The body leans with them over the clips.
+   */
+  body?: { accel: number; turn: number; grade: number } | null;
+  /** A vault or a climb under way (player/traversal.ts): the pose it wants instead of the ground and air logic. */
+  act?: ActPose | null;
+}
+
+/** A traversal move's pose for one frame. */
+export interface ActPose {
+  /** Clip mix (normalised): the take-off push, tucked in the air, the landing crouch. */
+  start: number;
+  air: number;
+  land: number;
+  /** Seconds into the take-off and the landing clips. */
+  startTime: number;
+  landTime: number;
+  /** How deep a landing the body carries on with once the move is over (0..1). */
+  landStrength: number;
+  /** Wrist targets (world) and how much each hand reaches for its own (0..1). */
+  handL: THREE.Vector3;
+  handR: THREE.Vector3;
+  wL: number;
+  wR: number;
+  /** Upper body pitched forward (rad), and leaned toward the character's right (rad; negative: left). */
+  lean: number;
+  roll: number;
+  /** The body drawn this much lower than the feet path (m): the hips low over the top in a vault. */
+  sink: number;
+  /** Both thighs swung out to the character's right (rad; negative: left), the legs going round a planted hand. */
+  legSwing: number;
 }
 
 // Tuning (see docs/PLAYER_ANIMATION.md).
@@ -450,6 +492,53 @@ const LOOK_AFTER = 1.5;
 const LOOK_YAW = THREE.MathUtils.degToRad(70);
 const LOOK_HOLD: [number, number] = [1.1, 3.2];
 const LOOK_RATE = 5;
+/**
+ * Body language (ClipState.body). Lean: radians of upper-body pitch per m/s² of acceleration along the heading
+ * (forward when picking up pace, back when braking), capped at LEAN_FWD / LEAN_BACK; it rides a spring
+ * (LEAN_HZ, LEAN_DAMP: under 1 overshoots a little, the settle after a sudden stop). Slopes add GRADE_LEAN per
+ * unit grade. Bank: the whole body tips into a turn by BANK per (rad/s × m/s), capped at BANK_MAX.
+ */
+const LEAN_PER_ACCEL = 0.02;
+const LEAN_FWD = 0.1;
+const LEAN_BACK = 0.16;
+const LEAN_HZ = 1.9;
+const LEAN_DAMP = 0.5;
+const GRADE_LEAN = 0.22;
+const BANK = 0.028;
+const BANK_MAX = 0.17;
+/** Turning on the spot faster than TURN_STEP rad/s steps the feet round (a walk cycle at up to TURN_PACE m/s) instead of gliding. */
+const TURN_STEP = 2.2;
+const TURN_PACE = 0.9;
+/**
+ * Something in the hands (ClipState.hands): the upper body hands over to the procedural animator (it aims and grips)
+ * at the state's `fadeOut` rate, and comes back at UPPER_BACK (1/s) once the hands are free. The legs stay the clips'.
+ */
+const UPPER_BACK = 6;
+/**
+ * Strafing (ClipState.strafeYaw, the body facing the aim): the legs turn toward the way the body moves, up to LEG_TURN
+ * either side (the pelvis takes HIP_SHARE of it, the thighs the rest; any more and the feet slide a little), easing at
+ * LEG_RATE (1/s). Moving more than BACK_FROM off the facing (give or take BACK_SLACK, so it doesn't flicker), the gait
+ * plays backward with the legs turned toward the opposite way.
+ */
+const LEG_TURN = THREE.MathUtils.degToRad(60);
+const HIP_SHARE = 0.5;
+const LEG_RATE = 10;
+const BACK_FROM = THREE.MathUtils.degToRad(105);
+const BACK_SLACK = THREE.MathUtils.degToRad(15);
+/**
+ * Hands busy: the clips' pelvis goes to the procedural animator's height, the knees bending or straightening (feet
+ * planted). Down by up to PIN_DIP when the animator is lower (a swing's slight crouch); up by up to PIN_RISE only in
+ * the crouched clips, which squat deeper than the animator's crouch (a standing leg is nearly straight already).
+ */
+const PIN_DIP = 0.2;
+const PIN_RISE = 0.22;
+/** ...and sideways or back by up to PIN_SLIDE (m), following the animator's waist at PIN_RATE (1/s: slow enough that a gait's bob, about 2 a second, mostly stays the clips'). */
+const PIN_SLIDE = 0.15;
+const PIN_RATE = 3;
+/** Bones that keep the procedural pose while the hands are busy (everything from the waist up). */
+const UPPER_BONES = new Set<BoneName>(['spine', 'chest', 'neck', 'head', 'shoulder.L', 'upperArm.L', 'foreArm.L', 'hand.L', 'shoulder.R', 'upperArm.R', 'foreArm.R', 'hand.R']);
+/** Bones that turn with the legs while strafing (the pelvis turns HIP_SHARE as far). */
+const LEG_BONES = new Set<BoneName>(['thigh.L', 'shin.L', 'foot.L', 'toe.L', 'thigh.R', 'shin.R', 'foot.R', 'toe.R']);
 
 const smoothstep = (x: number) => {
   const t = THREE.MathUtils.clamp(x, 0, 1);
@@ -471,6 +560,8 @@ const CLIP_NAMES: Record<ClipName, RegExp> = {
 };
 const GAITS = ['walk', 'jog', 'run'] as const;
 type Gait = (typeof GAITS)[number];
+/** Bones the forward lean is shared over, and their shares. */
+const LEAN_BONES: [BoneName, number][] = [['spine', 0.45], ['chest', 0.55]];
 
 /**
  * Plays the player model's motion-capture clips (written into survivor.glb by tools/retarget_player.py):
@@ -518,12 +609,32 @@ export class PlayerClips {
   private gaze = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0, next: 0, amount: 0, side: 1 };
   /** Overall blend over the procedural pose (0..1). */
   weight = 0;
+  /** How much of that the upper body takes (0: the procedural animator's, while the hands are busy). */
+  upper = 1;
+  /** Strafing: how far the legs are turned from the facing (rad, + left), and whether the gait plays backward. */
+  legYaw = 0;
+  private backward = false;
+  /** How much the body is strafing (0..1): no banking into turns then (the aim would tilt). */
+  private strafeK = 0;
+  private qLeg = new THREE.Quaternion();
+  private qHip = new THREE.Quaternion();
+  private up = new THREE.Vector3(0, 1, 0);
+  /** The spine joint as the procedural animator placed it (character root space), and its rest offset from the hips. */
+  private pinFrom = new THREE.Vector3();
+  private spineRest = new THREE.Vector3();
+  private pinned = false;
+  /** How far the waist was stretched this frame to keep the upper body on what the hands hold, and how far the pelvis moved for it (m, + up; for tests). */
+  pinOffset = 0;
+  pinShift = 0;
+  /** How much of the pose the crouched clips are (0..1). */
+  private crouchShare = 0;
   /** A foot landing in a gait clip (for footstep sounds): side (1 left, -1 right) and strength (0..1). */
   onFootPlant: ((side: 1 | -1, strength: number) => void) | null = null;
 
   private constructor(rig: Humanoid, t: Template, ground: ((x: number, z: number, fromY: number) => number) | null) {
     this.rig = rig;
     this.ground = ground;
+    this.spineRest.copy(rig.bones.spine.position);
     this.armature = t.armature.clone(true);
     this.unbind = t.unbind;
     this.armature.traverse((o) => {
@@ -622,9 +733,25 @@ export class PlayerClips {
   }
 
   update(dt: number, s: ClipState): void {
-    const v = s.speed;
+    const act = s.act ?? null;
+    // Turning on the spot quickly: the feet step round with it (a slow walk cycle) instead of gliding.
+    const turnPace = s.body && s.grounded && !act ? Math.min(TURN_PACE, Math.max(0, Math.abs(s.body.turn) - TURN_STEP) * 0.35) : 0;
+    const v = Math.max(s.speed, turnPace);
     const want = s.active ? 1 : 0;
     this.weight = THREE.MathUtils.damp(this.weight, want, want > this.weight ? 6 : s.fadeOut ?? 8, dt);
+    // The upper body: the clips' while the hands are free, the procedural animator's while they hold something.
+    const upWant = s.hands ? 0 : 1;
+    this.upper = THREE.MathUtils.damp(this.upper, upWant, upWant < this.upper ? s.fadeOut ?? 8 : UPPER_BACK, dt);
+    const sy = s.strafeYaw ?? null;
+    this.strafeK = THREE.MathUtils.damp(this.strafeK, sy === null ? 0 : 1, 8, dt);
+    if (this.pinned) {
+      // Last frame's waist stretch undone (the procedural animator poses from the rest offsets).
+      this.rig.bones.spine.position.copy(this.spineRest);
+      this.rig.root.updateMatrixWorld(true);
+      this.pinned = false;
+      this.pinOffset = 0;
+      this.pinShift = 0;
+    }
     if (this.weight < 0.002) {
       // Not showing: keep the air state honest so a landing after a swing still reads.
       this.airborne = !s.grounded && this.airborne;
@@ -632,8 +759,24 @@ export class PlayerClips {
     }
     const A = this.actions;
 
+    // ---- strafing: the legs turn toward the way the body goes (and walk backward when it backs off)
+    let legWant = 0;
+    if (sy !== null && s.grounded && !act && s.speed > 0.3) {
+      this.backward = Math.abs(sy) > BACK_FROM + (this.backward ? -BACK_SLACK : BACK_SLACK);
+      legWant = THREE.MathUtils.clamp(this.backward ? sy - Math.PI * Math.sign(sy) : sy, -LEG_TURN, LEG_TURN);
+    } else this.backward = false;
+    this.legYaw = THREE.MathUtils.damp(this.legYaw, legWant, LEG_RATE, dt);
+    const dir = this.backward ? -1 : 1;
+
     // ---- air and landing, from the existing grounded / vertical speed state
-    if (!s.grounded) {
+    if (act) {
+      // A vault or a climb sets the pose itself; once it is over, the landing it ended in plays on.
+      this.airborne = false;
+      this.airT = 0;
+      this.airClipT += dt;
+      this.landT = act.landTime;
+      this.landStrength = act.landStrength;
+    } else if (!s.grounded) {
       this.airT += dt;
       if (!this.airborne && (s.vy > 0.8 || this.airT > AIR_AFTER)) {
         this.airborne = true;
@@ -654,12 +797,20 @@ export class PlayerClips {
       this.startT += dt;
       this.airClipT += dt;
     }
-    this.landT += dt;
+    if (!act) this.landT += dt;
     this.idleT += dt;
 
     // ---- targets
     const tgt = { idle: 0, walk: 0, jog: 0, run: 0, jumpStart: 0, jumpAir: 0, fall: 0, land: 0, crouchIdle: 0, crouchWalk: 0 } as Record<ClipName, number>;
-    if (this.airborne) {
+    if (act) {
+      tgt.jumpStart = A.jumpStart ? act.start : 0;
+      tgt.jumpAir = act.air + (A.jumpStart ? 0 : act.start);
+      tgt.land = A.land ? act.land : 0;
+      if (!A.jumpAir) {
+        tgt.fall = tgt.jumpAir;
+        tgt.jumpAir = 0;
+      }
+    } else if (this.airborne) {
       const start = this.jumped && A.jumpStart && this.startT < JUMP_FROM + JUMP_HOLD ? 1 : 0;
       const fall = A.fall && this.airT > FALL_AFTER && s.vy < -2 ? 1 : 0;
       tgt.jumpStart = start;
@@ -690,7 +841,7 @@ export class PlayerClips {
         tgt.crouchWalk = ground * move;
         tgt.idle = 0;
         for (const g of GAITS) tgt[g] = 0;
-        this.crouchT += dt * THREE.MathUtils.clamp(v / 0.8, 0.25, 2) / (A.crouchWalk.getClip().duration || 1);
+        this.crouchT += dir * dt * THREE.MathUtils.clamp(v / 0.8, 0.25, 2) / (A.crouchWalk.getClip().duration || 1);
       }
     }
     // ---- crossfade every layer toward its target, then normalise (the mixer would show the bind pose in any gap)
@@ -700,7 +851,7 @@ export class PlayerClips {
         this.w[k] = 0;
         continue;
       }
-      const rate = this.airborne || k === 'land' || k === 'jumpStart' || k === 'jumpAir' || k === 'fall' ? FADE_AIR : FADE_GROUND;
+      const rate = act ? 16 : this.airborne || k === 'land' || k === 'jumpStart' || k === 'jumpAir' || k === 'fall' ? FADE_AIR : FADE_GROUND;
       this.w[k] = THREE.MathUtils.damp(this.w[k], tgt[k], rate, dt);
       sum += this.w[k];
     }
@@ -708,6 +859,7 @@ export class PlayerClips {
       const first = (Object.keys(A) as ClipName[]).find((k) => A[k]);
       if (first) this.w[first] = sum = 1;
     }
+    this.crouchShare = (this.w.crouchIdle + this.w.crouchWalk) / sum;
 
     // ---- gait phase: distance travelled over the blended stride, so the planted foot keeps pace
     const gw = GAITS.reduce((t, g) => t + this.w[g], 0);
@@ -718,12 +870,14 @@ export class PlayerClips {
       for (const g of GAITS) dur += (this.w[g] / gw) * (A[g]?.getClip().duration ?? 1);
       const rate = Math.min(v / Math.max(0.05, stride), MAX_TEMPO / Math.max(0.05, dur));
       const before = this.phase;
-      this.phase = (this.phase + dt * rate) % 1;
-      // Footsteps where the clips' heels strike (left at 0, right half a cycle on).
+      this.phase = (((this.phase + dir * dt * rate) % 1) + 1) % 1;
+      // Footsteps where the clips' heels strike (left at 0, right half a cycle on), in either direction.
       if (s.grounded && gw / sum > 0.5) {
         const strength = THREE.MathUtils.clamp(v / 5, 0.25, 1);
-        if (this.phase < before) this.onFootPlant?.(1, strength);
-        else if (before < RIGHT_LANDS && this.phase >= RIGHT_LANDS) this.onFootPlant?.(-1, strength);
+        const left = dir > 0 ? this.phase < before : this.phase > before;
+        const right = dir > 0 ? before < RIGHT_LANDS && this.phase >= RIGHT_LANDS : before >= RIGHT_LANDS && this.phase < RIGHT_LANDS;
+        if (left) this.onFootPlant?.(1, strength);
+        else if (right) this.onFootPlant?.(-1, strength);
       }
     }
 
@@ -734,24 +888,91 @@ export class PlayerClips {
       const d = a.getClip().duration;
       if (k === 'idle') a.time = this.idleT % d;
       else if (k === 'walk' || k === 'jog' || k === 'run') a.time = this.phase * d;
-      else if (k === 'jumpStart') a.time = Math.min(this.startT, d);
+      else if (k === 'jumpStart') a.time = Math.min(act ? act.startTime : this.startT, d);
       else if (k === 'jumpAir' || k === 'fall') a.time = this.airClipT % d;
       else if (k === 'crouchIdle') a.time = this.idleT % d;
-      else if (k === 'crouchWalk') a.time = (this.crouchT % 1) * d;
+      else if (k === 'crouchWalk') a.time = (((this.crouchT % 1) + 1) % 1) * d;
       else a.time = Math.min(this.landT, d);
       a.setEffectiveWeight(this.w[k] / sum);
     }
     this.mixer.update(0);
     this.armature.updateMatrixWorld(true);
+    // Hands busy: where the procedural animator put the waist (what the hands hold was placed from that pose).
+    const pin = this.weight * (1 - this.upper);
+    if (pin > 1e-3) this.rig.root.worldToLocal(this.rig.bones.spine.getWorldPosition(this.pinFrom));
     this.apply();
+    // Leaning with the pace and into turns and slopes; a move's own lean, roll, crouch over the top, legs and hands.
+    if (act && act.sink > 1e-3) {
+      this.rig.root.position.y -= act.sink * this.weight;
+      this.rig.root.updateMatrixWorld(true);
+    }
+    this.bodyLean(dt, s, act);
+    if (act) {
+      if (Math.abs(act.legSwing) > 1e-3) this.swingLegs(act.legSwing * this.weight);
+      this.reachArm('L', act.handL, act.wL * this.weight);
+      this.reachArm('R', act.handR, act.wR * this.weight);
+      this.rig.root.updateMatrixWorld(true);
+    }
     // Standing still (the idle showing): look around, or at whatever the game points out.
     this.stillT = s.grounded && v < 0.15 && !this.airborne ? this.stillT + dt : 0;
-    this.lookAround(dt, this.weight * (this.w.idle / sum), s.look ?? null);
+    this.lookAround(dt, this.weight * this.upper * (this.w.idle / sum), s.look ?? null);
     if (this.ground && s.grounded && !this.airborne) this.feetOnGround(dt);
     else {
       this.ikL = THREE.MathUtils.damp(this.ikL, 0, IK_RATE, dt);
       this.ikR = THREE.MathUtils.damp(this.ikR, 0, IK_RATE, dt);
     }
+    if (pin > 1e-3) this.pinUpper(pin, dt);
+    else this.pinLag.set(0, 0, 0);
+  }
+
+  /** The pelvis's shift toward the animator's waist (character root space, m), eased so only its slow drift shows. */
+  private pinLag = new THREE.Vector3();
+  private pinQ = new THREE.Quaternion();
+  private pinD = new THREE.Vector3();
+
+  /**
+   * Hands busy: the upper body keeps the procedural animator's pose (rotations), but it hangs from the clips' pelvis,
+   * which is elsewhere; a gun is placed from the animator's pose, so the hands would come off it. First the pelvis
+   * follows the animator's waist with the feet kept planted, eased (PIN_RATE) so it takes the slow differences (a
+   * swing's crouch, the crouched clips' deeper squat, sitting back over the heels) and the gait's quick bob stays the
+   * clips'. Then the spine joint goes back to where the animator had it (`k` of the way) and the waist takes up the rest.
+   */
+  private pinUpper(k: number, dt: number): void {
+    const b = this.rig.bones;
+    const root = this.rig.root;
+    const target = root.localToWorld(this.v1.copy(this.pinFrom));
+    let now = b.spine.getWorldPosition(this.v2);
+    // The difference in the character's own frame, eased, then limited: down by PIN_DIP, up only in the crouched
+    // clips (a standing leg is nearly straight already), sideways and back by PIN_SLIDE.
+    const rootQ = root.getWorldQuaternion(this.pinQ);
+    const off = this.pinD.copy(target).sub(now).applyQuaternion(this.qa.copy(rootQ).invert());
+    this.pinLag.lerp(off, 1 - Math.exp(-PIN_RATE * dt));
+    const shift = this.v3.copy(this.pinLag);
+    shift.y = THREE.MathUtils.clamp(shift.y, -PIN_DIP, PIN_RISE * this.crouchShare);
+    const flat = Math.hypot(shift.x, shift.z);
+    if (flat > PIN_SLIDE) {
+      shift.x *= PIN_SLIDE / flat;
+      shift.z *= PIN_SLIDE / flat;
+    }
+    shift.multiplyScalar(k);
+    this.pinShift = shift.y;
+    if (shift.lengthSq() > 1e-6) {
+      // (Hips space is the character root's, up to its scale of 1.)
+      b.hips.position.add(shift);
+      root.updateMatrixWorld(true);
+      // (Its own vector: the leg IK uses v3 and v4 for its working.)
+      const back = this.pinD.copy(shift).applyQuaternion(rootQ).negate();
+      this.reachLeg('L', back);
+      this.reachLeg('R', back);
+      root.updateMatrixWorld(true);
+      now = b.spine.getWorldPosition(this.v2);
+    }
+    this.pinOffset = target.distanceTo(now);
+    if (this.pinOffset < 1e-4) return;
+    target.lerp(now, 1 - k);
+    b.spine.position.copy(b.hips.worldToLocal(target));
+    b.spine.updateMatrixWorld(true);
+    this.pinned = true;
   }
 
   private qProc = new THREE.Quaternion();
@@ -761,11 +982,19 @@ export class PlayerClips {
   private tmpP = new THREE.Vector3();
   private tmpS = new THREE.Vector3();
 
-  /** Retargets the sampled clip pose onto the rig, blended over the procedural pose. */
+  /**
+   * Retargets the sampled clip pose onto the rig, blended over the procedural pose (the upper body only `upper` as
+   * much; strafing, the legs and the pelvis turned toward the way the body goes).
+   */
   private apply(): void {
-    const w = this.weight;
     const bones = this.rig.bones;
+    const turn = Math.abs(this.legYaw) > 1e-4;
+    if (turn) {
+      this.qLeg.setFromAxisAngle(this.up, this.legYaw);
+      this.qHip.setFromAxisAngle(this.up, this.legYaw * HIP_SHARE);
+    }
     for (const name of BONE_NAMES) {
+      const w = UPPER_BONES.has(name) ? this.weight * this.upper : this.weight;
       const parent = BONE_PARENT[name];
       const bone = bones[name];
       const pw = (this.procWorld[name] ??= new THREE.Quaternion());
@@ -780,6 +1009,10 @@ export class PlayerClips {
         src.matrixWorld.decompose(this.tmpP, this.qClip, this.tmpS);
         // Clip world rotation, undoing the straightening the rig was bound with.
         this.qClip.multiply(this.unbind[name]);
+        if (turn && name === 'hips') {
+          this.qClip.premultiply(this.qHip);
+          this.tmpP.applyQuaternion(this.qHip);
+        } else if (turn && LEG_BONES.has(name)) this.qClip.premultiply(this.qLeg);
         bw.copy(this.qProc.copy(pw).slerp(this.qClip, w));
         if (name === 'hips') bone.position.lerp(this.tmpP, w);
       }
@@ -858,6 +1091,147 @@ export class PlayerClips {
     this.rig.root.updateMatrixWorld(true);
   }
 
+  // ---------------------------------------------------------------- body language
+
+  /** Lean springs: upper-body pitch and whole-body roll (rad) with their rates; the roll's pivot height above the feet (m). */
+  private lean = { p: 0, pv: 0, r: 0, rv: 0, pivot: 0 };
+  private qLean = new THREE.Quaternion();
+  private a1 = new THREE.Vector3();
+  private a2 = new THREE.Vector3();
+
+  /**
+   * Leans the body over the clips: the upper body pitches forward picking up pace and back braking (a spring, so a
+   * sudden stop rocks back and settles), leans into slopes, and the whole body banks into turns about the feet. A
+   * traversal move sets its own pitch and roll instead (the roll then pivots at the hips: the legs swing round).
+   */
+  private bodyLean(dt: number, s: ClipState, act: ActPose | null): void {
+    const b = s.body;
+    let wantP = 0;
+    let wantR = 0;
+    if (act) {
+      wantP = act.lean;
+      wantR = act.roll;
+    } else if (b && s.grounded) {
+      wantP = THREE.MathUtils.clamp(b.accel * LEAN_PER_ACCEL, -LEAN_BACK, LEAN_FWD) + THREE.MathUtils.clamp(b.grade * GRADE_LEAN, -0.08, 0.12);
+      wantR = THREE.MathUtils.clamp(-b.turn * s.speed * BANK, -BANK_MAX, BANK_MAX);
+    }
+    const L = this.lean;
+    // Springs, in steps no longer than 1/60 s (stable at any frame rate).
+    const w = 2 * Math.PI * LEAN_HZ;
+    const wr = act ? 15 : 9;
+    let left = Math.min(dt, 0.1);
+    while (left > 1e-5) {
+      const h = Math.min(left, 1 / 60);
+      left -= h;
+      L.pv += (w * w * (wantP - L.p) - 2 * LEAN_DAMP * w * L.pv) * h;
+      L.p += L.pv * h;
+      L.rv += (wr * wr * (wantR - L.r) - 2 * 0.85 * wr * L.rv) * h;
+      L.r += L.rv * h;
+    }
+    // How much the roll is a move's (the upper body leaning over a hand) rather than a bank (the whole body).
+    L.pivot = THREE.MathUtils.damp(L.pivot, act ? 1 : 0, 10, dt);
+    // The upper body's lean only while it is the clips' (a weapon held, the procedural animator leans it); no bank
+    // while strafing (the aim would tilt).
+    const p = L.p * this.weight * this.upper;
+    const r = L.r * this.weight;
+    const bank = r * (1 - L.pivot) * (1 - this.strafeK);
+    const torso = r * L.pivot;
+    const root = this.rig.root;
+    if (Math.abs(bank) > 1e-4) {
+      // About the heading (local +Z; + tips toward the character's right), pivoting at the feet.
+      root.quaternion.multiply(this.qLean.setFromAxisAngle(this.axis.set(0, 0, 1), bank));
+      root.updateMatrixWorld(true);
+    }
+    if (Math.abs(p) > 1e-4 || Math.abs(torso) > 1e-4) {
+      // Forward about the character's own left axis (local +X) and sideways about its heading (local +Z),
+      // shared by the spine and the chest.
+      const side = this.a1.set(1, 0, 0).applyQuaternion(root.quaternion);
+      const fwd = this.a2.set(0, 0, 1).applyQuaternion(root.quaternion);
+      for (const [name, share] of LEAN_BONES) {
+        const bone = this.rig.bones[name];
+        const world = bone.getWorldQuaternion(this.qb);
+        world.premultiply(this.qLean.setFromAxisAngle(side, p * share));
+        if (Math.abs(torso) > 1e-4) world.premultiply(this.qLean.setFromAxisAngle(fwd, torso * share));
+        this.setWorld(bone, world);
+      }
+      root.updateMatrixWorld(true);
+    }
+  }
+
+  /** Swings both thighs out to the character's right by `angle` (rad; negative: left), about the heading. */
+  private swingLegs(angle: number): void {
+    const fwd = this.a1.set(0, 0, 1).applyQuaternion(this.rig.root.quaternion);
+    // A + turn about the heading swings the feet to the character's left: negate for "out to the right".
+    this.qLean.setFromAxisAngle(fwd, -angle);
+    for (const name of ['thigh.L', 'thigh.R'] as const) {
+      const bone = this.rig.bones[name];
+      this.setWorld(bone, bone.getWorldQuaternion(this.qb).premultiply(this.qLean));
+    }
+  }
+
+  // ---------------------------------------------------------------- hands on a ledge
+
+  private h1 = new THREE.Vector3();
+  private h2 = new THREE.Vector3();
+  private h3 = new THREE.Vector3();
+  private h4 = new THREE.Vector3();
+  private h5 = new THREE.Vector3();
+  private h6 = new THREE.Vector3();
+  private hq = new THREE.Quaternion();
+  private hq2 = new THREE.Quaternion();
+
+  /**
+   * Reaches one hand for a point (world wrist target), `w` of the way from where the clip has it: two-bone IK on
+   * the upper arm and forearm, the elbow bending back, out and down; the hand turns flat to the surface, fingers
+   * forward over the edge.
+   */
+  private reachArm(side: 'L' | 'R', target: THREE.Vector3, w: number): void {
+    if (w < 1e-3) return;
+    w = Math.min(1, w);
+    const b = this.rig.bones;
+    const upper = b[`upperArm.${side}`];
+    const fore = b[`foreArm.${side}`];
+    const hand = b[`hand.${side}`];
+    const sh = upper.getWorldPosition(this.h1);
+    const el = fore.getWorldPosition(this.h2);
+    const wr = hand.getWorldPosition(this.h3);
+    const l1 = sh.distanceTo(el);
+    const l2 = el.distanceTo(wr);
+    const goal = this.h4.copy(wr).lerp(target, w);
+    const dir = this.h5.copy(goal).sub(sh);
+    let d = dir.length();
+    dir.multiplyScalar(1 / Math.max(1e-5, d));
+    d = THREE.MathUtils.clamp(d, Math.abs(l1 - l2) + 1e-3, (l1 + l2) * 0.999);
+    const q = this.rig.root.quaternion;
+    // The character's left is local +X; back is local -Z.
+    const pole = this.h6.set(side === 'L' ? 0.5 : -0.5, -0.5, -0.7).applyQuaternion(q);
+    pole.addScaledVector(dir, -pole.dot(dir));
+    if (pole.lengthSq() < 1e-8) pole.set(0, -1, 0);
+    pole.normalize();
+    const cosA = THREE.MathUtils.clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+    const sinA = Math.sqrt(1 - cosA * cosA);
+    // New elbow, then turn the upper arm onto it (in the world). (sh stays in h1 and dir in h5 throughout.)
+    const newEl = this.h4.copy(sh).addScaledVector(dir, l1 * cosA).addScaledVector(pole, l1 * sinA);
+    const from = el.sub(sh).normalize();
+    const to = newEl.sub(sh).normalize();
+    this.setWorld(upper, upper.getWorldQuaternion(this.hq).premultiply(this.hq2.setFromUnitVectors(from, to)));
+    // The forearm from where that left it to the wrist target.
+    const elNow = fore.getWorldPosition(this.h2);
+    const wrNow = hand.getWorldPosition(this.h3);
+    const newWr = this.h4.copy(sh).addScaledVector(dir, d);
+    const f2 = wrNow.sub(elNow).normalize();
+    const t2 = newWr.sub(elNow).normalize();
+    this.setWorld(fore, fore.getWorldQuaternion(this.hq).premultiply(this.hq2.setFromUnitVectors(f2, t2)));
+    // The hand flat on the top: its bone axis (the forearm's own, in its frame) turned toward forward, a little down and out.
+    const axis = this.h2.copy(hand.position).normalize();
+    const handQ = hand.getWorldQuaternion(this.hq);
+    const now = axis.applyQuaternion(handQ);
+    const want = this.h3.set(side === 'L' ? 0.25 : -0.25, -0.35, 0.9).applyQuaternion(q).normalize();
+    const turn = this.hq2.setFromUnitVectors(now, want);
+    this.qLean.identity().slerp(turn, w);
+    this.setWorld(hand, handQ.premultiply(this.qLean));
+  }
+
   // ---------------------------------------------------------------- terrain foot IK
 
   private v1 = new THREE.Vector3();
@@ -894,7 +1268,15 @@ export class PlayerClips {
 
   /** Raises one ankle by `up` metres (world) with two-bone IK on thigh and shin. */
   private liftLeg(side: 'L' | 'R', up: number): void {
-    if (up < 1e-3) return;
+    if (Math.abs(up) < 1e-3) return;
+    this.reachLeg(side, this.legMove.set(0, up, 0));
+  }
+
+  private legMove = new THREE.Vector3();
+
+  /** Moves one ankle by `move` (world, m; as far as the leg reaches) with two-bone IK on thigh and shin, the foot keeping its angle. */
+  private reachLeg(side: 'L' | 'R', move: THREE.Vector3): void {
+    if (move.lengthSq() < 1e-6) return;
     const b = this.rig.bones;
     const thigh = b[`thigh.${side}`];
     const shin = b[`shin.${side}`];
@@ -905,8 +1287,7 @@ export class PlayerClips {
     const footWorld = foot.getWorldQuaternion(this.q3);
     const l1 = hip.distanceTo(knee);
     const l2 = knee.distanceTo(ankle);
-    const target = this.v3.copy(ankle);
-    target.y += up;
+    const target = this.v3.copy(ankle).add(move);
     // Knee plane: keep the clip's bend direction.
     const toT = this.v4.copy(target).sub(hip);
     let d = toT.length();

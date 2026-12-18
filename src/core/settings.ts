@@ -118,6 +118,10 @@ export interface Settings {
   fpsCap: number;
   /** Gamepad right-stick look speed multiplier. */
   padLook: number;
+  /** Campus Quest: how much the camera shakes on impacts, hard landings and at a full sprint (0: never). */
+  cameraShake: number;
+  /** Campus Quest: brief slow motion and hit-stops on big moments. */
+  slowMotion: boolean;
   graphics: GraphicsCustom;
 }
 
@@ -138,6 +142,8 @@ export const DEFAULTS: Settings = {
   brightness: 1,
   fpsCap: 0,
   padLook: 1,
+  cameraShake: 1,
+  slowMotion: true,
   graphics: {},
 };
 
