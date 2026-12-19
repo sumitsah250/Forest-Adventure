@@ -24,17 +24,24 @@ export function dressExtras(rig: Humanoid, extras: ('lanyard' | 'hood')[]): void
   if (extras.includes('lanyard')) {
     const yellow = new THREE.MeshStandardMaterial({ color: '#f2c21b', roughness: 0.7 });
     const red = new THREE.MeshStandardMaterial({ color: '#d4141e', roughness: 0.35, metalness: 0.2 });
-    // Two straps from the sides of the neck down to a point on the chest.
+    // Two straps from the sides of the neck down to a point on the chest, each through a point halfway down. On a
+    // loaded model they lie just over whatever it wears there (Sumit's hoodie stands well proud of the old suit).
     const top = nj[1] - 0.02;
-    const tip = new THREE.Vector3(0, top - 0.3, 0.14);
+    const over = (x: number, y: number, z: number) => {
+      const f = rig.front?.(x, y);
+      return new THREE.Vector3(x, y, f === null || f === undefined ? z : Math.max(z, f + 0.012));
+    };
+    const tip = over(0, top - 0.3, 0.14);
     for (const s of [-1, 1]) {
-      const from = new THREE.Vector3(0.07 * s, top, 0.07);
-      const len = from.distanceTo(tip);
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.018, len, 0.004), yellow);
-      strap.position.copy(from).lerp(tip, 0.5).sub(new THREE.Vector3(cj[0], cj[1], cj[2]));
-      strap.lookAt(strap.position.clone().add(tip.clone().sub(from)));
-      strap.rotateX(Math.PI / 2);
-      chest.add(strap);
+      const path = [over(0.07 * s, top, 0.07), over(0.035 * s, top - 0.15, 0.105), tip];
+      for (let i = 0; i + 1 < path.length; i += 1) {
+        const [from, to] = [path[i], path[i + 1]];
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.018, from.distanceTo(to), 0.004), yellow);
+        strap.position.copy(from).lerp(to, 0.5).sub(new THREE.Vector3(cj[0], cj[1], cj[2]));
+        strap.lookAt(strap.position.clone().add(to.clone().sub(from)));
+        strap.rotateX(Math.PI / 2);
+        chest.add(strap);
+      }
     }
     const drive = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.06, 0.012), red);
     drive.position.copy(toChest(0, tip.y - 0.035, tip.z + 0.004));
@@ -518,9 +525,9 @@ export class Motorbike {
     const tyre = m('#141414', 0.9);
     const chrome = m('#b9bec4', 0.3, 0.8);
     const paint = m('#9e1b22', 0.35, 0.3);
-    // Sumit's navy check suit.
-    const jacket = m('#2a3550', 0.8);
-    const trousers = m('#2a3550', 0.85);
+    // Sumit's navy hoodie and blue jeans.
+    const jacket = m('#1c2236', 0.85);
+    const trousers = m('#5b7aa3', 0.85);
     const helmet = m('#161a20', 0.25, 0.2);
     const add = (g: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = this.body) => {
       const mesh = new THREE.Mesh(g, mat);
@@ -707,5 +714,7 @@ export class Motorbike {
     });
     r.rig.root.position.copy(r.at);
     r.rig.root.rotation.set(0, 0, 0);
+    // His face blinks on the bike too (face.ts).
+    r.rig.face?.update(dt);
   }
 }

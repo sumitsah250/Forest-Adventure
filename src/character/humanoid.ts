@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { HEAD_C, beardTexture, faceTexture, hairCardTexture, hairNormal, hairStrandTexture, headSurface, irisTexture, sculpt, tuft, type HeadStyle } from './head.ts';
 import { characterLit } from './characterLight.ts';
+import type { Face } from './face.ts';
 
 export const BONE_NAMES = [
   'root', 'hips', 'spine', 'chest', 'neck', 'head',
@@ -1305,6 +1306,10 @@ export interface Humanoid {
   joints: Readonly<Record<BoneName, readonly [number, number, number]>>;
   /** Loaded models: show the small face parts (eyes, teeth, lashes...) or leave them out when far. */
   detail?: (near: boolean) => void;
+  /** Loaded models with face shape keys (Sumit's): blinking, moods, the mouth talking (face.ts). */
+  face?: Face;
+  /** Loaded models: how far forward the clothed torso reaches at (x, y), bind pose, character space (null: nothing there). */
+  front?: (x: number, y: number) => number | null;
 }
 
 /** Creates one character instance (own skeleton, shared geometry/materials). */

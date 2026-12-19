@@ -90,6 +90,17 @@ licensed Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/
 - MITRA's searchlight drones: "Drone" by Silly Fear, https://poly.pizza/m/3Ae_y67lzvd
 - The runaway courier drone: "Drone" by NateGazzard, https://poly.pizza/m/DNbUoMtG3H
 
+## Sumit's character
+
+Sumit's model (`public/assets/models/player/sumit_character.glb`, built by `scripts/build-sumit-model.mjs`) was made
+for the game in Blender with MPFB2, his face from photos of the real Sumit, with 23 face shape keys for his
+expressions.
+
+- Body, skin, eyes, eyelashes, teeth, tongue, hair ("short02"), T-shirt and jeans ("male_casualsuit06") and sneakers
+  ("shoes05"): MakeHuman / MPFB2 assets, CC0 (http://www.makehumancommunity.org). Rig: MPFB2's Mixamo-compatible rig.
+- His navy hoodie: "elvs_hooded_sweat_jacket1" by Elvaerwyn, a MakeHuman community asset, licensed Creative Commons
+  Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/); recoloured navy.
+
 ## Player animation (motion capture)
 
 The player's idle, walk, jog, run, jump, in-air, fall and landing clips (in

@@ -17,7 +17,7 @@ The night before the tech fest at IOE Pashchimanchal Campus (WRC), Pokhara. At 6
 - player: silent. Name and roll number are typed at game start and MITRA uses them. The player is whoever they choose to be; their body is the Survival Character model (public/assets/models/player/survivor.glb). Sumit is the one they have to stop.
 - mitra: campus AI on speakers and radio. Missions 1-6: cold, bureaucratic, campus jokes. After mission 7: confused and honest. After mission 9: dry, loyal ally. Speaks only at mission start, when the player is spotted, and at mission end.
 - asha: Asha Gurung, final-year student who runs MITRA for the Exam Section (Sumit built it; she wrote its 'protect the exam' rule). Radio partner in missions 1-6 and 8-10. Fast and sarcastic. Found at the RIC.
-- sumit: Sumit, called Sumit dai. The hacker mastermind who built MITRA alone, back when he studied at WRC. Warm, helpful, over-explains. Radio partner in mission 7. The culprit. He must stay likeable until mission 9. Wears a navy check suit (his own model, sumit_character.glb) and a red pen drive on a yellow visitor's lanyard.
+- sumit: Sumit, called Sumit dai. The hacker mastermind who built MITRA alone, back when he studied at WRC. Warm, helpful, over-explains. Radio partner in mission 7. The culprit. He must stay likeable until mission 9. Wears a navy hoodie over a white T-shirt, blue jeans and white sneakers (his own model, sumit_character.glb, with a face that blinks, talks and shows each line's mood) and a red pen drive on a yellow visitor's lanyard.
 - raju: batchmate with two back papers and a grey fest hoodie. Jokes when nervous. False suspect.
 - krishna: Krishna Dai, cafeteria owner, the witness.
 - bahadur: Mama, night guard, Hostel Guard Room.

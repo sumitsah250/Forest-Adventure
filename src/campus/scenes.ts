@@ -23,6 +23,7 @@ import * as THREE from 'three';
 import type { Gesture, Person } from '../character/person.ts';
 import type { ClueId, LookRef, SceneBeat, SceneCast, SceneDef, ShotKind } from './story/types.ts';
 import type { StageMark } from './interior.ts';
+import { lineMoods, moodAt, type MoodCue } from './lineMoods.ts';
 
 type Clip = { started: Promise<number>; ended: Promise<void> } | null;
 
@@ -121,6 +122,10 @@ export class ScenePlayer {
   private speaker: Person | null = null;
   private synthetic = 0;
   private talkLevel = 0;
+  /** The line being said: the moods it was recorded with (lineMoods.ts), when it started and how long it is. */
+  private lineCues: MoodCue[] = [];
+  private lineStart = 0;
+  private lineDur = 1;
   private skipping = false;
   private holdSince = -1;
   private tapped = false;
@@ -477,6 +482,9 @@ export class ScenePlayer {
     // The voice. The subtitle comes up as the recording starts (not while it is still loading).
     this.speaker = p;
     this.synthetic = 0;
+    this.lineCues = lineMoods(raw);
+    this.lineStart = performance.now();
+    this.lineDur = this.readTime(text);
     const overlap = this.cutting;
     this.cutting = false;
     const clip = this.h.say(who, kind, raw, overlap);
@@ -485,6 +493,8 @@ export class ScenePlayer {
       dur = await clip.started;
       this.h.subtitle(who, text, kind);
       if (dur <= 0) dur = this.readTime(text);
+      this.lineStart = performance.now();
+      this.lineDur = dur;
     } else {
       this.h.subtitle(who, text, kind);
       this.h.speak(who, kind, text);
@@ -499,7 +509,9 @@ export class ScenePlayer {
     else this.h.hush();
     this.speaker = null;
     this.synthetic = 0;
-    if (p) p.direct({ talking: 0, left: c?.left ?? 'hang', right: c?.right ?? 'hang' });
+    // The face keeps the line's last mood until they speak again (a laugh settles into a smile).
+    const after = moodAt(this.lineCues, 1);
+    if (p) p.direct({ talking: 0, left: c?.left ?? 'hang', right: c?.right ?? 'hang', mood: after === 'laugh' ? 'happy' : after });
     this.h.subtitle(null, '');
     this.lastSpeaker = kind === 'talk' ? who : this.lastSpeaker;
     if (this.skipping || this.cutting) return;
@@ -809,7 +821,8 @@ export class ScenePlayer {
         lv = 0.45 + 0.35 * Math.sin(performance.now() / 90) * Math.sin(performance.now() / 270);
       }
       this.talkLevel = THREE.MathUtils.damp(this.talkLevel, Math.min(1, lv * 1.6), 12, dt);
-      this.speaker.direct({ talking: this.talkLevel });
+      const f = (performance.now() - this.lineStart) / 1000 / Math.max(0.1, this.lineDur);
+      this.speaker.direct({ talking: this.talkLevel, mood: moodAt(this.lineCues, f) });
     }
     const s = this.shot;
     if (s) {

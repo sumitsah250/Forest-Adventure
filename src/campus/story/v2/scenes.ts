@@ -61,7 +61,7 @@ export const ROOM = { LAB, EXAM, MEETING, WORKSHOP, CONTROL, CAFE, CIVIL, STORE,
 export const SCENES: Record<string, SceneDef> = {
   // ------------------------------------------------------------------ mission 1
   // 6:40 PM. The player swipes their volunteer pass at the Exam Section: the swipe that frames them. A visitor in a
-  // navy suit with a yellow lanyard is at the exam console, and leaves without a word.
+  // navy hoodie with a yellow lanyard is at the exam console, and leaves without a word.
   'm1-volunteer': {
     room: EXAM, start: 'now',
     cast: [{ id: 'sumit', mark: 'console', look: 'consoleLook', right: 'type' }],

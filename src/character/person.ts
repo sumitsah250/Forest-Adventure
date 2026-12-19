@@ -17,6 +17,7 @@ import { Animator, type HandTargets } from './animator.ts';
 import { Ragdoll, type RagdollHost } from './ragdoll.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
 import { range } from '../world/rng.ts';
+import type { Mood } from './face.ts';
 
 /** Anything with a ground height (campus ground, forest terrain). */
 export interface Ground {
@@ -88,6 +89,8 @@ export interface Direction {
   left?: Gesture;
   right?: Gesture;
   talking?: number;
+  /** The face's mood (a model with face shape keys: Sumit's); null or left out: neutral. */
+  mood?: Mood | null;
 }
 type ArmPose = keyof typeof ARMS;
 
@@ -707,6 +710,13 @@ export class Person {
       if (this.busy || this.returning) this.settle();
       this.wasFar = true;
       return;
+    }
+    // The face (a model with face shape keys), where it can be seen: blinking, the scene's mood, the mouth talking.
+    const face = this.rig.face;
+    if (face && d2 < 12 * 12) {
+      face.talking = this.stage?.talking ?? 0;
+      face.mood = this.stage?.mood ?? 'neutral';
+      face.update(dt);
     }
     if (dt <= 0) return;
     // Beyond 35 m a body is posed every other frame, with both frames' time: a walker there moves a pixel or two

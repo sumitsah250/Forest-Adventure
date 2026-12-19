@@ -18,15 +18,20 @@
 // exactly: each bone's world rotation from the clip is multiplied by the inverse
 // of its straightening correction (see PlayerClips).
 //
+// A model whose meshes carry face shape keys (Sumit's: scripts/build-sumit-model.mjs) keeps those meshes apart
+// from the one merged body (merged, every vertex of the body would carry every key), each its own skinned mesh on
+// the same skeleton, and the character gets a Face (face.ts) that drives them: blinking, moods, the mouth talking.
+//
 // If a file is missing or fails to load, the built-in procedural character (from
 // the outfit) is used instead.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { assetUrl, shrinkTexture } from '../render/textures.ts';
+import { assetUrl, shrinkTexture, textureCapFor } from '../render/textures.ts';
 import { BONE_NAMES, BONE_PARENT, createHumanoid, type BoneName, type CharacterModel, type Humanoid, type Outfit } from './humanoid.ts';
 import { characterLit } from './characterLight.ts';
+import { Face } from './face.ts';
 
 const MODEL_URLS: Record<CharacterModel, string> = {
   player: 'models/player/survivor.glb',
@@ -51,9 +56,19 @@ const DARK_CLOTH = /^(Jacket|Jeans|Shoes|Gloves|Backpack)$/;
 const KEEP = new Set<BoneName>(['foot.L', 'foot.R']);
 const DOWN = new THREE.Vector3(0, -1, 0);
 
+/** One skinned mesh's buffers and materials (a group per material). */
+interface Part {
+  geometry: THREE.BufferGeometry;
+  materials: THREE.Material[];
+}
+
 interface Template {
   geometry: THREE.BufferGeometry;
   materials: THREE.Material[];
+  /** The meshes with face shape keys, kept apart from the merged body: one per set of keys (none for most models). */
+  faces: Part[];
+  /** How far the straightened bind pose stands above the modelled one (m): the torso's vertices move up by it. */
+  lift: number;
   joints: Record<BoneName, [number, number, number]>;
   /** Skin bone names in the order the vertex joint indices refer to. */
   order: BoneName[];
@@ -73,8 +88,9 @@ export function loadCharacterModel(id: CharacterModel): Promise<boolean> {
   loading[id] ??= new GLTFLoader()
     .loadAsync(assetUrl(MODEL_URLS[id]))
     .then((gltf) => {
-      // Story characters are seen from further away than the player: 512 px textures are plenty.
-      templates[id] = buildTemplate(gltf.scene, gltf.animations, id === 'player' ? undefined : 512);
+      // Story characters are seen from further away than the player: 512 px textures are plenty. Sumit's face is seen
+      // in close-ups, talking: 2048 px (his skin is one 4096 px image for the whole body; the face is a quarter of it).
+      templates[id] = buildTemplate(gltf.scene, gltf.animations, id === 'player' ? undefined : id === 'sumit' ? textureCapFor(2048) : 512);
       return true;
     })
     .catch((err: unknown) => {
@@ -166,19 +182,45 @@ function buildTemplate(scene: THREE.Object3D, clips: THREE.AnimationClip[], maxT
       .multiply(skeleton.boneInverses[i]),
   );
 
-  // One geometry with a group per original primitive, so the rig has a single mesh.
-  const geos: THREE.BufferGeometry[] = [];
-  const materials: THREE.Material[] = [];
-  for (const m of meshes) {
+  // One geometry with a group per original primitive, so the rig has a single mesh; the meshes with face shape keys
+  // are merged only with those that have the same keys.
+  const bound = (m: THREE.SkinnedMesh): THREE.BufferGeometry => {
     const g = m.geometry.clone();
-    if (!m.bindMatrix.equals(new THREE.Matrix4())) g.applyMatrix4(m.bindMatrix);
-    geos.push(g);
-    const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-    materials.push(mat);
+    if (!m.bindMatrix.equals(new THREE.Matrix4())) {
+      g.applyMatrix4(m.bindMatrix);
+      // Shape keys are offsets: they turn with the mesh but do not move with it.
+      const turn = new THREE.Matrix3().setFromMatrix4(m.bindMatrix);
+      for (const list of Object.values(g.morphAttributes)) for (const a of list) (a as THREE.BufferAttribute).applyMatrix3(turn);
+    }
+    return g;
+  };
+  /** A mesh's shape key names in order (GLTFLoader puts them on the mesh, not on its morph attributes). */
+  const keyNames = (m: THREE.SkinnedMesh): string[] => Object.entries(m.morphTargetDictionary ?? {}).sort((a, b) => a[1] - b[1]).map(([n]) => n);
+  const merge = (list: THREE.SkinnedMesh[]): Part => {
+    const geos = list.map(bound);
+    const geometry = mergeGeometries(geos, true);
+    if (!geometry) throw new Error('player model primitives have mismatched attributes');
+    // mergeGeometries checks the inputs agree on relative shape keys but does not mark its result: unmarked, the
+    // offsets would be read as positions and the face fall to the feet the moment a key is above 0.
+    geometry.morphTargetsRelative = geos[0].morphTargetsRelative;
+    // Named, so the merged mesh's dictionary (and the face) finds each key by name.
+    const names = keyNames(list[0]);
+    for (const merged of Object.values(geometry.morphAttributes)) merged.forEach((a, i) => (a.name = names[i] ?? String(i)));
+    for (const g of geos) g.dispose();
+    return { geometry, materials: list.map((m) => (Array.isArray(m.material) ? m.material[0] : m.material)) };
+  };
+  const keysOf = (m: THREE.SkinnedMesh) => (m.geometry.morphAttributes.position?.length ? keyNames(m).join(' ') || '?' : '');
+  const plain = meshes.filter((m) => !keysOf(m));
+  if (!plain.length) throw new Error('player model has no mesh without shape keys');
+  const { geometry, materials } = merge(plain);
+  const keyed = new Map<string, THREE.SkinnedMesh[]>();
+  for (const m of meshes) {
+    const k = keysOf(m);
+    if (!k) continue;
+    if (!keyed.has(k)) keyed.set(k, []);
+    keyed.get(k)!.push(m);
   }
-  const geometry = mergeGeometries(geos, true);
-  if (!geometry) throw new Error('player model primitives have mismatched attributes');
-  for (const g of geos) g.dispose();
+  const faces = [...keyed.values()].map(merge);
   for (const side of ['L', 'R'] as const) {
     tightenBend(geometry, order, restP, `thigh.${side}`, `shin.${side}`, 0.035, 0.045);
   }
@@ -191,7 +233,7 @@ function buildTemplate(scene: THREE.Object3D, clips: THREE.AnimationClip[], maxT
   armature.scale.set(1, 1, 1);
   const unbind = {} as Record<BoneName, THREE.Quaternion>;
   for (const name of BONE_NAMES) unbind[name] = r[name].clone().multiply(restQ[name]).invert();
-  for (const mat of materials) {
+  for (const mat of new Set([...materials, ...faces.flatMap((f) => f.materials)])) {
     const std = mat as THREE.MeshStandardMaterial;
     for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap'] as const) {
       const t = std[key];
@@ -201,7 +243,29 @@ function buildTemplate(scene: THREE.Object3D, clips: THREE.AnimationClip[], maxT
     // Readable after dark (characterLight.ts); the survivor's near-black outfit also takes the albedo lift.
     characterLit(std, DARK_CLOTH.test(std.name));
   }
-  return { geometry, materials, joints, order, boneInverses, armature, clips, unbind };
+  return { geometry, materials, faces, joints, order, boneInverses, armature, clips, unbind, lift };
+}
+
+/**
+ * The front of a model's clothed torso, for things hung on it (a lanyard: campus/props.ts dressExtras): the
+ * furthest-forward vertex within 3 cm of (x, y), bind pose, character space (+z forward). Null where there is none.
+ */
+const fronts = new WeakMap<Template, (x: number, y: number) => number | null>();
+function frontOf(t: Template): (x: number, y: number) => number | null {
+  let f = fronts.get(t);
+  if (f) return f;
+  const pos = t.geometry.attributes.position;
+  f = (x, y) => {
+    let best: number | null = null;
+    for (let i = 0; i < pos.count; i += 1) {
+      if (Math.abs(pos.getX(i) - x) > 0.03 || Math.abs(pos.getY(i) + t.lift - y) > 0.03) continue;
+      const z = pos.getZ(i);
+      if (best === null || z > best) best = z;
+    }
+    return best;
+  };
+  fronts.set(t, f);
+  return f;
 }
 
 /**
@@ -311,16 +375,36 @@ function lodsOf(t: Template): { shadow: THREE.BufferGeometry; far: THREE.BufferG
   let l = lods.get(t);
   if (l) return l;
   const g = t.geometry;
-  const src = g.index!;
-  const idx: number[] = [];
-  for (const grp of g.groups) {
-    const m = t.materials[grp.materialIndex ?? 0] as THREE.MeshStandardMaterial;
-    if (m.alphaTest > 0 || m.transparent) continue;
-    for (let i = grp.start; i < grp.start + grp.count; i += 1) idx.push(src.getX(i));
-  }
+  /** A part's opaque triangles (index list into its own vertices). */
+  const opaque = (p: Part): number[] => {
+    const idx: number[] = [];
+    for (const grp of p.geometry.groups) {
+      const m = p.materials[grp.materialIndex ?? 0] as THREE.MeshStandardMaterial;
+      if (m.alphaTest > 0 || m.transparent) continue;
+      for (let i = grp.start; i < grp.start + grp.count; i += 1) idx.push(p.geometry.index!.getX(i));
+    }
+    return idx;
+  };
   const shadow = new THREE.BufferGeometry();
-  for (const [k, a] of Object.entries(g.attributes)) if (k === 'position' || k === 'skinIndex' || k === 'skinWeight') shadow.setAttribute(k, a);
-  shadow.setIndex(g.attributes.position.count > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
+  const idx = opaque(t);
+  if (!t.faces.length) {
+    for (const [k, a] of Object.entries(g.attributes)) if (k === 'position' || k === 'skinIndex' || k === 'skinWeight') shadow.setAttribute(k, a);
+  } else {
+    // The face meshes cast their shadow too (as at rest: a shadow does not show an expression).
+    const parts = [t, ...t.faces];
+    const all = parts.map((p) => {
+      const s = new THREE.BufferGeometry();
+      for (const k of ['position', 'skinIndex', 'skinWeight']) s.setAttribute(k, p.geometry.attributes[k]);
+      s.setIndex(p === t ? idx : opaque(p));
+      return s;
+    });
+    const merged = mergeGeometries(all, false);
+    if (!merged) throw new Error('character shadow parts have mismatched attributes');
+    for (const k of ['position', 'skinIndex', 'skinWeight']) shadow.setAttribute(k, merged.attributes[k]);
+    idx.length = 0;
+    for (let i = 0; i < merged.index!.count; i += 1) idx.push(merged.index!.getX(i));
+  }
+  shadow.setIndex(shadow.attributes.position.count > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
   const far = g.groups.filter((grp) => !FACE_PARTS.test(t.materials[grp.materialIndex ?? 0].name));
   l = { shadow, far };
   lods.set(t, l);
@@ -373,6 +457,26 @@ function createModelHumanoid(id: CharacterModel, outfit: Outfit): Humanoid {
   mesh.boundingSphere = CHARACTER_BOUNDS.clone();
   mesh.frustumCulled = true;
   mesh.name = id === 'player' ? 'character-player-model' : `character-model-${id}`;
+  // The meshes with face shape keys: on the same skeleton, children of the body (hidden with it); each character its
+  // own view of the shared buffers, so its expression and its far part list are its own.
+  const faceMeshes: { mesh: THREE.SkinnedMesh; near: THREE.BufferGeometry['groups']; far: THREE.BufferGeometry['groups'] }[] = [];
+  for (const f of t.faces) {
+    const g = new THREE.BufferGeometry();
+    for (const [k, a] of Object.entries(f.geometry.attributes)) g.setAttribute(k, a);
+    g.setIndex(f.geometry.index);
+    g.morphAttributes = f.geometry.morphAttributes;
+    g.morphTargetsRelative = f.geometry.morphTargetsRelative;
+    for (const grp of f.geometry.groups) g.addGroup(grp.start, grp.count, grp.materialIndex);
+    const fm = new THREE.SkinnedMesh(g, f.materials);
+    fm.bind(skeleton, new THREE.Matrix4());
+    fm.castShadow = false;
+    fm.receiveShadow = true;
+    fm.boundingSphere = CHARACTER_BOUNDS.clone();
+    fm.frustumCulled = true;
+    fm.name = `${mesh.name === 'character-player-model' ? 'character-player' : `character-model-${id}`}-face`;
+    mesh.add(fm);
+    faceMeshes.push({ mesh: fm, near: g.groups, far: g.groups.filter((grp) => !FACE_PARTS.test(f.materials[grp.materialIndex ?? 0].name)) });
+  }
   const shadow = new THREE.SkinnedMesh(lod.shadow, SHADOW_ONLY);
   shadow.bind(skeleton, new THREE.Matrix4());
   shadow.castShadow = true;
@@ -387,8 +491,13 @@ function createModelHumanoid(id: CharacterModel, outfit: Outfit): Humanoid {
     if (on === showFace) return;
     showFace = on;
     geometry.groups = on ? near : lod.far;
+    for (const f of faceMeshes) {
+      f.mesh.geometry.groups = on ? f.near : f.far;
+      f.mesh.visible = on || f.far.length > 0;
+    }
   };
-  return { root, mesh, bones, outfit, joints: t.joints, detail };
+  const face = faceMeshes.length ? new Face(faceMeshes.map((f) => f.mesh)) : undefined;
+  return { root, mesh, bones, outfit, joints: t.joints, detail, face, front: frontOf(t) };
 }
 
 // ------------------------------------------------------------------ clips

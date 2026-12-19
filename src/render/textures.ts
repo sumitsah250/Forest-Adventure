@@ -60,6 +60,11 @@ export function setTextureCap(px: number): void {
   textureCap = px;
 }
 
+/** A texture size limit of `px`, or the device's own when that is lower. */
+export function textureCapFor(px: number): number {
+  return textureCap ? Math.min(textureCap, px) : px;
+}
+
 const shrunk = new WeakSet<object>();
 /** Redraws a texture's image smaller so neither side exceeds `max` (default: the device cap). Call before first use. */
 export function shrinkTexture<T extends THREE.Texture>(t: T, max = textureCap): T {
