@@ -1,7 +1,7 @@
 {
   "name": "hollow-creek",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "A realistic forest mystery and exploration game built with three.js and Rapier.",
   "author": "Sumix Developers",
   "type": "module",
@@ -33,7 +33,8 @@
     "campus:scan": "node --max-old-space-size=8192 scripts/build-campus-scan.mjs",
     "trees": "node --max-old-space-size=6144 scripts/build-trees.mjs",
     "icons": "node scripts/build-icons.mjs",
-    "trailer": "node scripts/capture-trailer.mjs"
+    "trailer": "node scripts/capture-trailer.mjs",
+    "loading-stills": "node scripts/capture-trailer.mjs loading"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "0.21.0",

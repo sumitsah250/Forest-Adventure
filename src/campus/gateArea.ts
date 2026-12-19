@@ -20,7 +20,7 @@ import { GeoBuilder } from '../render/geoBuilder.ts';
 import { surfaceMaterial } from '../render/textureLibrary.ts';
 import type { CustomExterior, ExteriorCtx } from './customExteriors.ts';
 import { AtlasWalls, atlasCanvas, box, canvasTexture, face, grow, hipRoof, layeredMaterial, mesh, outward, placed, railing, slab, type SurfaceLayer } from './exteriorKit.ts';
-import { GATE, GATE_SITE, type Pt } from './geo.ts';
+import { GATE, GATE_ROAD, GATE_SITE, type Pt } from './geo.ts';
 import type { CampusGround } from './ground.ts';
 import type { ShellBuilders } from './interior.ts';
 import type { GateSpot } from './props.ts';
@@ -193,9 +193,9 @@ function noticeTexture(): THREE.CanvasTexture {
 
 /**
  * The main gate across the gate road where it passes through the campus wall (GATE_SITE, about 22 m in from
- * Lamachaur Marg). One pillar stands against the guard room, the other on the wall's corner. Its leaves open
- * (setOpen) the guard-room one into campus, the far one out toward the road, clear of the footpath inside; a barrier
- * blocks the road while they are shut.
+ * Lamachaur Marg). One pillar stands against the guard room, the other at the road's far edge: beyond it the gate
+ * for people on foot opens onto the footpath that runs in between the road and the wall, and the notice box stands
+ * at the wall's corner. Both leaves open (setOpen) into campus; a barrier blocks the road while they are shut.
  */
 export function mainGate(group: THREE.Group, ground: CampusGround, physics: PhysicsWorld): GateSpot {
   const m = gateMats();
@@ -205,7 +205,11 @@ export function mainGate(group: THREE.Group, ground: CampusGround, physics: Phys
   const pd = 0.9;
   const H = 4.6;
   const aG = -site.guard + pw / 2 - 0.05;
-  const aF = Math.min(site.far, aG + pw + 7);
+  // The far pillar against the road's edge, not on the wall's corner: the pillar on the corner put the foot gate
+  // and notice box outside the wall (its corner is where it turns in along the footpath), so the foot gate led out
+  // beside the blue house instead of onto the campus footpath, which ran in through the main opening.
+  const roadHalf = (GATE_ROAD?.w ?? 6) / 2;
+  const aF = Math.min(site.far, aG + pw + 7, Math.max(aG + pw + 3.5, roadHalf + pw / 2));
   const aC = (aG + aF) / 2;
   const gx = site.x + site.ax * aC;
   const gz = site.z + site.az * aC;
@@ -302,7 +306,8 @@ export function mainGate(group: THREE.Group, ground: CampusGround, physics: Phys
 
   // ---- the LED board between the pillars, under the canopy
   const boardW = open * 2;
-  const boardH = 0.9;
+  // Its face keeps the texture's 8:1 (1536 x 192): a narrower gate has a lower board, not taller lettering.
+  const boardH = Math.min(0.9, (boardW - 0.16) / 8 + 0.14);
   box(dark, at(0, ys - boardH / 2 - 0.02, 0), 0.3, boardH, boardW, WHITE);
   const led = ledTexture();
   const ledMat = new THREE.MeshStandardMaterial({ map: led, emissive: '#ffffff', emissiveMap: led, emissiveIntensity: 1.3, roughness: 0.4 });
@@ -355,7 +360,8 @@ export function mainGate(group: THREE.Group, ground: CampusGround, physics: Phys
     gb.castShadow = true;
     group.add(gb);
   }
-  // The foot gate: a narrow blue leaf standing open into campus, hinged on the box.
+  // The foot gate: a narrow blue leaf standing open into campus, hinged on the box, along the wall that runs in
+  // from the corner beside the footpath.
   {
     const [hx, hz] = W(boxU0 + 0.03, 0.05);
     const leaf = new THREE.Group();
@@ -404,11 +410,11 @@ export function mainGate(group: THREE.Group, ground: CampusGround, physics: Phys
     leaf.castShadow = true;
     pivot.add(leaf);
     group.add(pivot);
-    // Shut: the leaf reaches from its hinge to the middle. Open: the guard-room leaf swings into campus; the far one
-    // swings out toward Lamachaur Marg, so it does not stand on the footpath that runs in beside the road.
+    // Shut: the leaf reaches from its hinge to the middle. Open: both swing into campus, the far one along the road's
+    // edge beside the footpath (the far pillar stands at that edge now; on the wall's corner, its leaf swung out
+    // toward Lamachaur Marg to stay off the footpath).
     const shut = yaw(-px * s, -pz * s);
-    const way = s > 0 ? 1 : -1;
-    let delta = yaw(rx * way, rz * way) - shut;
+    let delta = yaw(rx, rz) - shut;
     delta = Math.atan2(Math.sin(delta), Math.cos(delta));
     leaves.push({ pivot, shut, delta });
   }

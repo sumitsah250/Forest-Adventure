@@ -1,5 +1,5 @@
-// Campus Quest loading screen, in the menus' language (src/campus/menu/menu.css): a still filmed in the
-// game itself (the trailer's, public/assets/trailer) slowly pushing in under a dark wash, the title
+// Campus Quest loading screen, in the menus' language (src/campus/menu/menu.css): a still taken in the
+// game itself (public/assets/loading, `npm run loading-stills`) slowly pushing in under a dark wash, the title
 // lower left, a tip, and a hairline amber bar along the foot that follows the real loading steps
 // (main.ts reports them; nothing here is simulated).
 //
@@ -24,8 +24,12 @@ const TIPS = [
   'The garage takes Kalki\'s coins: engine, tyres, boost and seven paint jobs.',
 ];
 
-/** Stills from the trailer (filmed in the game by scripts/capture-trailer.mjs). */
-const STILLS = ['still-campus', 'still-dusk', 'still-kalki', 'still-sunrise', 'still-gate', 'still-storm'];
+/**
+ * Pictures taken in the game for this screen (scripts/capture-trailer.mjs, its LOADING list), framed for it:
+ * the subject right of centre, clear of the title and the dark wash on the left. Re-take them after the
+ * campus changes with `npm run loading-stills`.
+ */
+const STILLS = ['ric', 'admin', 'civil', 'gate', 'kalki', 'storm', 'sunrise'];
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -63,7 +67,7 @@ export function createCampusLoading(parent: HTMLElement, o: CampusLoadingOptions
     img.style.backgroundImage = `url("${pic.src}")`;
     root.classList.add('lc--pic');
   };
-  pic.src = `${import.meta.env.BASE_URL}assets/trailer/${still}.webp`;
+  pic.src = `${import.meta.env.BASE_URL}assets/loading/${still}.webp`;
 
   const status = root.querySelector('.lc__status') as HTMLSpanElement;
   const pct = root.querySelector('.lc__pct') as HTMLSpanElement;

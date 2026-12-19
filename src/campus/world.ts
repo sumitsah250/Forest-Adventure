@@ -804,14 +804,23 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     // Too near Mama's spot (the two would stand shoulder to shoulder, like one guard twice): the nearest spot round
     // the post that is 3.5 m from it, still inside the gate, beside the road through it and outside the guard room.
     const clearOfMama = (px: number, pz: number) => Math.hypot(px - BY_GUARD_ROOM[0], pz - BY_GUARD_ROOM[1]) >= 3.5;
-    if (!clearOfMama(x, z)) {
+    // Clear of the gate's leaves where they stand open, along the road's edges from each pillar about `span` into
+    // campus (since the far pillar moved to the road's edge, that leaf swings in where he used to stand).
+    const fx = Math.sin(gate.heading);
+    const fz = Math.cos(gate.heading);
+    const clearOfLeaves = (px: number, pz: number) => {
+      const across = Math.abs((px - gate.x) * fz - (pz - gate.z) * fx);
+      const inward = (px - gate.x) * fx + (pz - gate.z) * fz;
+      return inward > gate.span + 0.4 || Math.abs(across - (gate.span - 0.45)) > 0.75;
+    };
+    if (!clearOfMama(x, z) || !clearOfLeaves(x, z)) {
       search: for (let r = 1; r <= 5; r += 0.5) {
         for (let k = 0; k < 16; k += 1) {
           const px = ox + Math.sin((k / 16) * Math.PI * 2) * r;
           const pz = oz + Math.cos((k / 16) * Math.PI * 2) * r;
           const along = (px - s.x) * s.ax + (pz - s.z) * s.az;
           const inward = (px - s.x) * s.ix + (pz - s.z) * s.iz;
-          if (inward < 1 || Math.abs(along) < s.guard - 1.2 || buildingContaining(px, pz) || !clearOfMama(px, pz)) continue;
+          if (inward < 1 || Math.abs(along) < s.guard - 1.2 || buildingContaining(px, pz) || !clearOfMama(px, pz) || !clearOfLeaves(px, pz)) continue;
           x = px;
           z = pz;
           break search;
@@ -3457,7 +3466,7 @@ function linearBarrier(
 /** Boundary wall along the campus outline, open wherever a road or footpath crosses it. */
 function boundaryWall(kit: Kit, ground: CampusGround, physics: PhysicsWorld, panels: { grill: Panels; chain: Panels }): void {
   const ring = [...DATA.boundary, DATA.boundary[0]];
-  // The stretch of wall the main gate stands in (guard room, gate, pillar at the corner) is left
+  // The stretch of wall the main gate stands in (guard room, gate, foot gate, notice box at the corner) is left
   // to the gate: no wall bays along it, and no openings cut by the paths crossing it (they would
   // also take a bay off the walls running in from its corners).
   const [ga, gb] = GATE_SITE.ends;

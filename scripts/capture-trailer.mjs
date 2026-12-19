@@ -8,6 +8,8 @@
 //   npm run trailer                                       # film everything (re-run after map or lighting changes)
 //   node scripts/capture-trailer.mjs preview D [a,b]      # each shot's start, middle and end as stills in folder D
 //   node scripts/capture-trailer.mjs scout views.json D   # render single views from a JSON list into folder D
+//   npm run loading-stills [-- a,b]                       # only the loading screen's pictures (LOADING below), into
+//                                                         # public/assets/loading/ (the trailer and its stills stay)
 //
 // Each frame is rendered on demand: the page's requestAnimationFrame runs on a virtual clock this script advances
 // 1/60 s at a time, so the film is smooth however slow the machine is. Frames are piped as JPEG into the VP9
@@ -90,6 +92,25 @@ const DIP = 0.36;
 /** Frames rendered (not filmed) before each shot so sky, shadows and textures settle. */
 const SETTLE = 24;
 
+// ------------------------------------------------------------------ the loading screen's pictures
+// Held views for src/ui/campusLoading.ts, which picks one at random. Framed for that screen: it darkens the left
+// third and the foot under the title and progress, so each subject stands right of centre (the camera turned
+// 10-14° left of it). The buildings modelled from photographs (RIC, Administration, Civil's B block, the main gate),
+// Kalki, the storm and sunrise over the Annapurnas. Same keys as SHOTS; sky 'day' is the title screen's afternoon.
+const LOADING_OUT = join(root, 'public/assets/loading');
+const LOADING_SIZE = { width: 1920, height: 1080 };
+const LOADING = [
+  { name: 'ric', sky: 'day', cam: [81.3, 1.7, -99], look: [37.3, 8, -85.6], fov: 50 },
+  { name: 'admin', sky: 'dusk', cam: [88, 1.7, -171], look: [96.3, 6, -131.9], fov: 50 },
+  { name: 'civil', sky: 'dusk', cam: [85.1, 1.7, 72.4], look: [54.4, 7, 43.8], fov: 50 },
+  { name: 'gate', sky: 'day', cam: [166, 1.7, -252.5], look: [157.6, 2.5, -241.2], fov: 54 },
+  // Headlights off: by day their pools on the ground came out as white blotches.
+  { name: 'kalki', sky: 'day', kalki: { x: -40, z: 50, heading: 2, lights: false }, cam: [-33.7, 1, 51.7], look: [-40.2, 0.8, 51.6], fov: 42 },
+  // The RIC's windows lit (power 1): with the campus dark the picture went black under the screen's wash.
+  { name: 'storm', sky: 'night', weather: 'storm', power: 1, cam: [81.3, 1.7, -99], look: [37.3, 8, -85.6], fov: 50 },
+  { name: 'sunrise', sky: 'dawn', cam: [140, 70, 140], look: [50, 0, -142.1], fov: 50 },
+];
+
 // ------------------------------------------------------------------ server and browser
 const executablePath = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((p) => existsSync(p));
 const ffmpegPath = (() => {
@@ -106,9 +127,9 @@ await server.listen();
 const launch = () => chromium.launch({ executablePath, headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-domain-blocking-for-3d-apis'] });
 
 /** Loads the game in a new tab, ready to film: UI hidden, the film camera installed, the clock under our control. */
-async function openGame() {
+async function openGame(viewport = RENDER) {
   const browser = await launch();
-  const page = await browser.newPage({ viewport: RENDER, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1 });
   page.on('pageerror', (e) => console.error('[page]', e.message));
   await page.addInitScript(() => {
     // A seeded Math.random (the same trees, flicker and walkers every run) and a requestAnimationFrame that,
@@ -137,7 +158,8 @@ async function openGame() {
     window.__cap = cap;
   });
   try {
-    await page.goto(`http://localhost:${port}/campus.html?test&quality=high&debug=1`);
+    // A first load after a dependency change waits for Vite to re-optimize them: well past goto's 30 s default.
+    await page.goto(`http://localhost:${port}/campus.html?test&quality=high&debug=1`, { timeout: 240000 });
     await page.waitForFunction(() => window.__ready || window.__error, null, { timeout: 300000 });
     const err = await page.evaluate(() => window.__error);
     if (err) throw new Error(err);
@@ -240,6 +262,43 @@ try {
       const b64 = await page.evaluate(() => window.__film.grab(960, 540, 'image/jpeg', 0.88, 0));
       await writeFile(join(dir, `${v.name}.jpg`), Buffer.from(b64, 'base64'));
       console.log('scouted', v.name);
+    }
+  } else if (process.argv[2] === 'loading') {
+    // The loading screen's pictures, each a held view in a browser of its own: within one page the sky only
+    // moves forward, and a fresh GPU process keeps one lost context from spoiling the rest.
+    const only = process.argv[3]?.split(',');
+    await mkdir(LOADING_OUT, { recursive: true });
+    for (const v of LOADING) {
+      if (only && !only.includes(v.name)) continue;
+      for (let attempt = 1; ; attempt += 1) {
+        if (attempt > 3) throw new Error(`still ${v.name}: the game kept failing to render it`);
+        let game;
+        try {
+          game = await openGame(LOADING_SIZE);
+        } catch (e) {
+          console.warn(`still ${v.name}: the game didn't start (${e.message})`);
+          continue;
+        }
+        const { browser, page, step } = game;
+        try {
+          await page.evaluate((v) => window.__film.setup(v), v);
+          await page.evaluate((v) => window.__film.pose(v.cam, v.look, v.fov ?? 50), v);
+          // Storm rain takes a few seconds to build up, as in the film.
+          await step(SETTLE + (v.weather === 'storm' ? 150 : 0));
+          const b64 = await page.evaluate(([w, h]) => window.__film.grab(w, h, 'image/webp', 0.86, 0), [LOADING_SIZE.width, LOADING_SIZE.height]);
+          const data = Buffer.from(b64, 'base64');
+          // A tiny file is a black frame: the context went without a lost event.
+          if ((await page.evaluate(() => window.__cap.lost)) || data.length < 20000) {
+            console.warn(`still ${v.name}: graphics context lost, taking it again`);
+            continue;
+          }
+          await writeFile(join(LOADING_OUT, `${v.name}.webp`), data);
+          console.log(`still ${v.name}: ${Math.round(data.length / 1024)} KB`);
+          break;
+        } finally {
+          await browser.close();
+        }
+      }
     }
   } else {
     await mkdir(OUT, { recursive: true });
