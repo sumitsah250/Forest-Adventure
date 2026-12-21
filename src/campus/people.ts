@@ -1,6 +1,7 @@
-// Campus people: professors waiting at their department doors, students chatting on the
-// lawns, and students walking the footpaths. They use the same procedural characters and
-// IK gait as the forest game.
+// Campus people: students chatting on the lawns and walking the footpaths, the guards at the
+// main gate and the hostel, and a mechanic outside each workshop. They wear the low-poly
+// character pack's bodies (src/character/humanoid.ts PSX_MODELS) and use the same IK gait as
+// the forest game.
 
 import * as THREE from 'three';
 import type { Outfit } from '../character/humanoid.ts';
@@ -20,24 +21,44 @@ export function postGroups(c: RAPIER.Collider): RAPIER.Collider {
   c.setCollisionGroups(groups(GROUP.STATIC, 0xffff & ~PROBE));
   return c;
 }
-import { DATA, clearOfBuildings, pointInPoly, type Pt } from './geo.ts';
+import { DATA, GATE_ROAD, clearOfBuildings, pointInPoly, segDist, type Pt } from './geo.ts';
 import { benchSeat, tccGarden } from './garden.ts';
 import type { CampusGround } from './ground.ts';
 import { mulberry32, pick } from '../world/rng.ts';
 
 import { STAFF, base } from './story/outfits.ts';
-import { GUARD_POSTS, type GuardPost } from './world.ts';
+import { GUARD_POSTS, WORK_POSTS, type GuardPost } from './world.ts';
 
 export { Person, STAFF };
 
 /**
- * The campus guards (the "Mamas" everyone calls them): navy security uniform and cap. Both wear character 5,
- * the one realistic body whose clothes take the outfit's colours (the others keep their own clothes). Gate
- * Mama is the younger; Hostel Mama has gone grey and wears a beard.
+ * The campus guards (the "Mamas" everyone calls them): navy uniform shirts and trousers, from the low-poly character
+ * pack like the rest of the crowd (src/character/humanoid.ts PSX_MODELS). Gate Mama is the taller of the two; the
+ * outfits' colours (a cap, Hostel Mama's grey hair and beard) are only the stand-in while the bodies load.
  */
 const GUARDS: Record<GuardPost['id'], Outfit> = {
-  gate: { ...base, id: 'cq-guard-gate', model: 'character5', skin: '#9c6a4c', hair: '#15110e', top: '#26324a', topPattern: 'twill', trousers: '#232c3e', trouserPattern: 'twill', boots: '#111111', headwear: 'cap', headwearColor: '#1b2232', backpack: null, uniform: true, hood: false },
-  hostel: { ...base, id: 'cq-guard-hostel', model: 'character5', skin: '#a77352', hair: '#8a857c', top: '#26324a', topPattern: 'twill', trousers: '#232c3e', trouserPattern: 'twill', boots: '#111111', headwear: 'cap', headwearColor: '#1b2232', backpack: null, uniform: true, beard: true, hood: false },
+  gate: { ...base, id: 'cq-guard-gate', model: 'psx-17-police', skin: '#9c6a4c', hair: '#15110e', top: '#26324a', topPattern: 'twill', trousers: '#232c3e', trouserPattern: 'twill', boots: '#111111', headwear: 'cap', headwearColor: '#1b2232', backpack: null, uniform: true, hood: false },
+  hostel: { ...base, id: 'cq-guard-hostel', model: 'psx-18-police', skin: '#a77352', hair: '#8a857c', top: '#26324a', topPattern: 'twill', trousers: '#232c3e', trouserPattern: 'twill', boots: '#111111', headwear: 'cap', headwearColor: '#1b2232', backpack: null, uniform: true, beard: true, hood: false },
+};
+
+/**
+ * The workshops' mechanics, one outside each workshop's main door (world.ts WORK_POSTS): work jackets, cargo
+ * trousers, a worn denim jacket, a towel over a shoulder (the car wash). By the workshop's name; the colours are the
+ * stand-in while the bodies load.
+ */
+const work = (id: string, model: Outfit['model'], skin: string, hair: string, top: string, trousers: string): Outfit => ({
+  ...base, id, model, skin, hair, top, topPattern: 'canvas', trousers, trouserPattern: 'canvas', boots: '#2a2018', headwear: 'none', backpack: null, hood: false,
+});
+const MECHANICS: Record<string, Outfit> = {
+  'Automobile Workshop I': work('cq-mech-auto1', 'psx-male-57', '#b07a58', '#5a554c', '#5d7896', '#4c5a6e'),
+  'Automobile Workshop II': work('cq-mech-auto2', 'psx-male-42', '#a77352', '#6a6660', '#26282c', '#5a5246'),
+  'Machining Workshop': work('cq-mech-machining', 'psx-male-33', '#b98468', '#2a2420', '#6d6e70', '#5a5246'),
+  'Carpentry Workshop': work('cq-mech-carpentry', 'psx-male-43', '#c08d6c', '#3a3530', '#4f5a3a', '#8a7a5c'),
+  'Welding/Fabrication Workshop': work('cq-mech-welding', 'psx-male-34', '#94664a', '#15110e', '#59603e', '#22262e'),
+  'Sheet Metal Workshop': work('cq-mech-sheetmetal', 'psx-male-44', '#a8765a', '#1a1612', '#2f6a3f', '#3a3f35'),
+  'Plumbing Workshop': work('cq-mech-plumbing', 'psx-16', '#b58262', '#1a1410', '#1e1e20', '#4a5236'),
+  'Fitting and Maintainance Workshop': work('cq-mech-fitting', 'psx-02', '#9c6a4c', '#120e0b', '#55575a', '#22262e'),
+  'Car Wash Garage': work('cq-mech-carwash', 'psx-male-52', '#8f5f44', '#141010', '#8a2a2a', '#33405a'),
 };
 
 /** A name tag over a guard's head (name, and role under it), faded in as the camera comes within about 16 m. */
@@ -77,26 +98,43 @@ export const STUDENT: Outfit = {
 };
 
 /**
- * Students on the lawns, the footpaths and the crowd at the gate. Each wears one of the five realistic
- * bodies (`model`: src/character/humanoid.ts NPC_MODELS); the colours are the stand-in while they load.
+ * Students on the lawns, the footpaths and the crowd at the gate. Each wears one of the low-poly character pack's
+ * bodies in its own clothes (`model`: src/character/humanoid.ts PSX_MODELS); the colours are the stand-in while they
+ * load.
  */
+const student = (id: string, model: Outfit['model'], skin: string, hair: string, top: string, trousers: string, female = false): Outfit => ({
+  ...base, id, model, skin, hair, top, topPattern: 'knit', trousers, trouserPattern: 'denim', boots: '#e4e2dc', headwear: 'none', backpack: null, hood: false,
+  ...(female ? { female: true, hairStyle: 'long' as const } : {}),
+});
 const STUDENTS: Outfit[] = [
-  { ...base, id: 'cq-s1', model: 'matt', skin: '#b07a58', hair: '#1a1410', top: '#7a2e2e', topPattern: 'plaid', trousers: '#30394a', trouserPattern: 'denim', boots: '#2a2622', headwear: 'none', backpack: '#3a4a5a' },
-  { ...base, id: 'cq-s2', model: 'character5', skin: '#9c6a4c', hair: '#120e0b', top: '#d8d4c8', topPattern: 'knit', trousers: '#22262e', trouserPattern: 'twill', boots: '#e4e2dc', headwear: 'none', backpack: null },
-  { ...base, id: 'cq-s3', model: 'matt', skin: '#c08d6c', hair: '#211812', top: '#3f6a4a', topPattern: 'knit', trousers: '#3a3f4a', trouserPattern: 'denim', boots: '#3a2c22', headwear: 'cap', headwearColor: '#1d2b44', backpack: '#6b3a2a' },
-  { ...base, id: 'cq-s4', model: 'character5', skin: '#a77352', hair: '#0f0c0a', top: '#4a4f8a', topPattern: 'canvas', trousers: '#5a5246', trouserPattern: 'canvas', boots: '#1e1e1e', headwear: 'none', backpack: '#1f3a2c' },
-  { ...base, id: 'cq-s5', model: 'matt', skin: '#b98468', hair: '#1c1510', top: '#e0b040', topPattern: 'knit', trousers: '#2c3240', trouserPattern: 'denim', boots: '#f0eee8', headwear: 'none', backpack: null, hood: false },
-  { ...base, id: 'cq-s6', model: 'character5', skin: '#94664a', hair: '#15110e', top: '#26282c', topPattern: 'knit', trousers: '#2c3646', trouserPattern: 'denim', boots: '#c43c3c', headwear: 'beanie', headwearColor: '#8a2a2a', backpack: '#22252a' },
-  { ...base, id: 'cq-s7', model: 'woman01', skin: '#b58262', hair: '#120e0c', top: '#b0475a', topPattern: 'knit', trousers: '#2a3140', trouserPattern: 'denim', boots: '#ecebe6', headwear: 'none', backpack: '#2e2f3a', female: true, hairStyle: 'long' },
-  { ...base, id: 'cq-s8', model: 'amber', skin: '#a8724f', hair: '#16110d', top: '#e8e2d2', topPattern: 'knit', trousers: '#3b3f52', trouserPattern: 'twill', boots: '#2a2a2a', headwear: 'none', backpack: null, female: true, hairStyle: 'ponytail', hood: false },
-  { ...base, id: 'cq-s9', model: 'megane', skin: '#c08d6c', hair: '#1b1410', top: '#3d6b8a', topPattern: 'knit', trousers: '#2c3646', trouserPattern: 'denim', boots: '#f0eee8', headwear: 'none', backpack: '#6a5a3a', female: true, hairStyle: 'bun' },
-  { ...base, id: 'cq-s10', model: 'character5', skin: '#9c6a4c', hair: '#120e0b', top: '#2f4f3f', topPattern: 'plaid', trousers: '#2c3646', trouserPattern: 'denim', boots: '#1e1e1e', headwear: 'none', backpack: '#2a2a2e', hairStyle: 'textured', beard: true },
-  { ...base, id: 'cq-s11', model: 'woman01', skin: '#a8724f', hair: '#2a1d14', top: '#d8d2c4', topPattern: 'knit', trousers: '#22262e', trouserPattern: 'canvas', boots: '#ecebe6', headwear: 'none', backpack: null, female: true, hairStyle: 'bun', hood: false },
-  { ...base, id: 'cq-s12', model: 'amber', skin: '#b58262', hair: '#3a2a1e', top: '#1e1e20', topPattern: 'canvas', trousers: '#22262e', trouserPattern: 'denim', boots: '#2a2622', headwear: 'none', backpack: null, female: true, hairStyle: 'bun' },
+  student('cq-s1', 'psx-01', '#9c6a4c', '#120e0b', '#ecebe6', '#2c3646'),
+  student('cq-s2', 'psx-35-female', '#c08d6c', '#120e0c', '#2f5a3f', '#2a2620', true),
+  student('cq-s3', 'psx-02', '#a77352', '#15110e', '#55575a', '#22262e'),
+  student('cq-s4', 'psx-36-female', '#c08d6c', '#120e0c', '#1e1e20', '#2a2620', true),
+  student('cq-s5', 'psx-05', '#b98468', '#1c1510', '#b8c8e0', '#16181c'),
+  student('cq-s6', 'psx-40-female', '#94664a', '#120e0c', '#3f6a4a', '#22262e', true),
+  student('cq-s7', 'psx-06', '#b98468', '#1a1410', '#c43c3c', '#b09a78'),
+  student('cq-s8', 'psx-44-female', '#c08d6c', '#120e0c', '#3a3d42', '#2a2c30', true),
+  student('cq-s9', 'psx-08', '#b07a58', '#1a1410', '#7fb0a8', '#16181c'),
+  student('cq-s10', 'psx-45-female', '#c08d6c', '#120e0c', '#4f6a3f', '#3d5a80', true),
+  student('cq-s11', 'psx-10', '#b98468', '#2a2420', '#6d6e70', '#3d5a80'),
+  student('cq-s12', 'psx-47-female', '#b58262', '#120e0c', '#1e1e20', '#3d5a80', true),
+  student('cq-s13', 'psx-16', '#b58262', '#1a1410', '#1e1e20', '#4a5236'),
+  student('cq-s14', 'psx-50-female', '#b58262', '#2a1d14', '#ecebe6', '#3d5a80', true),
+  student('cq-s15', 'psx-male-38', '#b07a58', '#1a1410', '#23324f', '#22262e'),
+  student('cq-s16', 'psx-52-female', '#c08d6c', '#120e0c', '#1e1e20', '#3d5a80', true),
+  student('cq-s17', 'psx-male-41', '#c08d6c', '#2a2420', '#2f4f3f', '#b09a78'),
+  student('cq-s18', 'psx-female-10', '#c08d6c', '#120e0c', '#1e1e20', '#4a5236', true),
+  student('cq-s19', 'psx-male-45', '#c08d6c', '#120e0b', '#4a3226', '#1e1e20'),
+  student('cq-s20', 'psx-female-11', '#c08d6c', '#120e0c', '#1e1e20', '#3d5a80', true),
+  student('cq-s21', 'psx-male-46', '#c08d6c', '#120e0b', '#59603e', '#3d5a80'),
+  student('cq-s22', 'psx-female-12', '#9c6a4c', '#120e0c', '#6d6e70', '#8fa8c8', true),
+  student('cq-s23', 'psx-male-54', '#94664a', '#120e0b', '#23324f', '#b09a78'),
+  student('cq-s24', 'psx-female-16', '#b07a58', '#120e0c', '#1e1e20', '#3d5a80', true),
 ];
 
 
-/** One of the students' outfits (the five realistic bodies), by number: story 3's fest-week students use these. */
+/** One of the students' outfits, by number: story 3's fest-week students use these. */
 export function studentOutfit(i: number): Outfit {
   return STUDENTS[((i % STUDENTS.length) + STUDENTS.length) % STUDENTS.length];
 }
@@ -122,6 +160,17 @@ export function walkSurface(ground: CampusGround, physics: PhysicsWorld): { heig
       return Math.max(base, base + REACH - hit.timeOfImpact);
     },
   };
+}
+
+/** Nothing solid within 0.8 m of (x, z) from knee to head height: clear of a tree's trunk, not just outside it. */
+const STAND_FILTER = groups(GROUP.PLAYER, GROUP.STATIC);
+function roomToStand(physics: PhysicsWorld, surface: { heightAt(x: number, z: number): number }, x: number, z: number): boolean {
+  let hit = false;
+  physics.world.intersectionsWithShape({ x, y: surface.heightAt(x, z) + 1.1, z }, { x: 0, y: 0, z: 0, w: 1 }, new physics.R.Cylinder(0.8, 0.8), () => {
+    hit = true;
+    return false;
+  }, undefined, STAND_FILTER);
+  return !hit;
 }
 
 /** What stands in the middle of many parks (a memorial bust's plinth is 2.4 m square and 2.2 m tall). */
@@ -207,8 +256,8 @@ export function populate(scene: THREE.Scene, ground: CampusGround, physics: Phys
     });
     people.push(p);
   }
-  // TCC Park's garden: three friends side by side on the round bench, talking, on the arc
-  // across the garden from the stone's painted face (so whoever comes to see it faces them).
+  // TCC Park: three friends side by side on the orange wall's granite top, talking, across the
+  // park from the monument's front (so whoever comes in by the front way faces them).
   const garden = tccGarden(ground);
   if (garden) {
     const across = garden.frontAngle + Math.PI;
@@ -229,6 +278,13 @@ export function populate(scene: THREE.Scene, ground: CampusGround, physics: Phys
     people.push(new Person(scene, GUARDS[post.id], surface, physics, post.x, post.z, post.facing, post.name));
     nameTag(scene, post.name, post.role, post.x, surface.heightAt(post.x, post.z) + 2.15, post.z);
   }
+  // A mechanic outside each workshop: the first of world.ts's spots beside its main door that is level ground with
+  // nothing solid there (a tree's trunk, a bin, someone already standing).
+  for (const post of WORK_POSTS) {
+    const outfit = MECHANICS[post.building];
+    const s = post.spots.find((q) => roomToStand(physics, surface, q.x, q.z) && raised(q.x, q.z) <= RAISED);
+    if (outfit && s) people.push(new Person(scene, outfit, surface, physics, s.x, s.z, s.facing));
+  }
   return people;
 }
 
@@ -240,25 +296,102 @@ function lineLength(p: Pt[]): number {
 
 /**
  * C10: students pouring in through the main gate. They start in a loose column outside the gate
- * (`gate`, with `inward` the road from the gate into campus) and walk the road in.
+ * (`gate`, with `inward` the road from the gate into campus) and walk the road in, then break up into
+ * small groups of friends on its verges, spread along it, alternating sides (all walking to the road's end, they
+ * stood there in one shoulder-to-shoulder clump).
  */
 export function crowd(scene: THREE.Scene, ground: CampusGround, physics: PhysicsWorld, gate: Pt, inward: Pt[], n: number): Person[] {
   const rng = mulberry32(706);
   const surface = walkSurface(ground, physics);
+  const raised = (x: number, z: number) => Math.max(0, surface.heightAt(x, z) - ground.standAt(x, z));
   const [ix, iz] = inward[0];
   const len = Math.hypot(ix - gate[0], iz - gate[1]) || 1;
   // Out of campus is away from the first inward point; sideways is across the road.
   const ox = (gate[0] - ix) / len;
   const oz = (gate[1] - iz) / len;
+
+  // The road in from the gate, measured along its length: a point and the way along it at distance s.
+  const road: Pt[] = [gate, ...inward];
+  const dist = [0];
+  for (let i = 1; i < road.length; i += 1) dist.push(dist[i - 1] + Math.hypot(road[i][0] - road[i - 1][0], road[i][1] - road[i - 1][1]));
+  const total = dist[dist.length - 1];
+  const along = (s: number) => {
+    const c = THREE.MathUtils.clamp(s, 0, total);
+    let i = 1;
+    while (i < road.length - 1 && dist[i] < c) i += 1;
+    const [a, b] = [road[i - 1], road[i]];
+    const l = dist[i] - dist[i - 1] || 1;
+    const t = (c - dist[i - 1]) / l;
+    return { x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, tx: (b[0] - a[0]) / l, tz: (b[1] - a[1]) / l };
+  };
+
+  // The groups: two or three friends each, spread from well inside the gate (which stays clear) to near the road's
+  // end, on alternating verges, each on level ground with room round it (no wall, tree or bin), off the carriageway.
+  const sizes: number[] = [];
+  for (let left = n; left > 0;) {
+    const k = left <= 3 ? left : left === 4 ? 2 : 2 + Math.floor(rng() * 2);
+    sizes.push(k);
+    left -= k;
+  }
+  const half = (GATE_ROAD?.w ?? 4.5) / 2;
+  const verge = half + 2.2;
+  // Off every part of the road, not just the stretch beside them (it loops back on itself at its far end).
+  const offRoad = (x: number, z: number) => road.every((a, k) => k === 0 || segDist(x, z, road[k - 1], a).d > half + 1.2);
+  const first = Math.min(14, total * 0.2);
+  const last = Math.max(first, total - 16);
+  const circles = sizes.map((_, j) => {
+    const side = j % 2 ? 1 : -1;
+    let s = first + (last - first) * (sizes.length > 1 ? j / (sizes.length - 1) : 0.5);
+    let spot: { s: number; x: number; z: number } | null = null;
+    for (let tries = 0; tries < 10 && !spot; tries += 1, s = Math.min(total, s + 2.5)) {
+      for (const sd of [side, -side]) {
+        const p = along(s);
+        const [x, z] = clearOfBuildings(p.x - p.tz * sd * verge, p.z + p.tx * sd * verge, 1.5);
+        if (offRoad(x, z) && raised(x, z) <= RAISED && roomToStand(physics, surface, x, z)) {
+          spot = { s, x, z };
+          break;
+        }
+      }
+    }
+    if (!spot) {
+      const p = along(s);
+      const [x, z] = clearOfBuildings(p.x - p.tz * side * verge, p.z + p.tx * side * verge, 1.5);
+      spot = { s, x, z };
+    }
+    return spot;
+  });
+
   const people: Person[] = [];
-  for (let i = 0; i < n; i += 1) {
-    const back = 3 + (i >> 1) * 1.7 + rng() * 0.8;
-    const side = ((i & 1) ? 1 : -1) * (0.5 + rng() * 1.3);
-    const x = gate[0] + ox * back - oz * side;
-    const z = gate[1] + oz * back + ox * side;
-    const p = new Person(scene, STUDENTS[i % STUDENTS.length], surface, physics, x, z, Math.atan2(-ox, -oz));
-    p.walkOnce([[x, z], [gate[0] - oz * side, gate[1] + ox * side], ...inward.map(([px, pz]) => [px - oz * side * 0.8, pz + ox * side * 0.8] as Pt)], 1.3 + rng() * 0.4);
-    people.push(p);
+  let i = 0;
+  // The front of the column goes furthest in, so nobody walks through a group already standing.
+  for (let j = circles.length - 1; j >= 0; j -= 1) {
+    const g = circles[j];
+    const friends: Person[] = [];
+    const k = sizes[j];
+    const turn = rng() * Math.PI * 2;
+    for (let m = 0; m < k; m += 1, i += 1) {
+      const back = 3 + (i >> 1) * 1.7 + rng() * 0.8;
+      const side = ((i & 1) ? 1 : -1) * (0.5 + rng() * 1.3);
+      const x = gate[0] + ox * back - oz * side;
+      const z = gate[1] + oz * back + ox * side;
+      // Their place in the group, facing its middle: the last step is taken toward it, so they stop facing it.
+      const a = turn + (m / k) * Math.PI * 2;
+      const fx = g.x + Math.cos(a) * 0.75;
+      const fz = g.z + Math.sin(a) * 0.75;
+      const route: Pt[] = [[x, z], [gate[0] - oz * side, gate[1] + ox * side]];
+      for (let v = 1; v < road.length && dist[v] < g.s; v += 1) {
+        const p = along(dist[v]);
+        route.push([p.x - p.tz * side * 0.8, p.z + p.tx * side * 0.8]);
+      }
+      const end = along(g.s);
+      route.push([end.x - end.tz * side * 0.8, end.z + end.tx * side * 0.8]);
+      route.push([fx + Math.cos(a) * 0.6, fz + Math.sin(a) * 0.6], [fx, fz]);
+      const p = new Person(scene, STUDENTS[i % STUDENTS.length], surface, physics, x, z, Math.atan2(-ox, -oz));
+      p.walkOnce(route, 1.3 + rng() * 0.4);
+      friends.push(p);
+    }
+    for (const p of friends) p.friends = friends.filter((q) => q !== p);
+    people.push(...friends);
   }
   return people;
 }

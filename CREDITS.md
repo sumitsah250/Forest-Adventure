@@ -101,6 +101,12 @@ expressions.
 - His navy hoodie: "elvs_hooded_sweat_jacket1" by Elvaerwyn, a MakeHuman community asset, licensed Creative Commons
   Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/); recoloured navy.
 
+## The campus crowd
+
+The students, the guards and the workshops' mechanics (`public/assets/models/npc/psx/`, built by
+`scripts/build-psx-npcs.mjs`) are 33 people from the low-poly character pack "Characters_psx" (version 1.2), supplied
+for the game: each model's mesh, Mixamo skeleton and texture, re-rigged onto the game's skeleton.
+
 ## Player animation (motion capture)
 
 The player's idle, walk, jog, run, jump, in-air, fall and landing clips (in

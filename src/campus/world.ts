@@ -25,7 +25,7 @@ import { CLS, type CampusGround } from './ground.ts';
 import { approaches, classGrid, isPavement, paintEarth, paintGrass, paintLeaves, paintPlan, paintSurfaces } from './paint.ts';
 import { loadScanGround, scanGround } from './scanGround.ts';
 import { roadDecals } from './roadSurface.ts';
-import { RING, SEAT_DEPTH, arcSolid, atlasPlane, gardenFonts, inGarden, paintStoneAtlas, tccGarden, type AtlasRegion } from './garden.ts';
+import { LEVELS, MONUMENT, RING, SEAT_DEPTH, arcSolid, gardenFonts, inGarden, monumentGeometry, paintTccAtlas, plaqueGeometry, tccGarden } from './garden.ts';
 import { InteriorStreamer, buildShell, planEnterable, type EnterableBuild, type RoofInfo } from './interior.ts';
 import { Batch, glowAs, palette, setInteriorPower, texturePalette } from './interiors/kit.ts';
 import { wallPaint } from './interiors/wallPaint.ts';
@@ -49,6 +49,17 @@ export interface GuardPost {
 }
 /** The guards' posts, found while the world is built (buildCampus runs before people.ts populates the campus). */
 export const GUARD_POSTS: GuardPost[] = [];
+
+/**
+ * Where a workshop's mechanic may stand (people.ts puts one there): spots beside the main door, best first. The trees
+ * are planted later, so people.ts takes the first spot clear of trunks and props.
+ */
+export interface WorkPost {
+  building: string;
+  spots: { x: number; z: number; facing: number }[];
+}
+/** The workshops' posts, found while the world is built (like GUARD_POSTS). */
+export const WORK_POSTS: WorkPost[] = [];
 
 export interface Entrance {
   /** Where a person stands in front of the door, facing out. */
@@ -491,6 +502,9 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     kerb: plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.9 }),
     // The raised footpaths (footpathSlabs): laid concrete pavers.
     pavers: plain(surf.concrete_pavers, T.concrete_pavers, 'replace', { relief: 1.1 }),
+    // TCC Park's orange paint over plaster, and its polished granite.
+    orange: plain(surf.white_plaster_rough_01, T.white_plaster_rough_01, 'detail', { albedo: 0.55, relief: 0.6 }),
+    granite: plain(surf.granite_tile, T.granite_tile, 'detail', { albedo: 0.9 }),
   };
   // Indoors: terrazzo floors, granite on stairs and washroom walls, brick, plastered walls, painted plaster ceilings.
   texturePalette({ floor: surf.terrazzo_tiles, tile: surf.granite_tile, brick: surf.brick_wall_02, plaster: surf.white_plaster_rough_01, dado: surf.painted_concrete, detail: wallDetail, ceilingSize: preset.textureSize });
@@ -842,9 +856,39 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     const spot = spots.find(ok) ?? spots[0];
     GUARD_POSTS.push({ id: 'hostel', name: 'Hostel Mama', role: 'Hostel guard', x: spot[0], z: spot[1], facing: he.facing });
   }
+  // A mechanic outside each campus workshop: beside its main door, out of the way in, on open ground (off buildings,
+  // roads and paths), half turned toward the doorway.
+  WORK_POSTS.length = 0;
+  for (const b of DATA.buildings) {
+    if (!b.name || !/workshop|garage/i.test(b.name) || !pointInPoly(centroid(b.pts)[0], centroid(b.pts)[1], DATA.boundary)) continue;
+    const e = entrances.get(b);
+    if (!e) continue;
+    const fx = Math.sin(e.facing), fz = Math.cos(e.facing);
+    const lx = -fz, lz = fx;
+    // Candidates either side of the door, best first: moved least off a path, then nearest the door.
+    const spots: (WorkPost['spots'][number] & { score: number })[] = [];
+    for (const side of [2.6, 3.0, 3.8, 4.6, 5.6]) {
+      for (const out of [1.2, 1.8, 2.6, 3.4]) {
+        for (const sd of [1, -1]) {
+          const x = e.doorX + fx * out + lx * side * sd;
+          const z = e.doorZ + fz * out + lz * side * sd;
+          if (buildingContaining(x, z)) continue;
+          const c = clearOfWays(x, z, 0.4);
+          if (!c || buildingContaining(c[0], c[1])) continue;
+          const moved = Math.hypot(c[0] - x, c[1] - z);
+          // Not pushed back toward the doorway, nor far off the spot.
+          const across = Math.abs((c[0] - e.doorX) * lx + (c[1] - e.doorZ) * lz);
+          if (moved > 1.2 || across < 2.4) continue;
+          spots.push({ x: c[0], z: c[1], facing: Math.atan2(fx - lx * sd * 0.6, fz - lz * sd * 0.6), score: moved * 4 + side * 0.3 + out * 0.2 });
+        }
+      }
+    }
+    spots.sort((p, q) => p.score - q.score);
+    if (spots.length) WORK_POSTS.push({ building: b.name, spots: spots.map(({ x, z, facing }) => ({ x, z, facing })) });
+  }
   streetPoles(kit, ground, physics);
   o.progress(0.55, 'Placing benches, lamps and statues');
-  // The TCC Park stone's inscriptions are cut in Devanagari: their face first.
+  // TCC Park's photograph captions are partly in Devanagari, the plaque in Mukta: their faces first.
   await gardenFonts();
   let flag: THREE.Mesh | null = null;
   const benches: Pt[] = [];
@@ -870,7 +914,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       case 'bench': placeBench(kit, ground, physics, p.x, p.z, benches); break;
       case 'lamp': placeLamp(kit, ground, physics, p.x, p.z, (x, z, ry) => put('street_lamp_01', x, z, ry)); break;
       case 'statue':
-        if (/mithila/i.test(p.name ?? '') && tccGarden(ground)) shilalekhGarden(group, kit, ground, physics, put);
+        if (/mithila/i.test(p.name ?? '') && tccGarden(ground)) tccPark(group, kit, ground, physics, preset.textureSize >= 1024 ? 2048 : 1024);
         else statue(group, kit, p.x, y, p.z, p.name ?? '', physics);
         break;
       case 'fountain': fountain(kit, p.x, y, p.z, physics); break;
@@ -2611,7 +2655,7 @@ function doorSteps(group: THREE.Group, e: Entrance, floor: number, physics: Phys
 
 // ==================================================================== kit: merged primitives
 
-type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar' | 'slate' | 'kerb' | 'pavers' | 'aged' | 'terrace';
+type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar' | 'kerb' | 'pavers' | 'aged' | 'terrace' | 'orange' | 'granite' | 'benchred' | 'agave';
 
 /**
  * Old exposed concrete, as on the campus water tank: rain running off every ledge leaves dark runs down the
@@ -2715,8 +2759,12 @@ const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?
   // The campus boundary: cream-painted brick between red-painted pillars.
   paintwall: { color: '#e8e6df', roughness: 0.85 },
   pillar: { color: '#9a5a44', roughness: 0.8 },
-  // Polished dark stone (TCC Park's shilalekh): garden.ts paints its inscriptions on the same colour.
-  slate: { color: '#34332f', roughness: 0.42 },
+  // TCC Park: its wall and signboard painted bright orange, its platform and the wall's top polished grey granite,
+  // its benches red-painted steel, its agaves blue-green.
+  orange: { color: '#f5821f', roughness: 0.88 },
+  granite: { color: '#a19f9a', roughness: 0.42 },
+  benchred: { color: '#b8412a', roughness: 0.5, metalness: 0.35 },
+  agave: { color: '#5b7d4b', roughness: 0.7 },
   // Road kerbs: weathered grey concrete, darker than fresh (worn concrete texture over it, KIT_SURFACES).
   kerb: { color: '#96928a', roughness: 0.92 },
   // The raised paved footpaths: concrete pavers (their texture's own colour, KIT_SURFACES).
@@ -3040,106 +3088,167 @@ function statue(group: THREE.Group, kit: Kit, x: number, y: number, z: number, n
 }
 
 /**
- * TCC Park's garden (decision 63; garden.ts has the layout and paints the faces). In the middle,
- * a straight shilalekh of polished dark stone on a round two-step base: the sun and moon on its
- * arched head, a lotus, then Janaki Mandir painted in its face between its name and its place,
- * facing the way in nearest a footpath; the inscription on its back. Round it, the stone bench
- * on the photo's stone ring in four arcs, a post at each end; a potted plant on a stone drum on
- * each diagonal; stepping stones in from each way in.
+ * TCC Park (decision 114; garden.ts has the layout and paints the pictures), as the photos show it. In the middle, a
+ * round two-tier platform of polished granite with the monument to "Mithila Chitrakala and Province 2 Places" on it:
+ * a square base tapering up, a Mithila picture on each face; a granite cap; a square shaft of framed photographs of
+ * Madhesh temples; a white cornice and drum; a white dome ringed with teal lotus petals; a gilt finial. Round it, on
+ * the drone photo's ring, a knee-high wall painted bright orange under a granite top (a seat), in two arcs with a
+ * way in at the front and the back, a concrete path through each; agaves inside it. Outside: the Terai Creative
+ * Committee's orange signboard with its white plaque beside the front way in, red steel benches with scrolled
+ * backs facing the monument, a big yucca. The monument's front picture looks out through the front way in.
  */
-function shilalekhGarden(group: THREE.Group, kit: Kit, ground: CampusGround, physics: PhysicsWorld, put: (id: PropId, x: number, z: number, ry: number, y?: number) => boolean): void {
+function tccPark(group: THREE.Group, kit: Kit, ground: CampusGround, physics: PhysicsWorld, texMax: number): void {
   const g = tccGarden(ground)!;
-  const { cx, cz, y, front: F } = g;
-  // The base: two round steps, the lower one sunk into the lawn's slope.
-  kit.cyl('stone', 1.22, 0.24, cx, y - 0.12, cz, 40, 1.19);
-  kit.cyl('stone', 0.95, 0.12, cx, y + 0.12, cz, 36, 0.92);
-  physics.addCylinder(cx, y - 0.12, cz, 0.12, 1.21);
-  physics.addCylinder(cx, y + 0.12, cz, 0.06, 0.94);
-  // Pedestal, its cap, and the cushion the stone stands in.
-  kit.box('stone', 0.92, 0.3, 0.62, cx, y + 0.24, cz, F);
-  kit.box('concrete', 1.0, 0.06, 0.7, cx, y + 0.54, cz, F);
-  kit.add('stone', new THREE.CylinderGeometry(0.3, 0.36, 0.14, 28).scale(1, 1, 0.62), cx, y + 0.67, cz, F);
-  // The stone: straight, 0.5 m across and 1.8 m to its arched head, a gilded finial on top.
-  const top = y + 2.56;
-  kit.box('slate', 0.5, top - (y + 0.74), 0.24, cx, y + 0.74, cz, F);
-  kit.add('slate', new THREE.CylinderGeometry(0.25, 0.25, 0.24, 28, 1, false, Math.PI / 2, Math.PI).rotateX(Math.PI / 2), cx, top, cz, F);
-  kit.add('gold', new THREE.SphereGeometry(0.045, 12, 8), cx, top + 0.29, cz);
-  kit.cone('gold', 0.03, 0.12, cx, top + 0.31, cz, 8);
-  physics.addBox({ x: cx, y: y + 0.42, z: cz, hx: 0.46, hy: 0.18, hz: 0.31, rotY: F });
-  physics.addBox({ x: cx, y: y + 1.78, z: cz, hx: 0.25, hy: 1.08, hz: 0.12, rotY: F });
-  // The painted and gilded faces, one texture: flush on the stone (its background is the stone's colour).
-  const planes: THREE.BufferGeometry[] = [];
-  const face = (k: AtlasRegion, w: number, h: number, at: number, back = false) => {
-    const p = atlasPlane(k, w, h);
-    if (back) p.rotateY(Math.PI);
-    p.translate(0, at, back ? -0.123 : 0.123);
-    planes.push(p);
-  };
-  face('caption', 0.44, 0.11, 1.0);
-  face('picture', 0.4, 0.5, 1.47);
-  face('title', 0.44, 0.11, 1.86);
-  for (const back of [false, true]) {
-    face('medallion', 0.2, 0.2, 2.2, back);
-    face('sunMoon', 0.5, 0.25, 2.685, back);
-  }
-  face('back', 0.44, 0.44, 1.5, true);
-  const tex = new THREE.CanvasTexture(paintStoneAtlas());
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  const faces = new THREE.Mesh(mergeGeometries(planes, false)!, new THREE.MeshStandardMaterial({
-    map: tex, roughness: 0.42, alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  }));
-  faces.position.set(cx, y, cz);
-  faces.rotation.y = F;
-  faces.receiveShadow = true;
-  faces.name = 'tcc-shilalekh';
-  group.add(faces);
-  // A gilt frame round the picture, standing just proud of the face.
-  kit.boxAt('gold', 0.44, 0.02, 0.024, cx, y + 1.72, cz, F, 0, 0.122);
-  kit.boxAt('gold', 0.44, 0.02, 0.024, cx, y + 1.2, cz, F, 0, 0.122);
-  for (const side of [-1, 1]) kit.boxAt('gold', 0.02, 0.54, 0.024, cx, y + 1.2, cz, F, side * 0.21, 0.122);
+  const { cx, cz, y, front: F, frontAngle } = g;
+  const M = MONUMENT;
+  const L = LEVELS;
+  // The platform: two round tiers of polished granite (the lower sunk into the lawn's slope), a square slab on top.
+  kit.cyl('granite', M.lowR, M.tier * 2, cx, y - M.tier, cz, 56);
+  kit.cyl('granite', M.highR, M.tier, cx, y + M.tier, cz, 48);
+  physics.addCylinder(cx, y - M.tier, cz, M.tier, M.lowR);
+  physics.addCylinder(cx, y + M.tier, cz, M.tier / 2, M.highR);
+  const b = y + M.tier * 2;
+  kit.box('granite', M.slabW, M.slab, M.slabW, cx, b, cz, F);
+  // The monument (local y 0 is the slab's top): the cap on the painted base, the trim under the shaft, the cornice,
+  // the band and drum under the dome, then the finial: a gilt pot, two beads and a spike.
+  const m0 = b + M.slab;
+  kit.box('granite', M.capW, M.capH, M.capW, cx, m0 + L.cap0, cz, F);
+  kit.box('white', M.shaftW + 0.06, M.trimH, M.shaftW + 0.06, cx, m0 + L.cap0 + M.capH, cz, F);
+  kit.box('white', M.corniceW, M.corniceH, M.corniceW, cx, m0 + L.shaft1, cz, F);
+  kit.box('white', M.shaftW + 0.06, 0.06, M.shaftW + 0.06, cx, m0 + L.cornice1, cz, F);
+  kit.cyl('white', M.drumR, M.drumH, cx, m0 + L.band1, cz, 32);
+  kit.cyl('gold', 0.06, 0.07, cx, m0 + L.dome1 - 0.02, cz, 16, 0.09);
+  kit.add('gold', new THREE.SphereGeometry(0.075, 14, 10), cx, m0 + L.dome1 + 0.13, cz);
+  kit.add('gold', new THREE.SphereGeometry(0.052, 12, 8), cx, m0 + L.dome1 + 0.25, cz);
+  kit.cone('gold', 0.034, 0.16, cx, m0 + L.dome1 + 0.28, cz, 10);
+  physics.addBox({ x: cx, y: m0 + L.cap0 / 2, z: cz, hx: M.pyrBottom / 2 - 0.12, hy: L.cap0 / 2, hz: M.pyrBottom / 2 - 0.12, rotY: F });
+  physics.addBox({ x: cx, y: m0 + (L.cap0 + L.dome1) / 2, z: cz, hx: M.shaftW / 2 + 0.05, hy: (L.dome1 - L.cap0) / 2, hz: M.shaftW / 2 + 0.05, rotY: F });
+  // The painted parts in one mesh (one texture): the base's pictures, the shaft's photographs, the dome; the plaque
+  // joins them below (it shares the monument's facing).
+  const painted: THREE.BufferGeometry[] = [monumentGeometry().translate(0, m0 - y, 0)];
 
-  // The round bench: a stone footing under a smooth seat slab, level along each arc, a post at each end.
+  // The wall: orange plaster from its footing to under the granite top, level along each arc.
   for (const arc of g.arcs) {
     const foot = arc.low - 0.15;
-    kit.add('stone', arcSolid(RING - 0.22, RING + 0.22, foot, arc.top - 0.07, arc.a0, arc.a1, 24), cx, 0, cz);
-    kit.add('concrete', arcSolid(RING - SEAT_DEPTH / 2, RING + SEAT_DEPTH / 2, arc.top - 0.07, arc.top, arc.a0, arc.a1, 24), cx, 0, cz);
+    kit.add('orange', arcSolid(RING - 0.15, RING + 0.15, foot, arc.top - 0.06, arc.a0, arc.a1, 44), cx, 0, cz);
+    kit.add('granite', arcSolid(RING - SEAT_DEPTH / 2, RING + SEAT_DEPTH / 2, arc.top - 0.06, arc.top, arc.a0, arc.a1, 44), cx, 0, cz);
     const span = arc.a1 - arc.a0;
-    for (let k = 0; k < 6; k += 1) {
-      const a = arc.a0 + ((k + 0.5) * span) / 6;
-      physics.addBox({ x: cx + Math.cos(a) * RING, y: (foot + arc.top) / 2, z: cz + Math.sin(a) * RING, hx: (RING * span) / 12 + 0.02, hy: (arc.top - foot) / 2, hz: SEAT_DEPTH / 2, rotY: -(a + Math.PI / 2) });
-    }
-    for (const [a, dir] of [[arc.a0, 1], [arc.a1, -1]] as const) {
-      const pa = a + (dir * 0.24) / RING;
-      const px = cx + Math.cos(pa) * RING;
-      const pz = cz + Math.sin(pa) * RING;
-      const ry = -(pa + Math.PI / 2);
-      kit.box('stone', 0.48, arc.top + 0.18 - foot, 0.62, px, foot, pz, ry);
-      kit.box('concrete', 0.56, 0.06, 0.7, px, arc.top + 0.18, pz, ry);
-      kit.add('concrete', new THREE.SphereGeometry(0.15, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2), px, arc.top + 0.24, pz);
-      physics.addBox({ x: px, y: (foot + arc.top + 0.39) / 2, z: pz, hx: 0.26, hy: (arc.top + 0.39 - foot) / 2, hz: 0.33, rotY: ry });
+    const n = 14;
+    for (let k = 0; k < n; k += 1) {
+      const a = arc.a0 + ((k + 0.5) * span) / n;
+      physics.addBox({ x: cx + Math.cos(a) * RING, y: (foot + arc.top) / 2, z: cz + Math.sin(a) * RING, hx: (RING * span) / (2 * n) + 0.02, hy: (arc.top - foot) / 2, hz: SEAT_DEPTH / 2, rotY: -(a + Math.PI / 2) });
     }
   }
-  // A potted plant on a stone drum on each diagonal, between the bench and the stone.
-  for (const p of g.plants) {
-    kit.cyl('stone', 0.3, 0.32, p.x, p.y - 0.06, p.z, 20, 0.27);
-    kit.cyl('concrete', 0.31, 0.04, p.x, p.y + 0.26, p.z, 20);
-    const ry = hash2(Math.round(p.x * 10), Math.round(p.z * 10), 63) * Math.PI * 2;
-    if (!put('potted_plant_04', p.x, p.z, ry, p.y + 0.3)) {
-      kit.cyl('white', 0.2, 0.3, p.x, p.y + 0.3, p.z, 14, 0.16);
-      kit.add('green', new THREE.SphereGeometry(0.24, 10, 8), p.x, p.y + 0.78, p.z);
-    }
-    physics.addCylinder(p.x, p.y - 0.06, p.z, 0.5, 0.31);
-  }
-  // Stepping stones from each way in to the base, laid by hand (a little askew).
+  // A concrete path through each way in, from the platform to two metres past the wall, laid on the ground.
   for (const e of g.entries) {
-    [1.55, 2.0, 2.45, 2.9, 3.35, 3.85, 4.35].forEach((r, i) => {
-      const x = cx + Math.cos(e) * r;
-      const z = cz + Math.sin(e) * r;
-      const skew = (hash2(Math.round(e * 10), i, 64) - 0.5) * 0.16;
-      kit.box('stone', 0.66, 0.07, 0.4, x, ground.heightAt(x, z) - 0.04, z, -(e + Math.PI / 2) + skew);
-    });
+    for (let r = M.lowR; r < RING + 2.2; r += 0.48) {
+      const x = cx + Math.cos(e) * (r + 0.24);
+      const z = cz + Math.sin(e) * (r + 0.24);
+      kit.box('concrete', 1.05, 0.08, 0.5, x, ground.heightAt(x, z) - 0.055, z, -(e + Math.PI / 2));
+    }
   }
+  // Agaves inside the wall: stiff blue-green leaves fanning up and out from the ground.
+  const agave = (x: number, z: number, size: number, leaves: number, seed: number) => {
+    const gy = ground.heightAt(x, z) - 0.03;
+    for (let i = 0; i < leaves; i += 1) {
+      const a = (i / leaves) * Math.PI * 2 + hash2(seed, i, 65) * 0.6;
+      const len = size * (0.6 + hash2(seed, i, 66) * 0.4);
+      const tilt = 0.25 + hash2(seed, i, 67) * 0.85;
+      const leaf = new THREE.ConeGeometry(size * 0.07, len, 4).scale(1, 1, 0.35).translate(0, len / 2, 0);
+      kit.add('agave', leaf, x, gy, z, a, tilt);
+    }
+  };
+  g.agaves.forEach((p, i) => agave(p.x, p.z, p.s, 11, 700 + i));
+
+  // Outside the wall: somewhere clear of buildings, roads, paths, doorways and the trees the drone saw.
+  const clear = (x: number, z: number, r: number) => {
+    if (buildingContaining(x, z)) return false;
+    const c = clearOfWays(x, z, r);
+    if (!c || Math.hypot(c[0] - x, c[1] - z) > 0.05) return false;
+    return !(DATA.trees ?? []).some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 1.8);
+  };
+  const around = (a: number, r: number): Pt => [cx + Math.cos(a) * r, cz + Math.sin(a) * r];
+  const firstClear = (angles: number[], r: number, pad: number): Pt | null => {
+    for (const a of angles) {
+      const p = around(a, r);
+      if (clear(p[0], p[1], pad)) return p;
+    }
+    return null;
+  };
+  // The signboard beside the front way in, facing the way people come: orange, a white plaque, an orange cap.
+  const sign = firstClear([0.8, -0.8, 1.1, -1.1, 0.55, -0.55].map((d) => frontAngle + d), RING + 1.25, 0.6);
+  if (sign) {
+    const [sx, sz] = sign;
+    const sy = ground.heightAt(sx, sz);
+    kit.box('concrete', 1.5, 0.18, 0.46, sx, sy - 0.08, sz, F);
+    kit.box('orange', 1.3, 2.3, 0.28, sx, sy + 0.1, sz, F);
+    kit.box('orange', 1.42, 0.08, 0.36, sx, sy + 2.4, sz, F);
+    physics.addBox({ x: sx, y: sy + 1.24, z: sz, hx: 0.66, hy: 1.24, hz: 0.15, rotY: F });
+    // Into the monument's frame (same facing): its world offset turned back by F.
+    const dx = sx - cx;
+    const dz = sz - cz;
+    const lx = dx * Math.cos(F) - dz * Math.sin(F);
+    const lz = dx * Math.sin(F) + dz * Math.cos(F);
+    painted.push(plaqueGeometry(0.9, 1.44).translate(lx, sy - y + 1.3, lz + 0.142));
+  }
+  // Red steel benches with scrolled backs, facing the monument; a big yucca by the front way in.
+  let benches = 0;
+  for (const d of [-1.25, 1.9, Math.PI + 0.9, -2.3, 1.3, Math.PI - 0.4]) {
+    if (benches >= 3) break;
+    const p = firstClear([frontAngle + d], RING + 1.9, 0.9);
+    if (!p || (sign && Math.hypot(p[0] - sign[0], p[1] - sign[1]) < 2.4)) continue;
+    scrollBench(kit, physics, p[0], ground.heightAt(p[0], p[1]), p[1], Math.atan2(cx - p[0], cz - p[1]));
+    benches += 1;
+  }
+  const yucca = firstClear([-0.7, 0.75, -1.0].map((d) => frontAngle + d), RING + 1.0, 0.5);
+  if (yucca) agave(yucca[0], yucca[1], 1.05, 26, 790);
+
+  const tex = new THREE.CanvasTexture(paintTccAtlas(texMax));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  const mesh = new THREE.Mesh(mergeGeometries(painted, false)!, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }));
+  for (const p of painted) p.dispose();
+  mesh.position.set(cx, y, cz);
+  mesh.rotation.y = F;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.name = 'tcc-monument';
+  group.add(mesh);
+}
+
+/**
+ * A park bench of red-painted steel (TCC Park's): a seat of five slats on a frame with arms, and a back of bars
+ * fanning out under an arched top rail, a scroll at each end. At (x, y, z) on the ground, its front facing `yaw`.
+ */
+function scrollBench(kit: Kit, physics: PhysicsWorld, x: number, y: number, z: number, yaw: number): void {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const part = (geo: THREE.BufferGeometry, ox: number, oy: number, oz: number, rz = 0) =>
+    kit.add('benchred', geo, x + ox * c + oz * s, y + oy, z - ox * s + oz * c, yaw, 0, rz);
+  const bar = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+  for (const sx of [-0.68, 0.68]) {
+    for (const sz of [-0.2, 0.18]) part(bar(0.045, 0.44, 0.045), sx, 0.22, sz);
+    part(bar(0.05, 0.05, 0.46), sx, 0.44, -0.01);
+    // The arm: a post at the front, a rail back to the back post.
+    part(bar(0.04, 0.22, 0.04), sx * 1.03, 0.57, 0.18);
+    part(bar(0.045, 0.04, 0.44), sx * 1.03, 0.68, -0.02);
+    // The back's posts.
+    part(bar(0.045, 0.52, 0.045), sx, 0.72, -0.22);
+  }
+  for (let i = 0; i < 5; i += 1) part(bar(1.4, 0.025, 0.055), 0, 0.47, -0.17 + i * 0.085);
+  part(bar(1.36, 0.04, 0.04), 0, 0.52, -0.22);
+  // The arched top rail (a half ring, flattened), and bars fanning out to it from the middle of the bottom rail.
+  part(new THREE.TorusGeometry(0.66, 0.018, 6, 28, Math.PI).scale(1, 0.62, 1), 0, 0.56, -0.22);
+  for (let i = 1; i < 8; i += 1) {
+    const t = (i / 8) * Math.PI;
+    const dx = Math.cos(t) * 0.66;
+    const dy = 0.04 + Math.sin(t) * 0.41;
+    const len = Math.hypot(dx, dy);
+    part(bar(0.016, len, 0.016), dx / 2, 0.52 + dy / 2, -0.22, Math.atan2(-dx, dy));
+  }
+  // A scroll curling out at each top corner.
+  for (const sx of [-1, 1]) part(new THREE.TorusGeometry(0.06, 0.013, 6, 18, Math.PI * 1.6), sx * 0.6, 1.0, -0.22, sx > 0 ? 0 : Math.PI);
+  physics.addBox({ x, y: y + 0.5, z, hx: 0.74, hy: 0.5, hz: 0.26, rotY: yaw });
 }
 
 function fountain(kit: Kit, x: number, y: number, z: number, physics: PhysicsWorld): void {
@@ -3812,7 +3921,7 @@ function plantTrees(
   const shrubs: Plant[] = [];
   const garden = tccGarden(ground);
   const clear = (x: number, z: number, rad: number) => {
-    // Nothing planted in TCC Park's garden (its bench, plants and stepping stones).
+    // Nothing planted in TCC Park (its wall, agaves, benches and signboard).
     if (inGarden(garden, x, z, rad)) return false;
     for (const [dx, dz] of [[0, 0], [rad, 0], [-rad, 0], [0, rad], [0, -rad]]) {
       const c = ground.classAt(x + dx, z + dz);

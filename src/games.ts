@@ -85,8 +85,10 @@ export const GAMES: GameEntry[] = [
       'assets/models/player/survivor.glb',
       // Sumit, the story's villain (src/campus/story).
       'assets/models/player/sumit_character.glb',
-      // The five bodies every other person on campus wears (src/character/humanoid.ts NPC_MODELS).
+      // The five realistic bodies the story cast wears (src/character/humanoid.ts NPC_MODELS).
       ...['woman01', 'amber', 'matt', 'megane', 'character5'].map((m) => `assets/models/npc/${m}.glb`),
+      // The crowd's low-poly bodies: students, guards, mechanics (src/character/humanoid.ts PSX_MODELS).
+      'assets/models/npc/psx/',
       // Kalki, the dune buggy (src/campus/kart.ts).
       'assets/models/kalki/kalki.glb',
       // Sumit's motorbike and the Vintage Motorbike display (src/campus/bikeModel.ts).

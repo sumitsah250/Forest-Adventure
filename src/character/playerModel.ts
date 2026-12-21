@@ -1,7 +1,7 @@
 // Skinned glTF characters (public/assets/models/player/, public/assets/models/npc/): the
 // player's own body (survivor.glb, built by scripts/build-player-model.mjs) and anyone
-// whose outfit names a model (`outfit.model`): Sumit (sumit_character.glb) and the five
-// campus NPC bodies (scripts/build-npc-models.mjs).
+// whose outfit names a model (`outfit.model`): Sumit (sumit_character.glb), the five realistic
+// campus NPC bodies (scripts/build-npc-models.mjs) and the crowd's low-poly ones (scripts/build-psx-npcs.mjs).
 // The player's model carries motion-capture clips (Idle, Walk, Jog, Run, JumpStart, JumpAir,
 // Fall, Land; written by tools/retarget_player.py) that drive the body while it moves
 // empty-handed (PlayerClips); the game's procedural animator (the same one every other
@@ -29,11 +29,11 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { assetUrl, shrinkTexture, textureCapFor } from '../render/textures.ts';
-import { BONE_NAMES, BONE_PARENT, createHumanoid, type BoneName, type CharacterModel, type Humanoid, type Outfit } from './humanoid.ts';
+import { BONE_NAMES, BONE_PARENT, createHumanoid, type BoneName, type CharacterModel, type Humanoid, type Outfit, type PsxModel } from './humanoid.ts';
 import { characterLit } from './characterLight.ts';
 import { Face } from './face.ts';
 
-const MODEL_URLS: Record<CharacterModel, string> = {
+const MODEL_URLS: Record<Exclude<CharacterModel, PsxModel>, string> = {
   player: 'models/player/survivor.glb',
   sumit: 'models/player/sumit_character.glb',
   woman01: 'models/npc/woman01.glb',
@@ -42,6 +42,8 @@ const MODEL_URLS: Record<CharacterModel, string> = {
   megane: 'models/npc/megane.glb',
   character5: 'models/npc/character5.glb',
 };
+/** A model's file: the crowd's low-poly bodies by their pack name ('psx-male-38' is models/npc/psx/male-38.glb). */
+const modelUrl = (id: CharacterModel): string => (id.startsWith('psx-') ? `models/npc/psx/${id.slice(4)}.glb` : MODEL_URLS[id as Exclude<CharacterModel, PsxModel>]);
 
 /** Limb segments straightened to point down: bone -> the child joint it reaches. */
 const LIMBS: Partial<Record<BoneName, BoneName>> = {
@@ -86,7 +88,7 @@ const loading: Partial<Record<CharacterModel, Promise<boolean>>> = {};
 /** Starts (once) loading a character model. Resolves true when it is ready. */
 export function loadCharacterModel(id: CharacterModel): Promise<boolean> {
   loading[id] ??= new GLTFLoader()
-    .loadAsync(assetUrl(MODEL_URLS[id]))
+    .loadAsync(assetUrl(modelUrl(id)))
     .then((gltf) => {
       // Story characters are seen from further away than the player: 512 px textures are plenty. Sumit's face is seen
       // in close-ups, talking: 2048 px (his skin is one 4096 px image for the whole body; the face is a quarter of it).

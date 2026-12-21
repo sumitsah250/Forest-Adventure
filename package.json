@@ -1,7 +1,7 @@
 {
   "name": "hollow-creek",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "A realistic forest mystery and exploration game built with three.js and Rapier.",
   "author": "Sumix Developers",
   "type": "module",

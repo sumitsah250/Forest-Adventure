@@ -92,7 +92,7 @@ export interface Outfit {
 }
 
 /** Skinned glTF character models (see src/character/playerModel.ts). */
-export type CharacterModel = 'player' | 'sumit' | NpcModel;
+export type CharacterModel = 'player' | 'sumit' | NpcModel | PsxModel;
 
 /**
  * The five realistic bodies every campus NPC wears (public/assets/models/npc/, built from art-source/
@@ -102,6 +102,34 @@ export type CharacterModel = 'player' | 'sumit' | NpcModel;
  */
 export type NpcModel = 'woman01' | 'amber' | 'matt' | 'megane' | 'character5';
 export const NPC_MODELS: readonly NpcModel[] = ['woman01', 'amber', 'matt', 'megane', 'character5'];
+
+/**
+ * The campus crowd's bodies, from the low-poly character pack (public/assets/models/npc/psx/, built from
+ * art-source/Characters_psx_1.2 by scripts/build-psx-npcs.mjs, whose ROSTER lists the same ones): one mesh and one
+ * texture each, so each person is a single draw. The id is the pack's name ('psx-male-38' is Character_Male_38).
+ * Each wears its own clothes; an outfit's colours are only the stand-in while it loads.
+ */
+export const PSX_MODELS = [
+  // Students, men: a white collarless shirt and jeans (01), a grey sweater (02), a pale blue shirt (05), a red polo
+  // and chinos (06), a teal polo (08), a grey polo and jeans (10), a black top and olive trousers (16), a navy shirt
+  // (male-38), a green sweater and chinos (male-41), a sweater vest over a check shirt (male-45), an olive henley and
+  // jeans (male-46), a navy T-shirt and shorts (male-54).
+  'psx-01', 'psx-02', 'psx-05', 'psx-06', 'psx-08', 'psx-10', 'psx-16', 'psx-male-38', 'psx-male-41', 'psx-male-45',
+  'psx-male-46', 'psx-male-54',
+  // Students, women: a green patterned sweater (35-female), a black turtleneck (36-female), a green shirt over a white
+  // top and shorts (40-female), a denim jacket over a print T-shirt (44-female), a green shirt over a cream top
+  // (45-female), a black top and jeans (47-female, 52-female, female-11, female-16), a white top and jeans
+  // (50-female), a black T-shirt and olive cargo trousers (female-10), a grey T-shirt and glasses (female-12).
+  'psx-35-female', 'psx-36-female', 'psx-40-female', 'psx-44-female', 'psx-45-female', 'psx-47-female',
+  'psx-50-female', 'psx-52-female', 'psx-female-10', 'psx-female-11', 'psx-female-12', 'psx-female-16',
+  // The guards: navy uniform shirt and trousers.
+  'psx-17-police', 'psx-18-police',
+  // The workshops' mechanics: a grey jacket and cargo trousers (male-33), a beanie and an olive jacket (male-34), a
+  // black jacket over a check shirt (male-42), an olive work jacket (male-43), a green padded jacket (male-44), a red
+  // T-shirt with a towel over the shoulder (male-52), a worn denim jacket and jeans (male-57).
+  'psx-male-33', 'psx-male-34', 'psx-male-42', 'psx-male-43', 'psx-male-44', 'psx-male-52', 'psx-male-57',
+] as const;
+export type PsxModel = (typeof PSX_MODELS)[number];
 
 export const RANGER: Outfit = {
   id: 'ranger', skin: '#b98a70', hair: '#3a2a1e',

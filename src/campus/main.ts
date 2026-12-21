@@ -33,7 +33,7 @@ import { bubbleLevel } from './minigames/bubble.ts';
 import { generatorPull } from './minigames/generator.ts';
 import { bugHunt } from './minigames/bughunt.ts';
 import { ShardRiddles } from './shardRiddles.ts';
-import { NPC_MODELS, PLAYER_SUIT, setCharacterDetail } from '../character/humanoid.ts';
+import { NPC_MODELS, PLAYER_SUIT, PSX_MODELS, setCharacterDetail } from '../character/humanoid.ts';
 import { characterLightForSky } from '../character/characterLight.ts';
 import { loadCharacterModel, loadPlayerModel } from '../character/playerModel.ts';
 import { CampusUI, titleOpened, type GarageState, type MissionCard } from './ui.ts';
@@ -216,9 +216,9 @@ async function boot(): Promise<void> {
   // Every menu, dialogue and card is a .cq-overlay (ui.ts open()): a gamepad drives them too.
   input.gamepad.menus = '.cq-overlay';
 
-  // The player's body, Sumit's (the story's villain), the five bodies every other person on campus wears,
-  // Kalki and Sumit's motorbike load alongside the world.
-  const playerModel = Promise.all([loadPlayerModel(), loadCharacterModel('sumit'), ...NPC_MODELS.map((m) => loadCharacterModel(m))]);
+  // The player's body, Sumit's (the story's villain), the five realistic bodies the story cast wears, the crowd's
+  // low-poly ones (students, guards, mechanics), Kalki and Sumit's motorbike load alongside the world.
+  const playerModel = Promise.all([loadPlayerModel(), loadCharacterModel('sumit'), ...[...NPC_MODELS, ...PSX_MODELS].map((m) => loadCharacterModel(m))]);
   const kalkiModel = loadKalkiModel();
   const bikeLoad = loadBikeModel();
   progress(0.02, 'Starting physics');

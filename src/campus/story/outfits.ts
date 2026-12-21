@@ -1,8 +1,8 @@
 // Staff outfits shared by both story versions and the campus crowd. Pure data (no runtime
 // imports), so scripts/check-story.mjs can load the story files in Node.
 //
-// Every person on campus wears one of the five realistic bodies (`model`, src/character/humanoid.ts
-// NPC_MODELS); the rest of an outfit is the stand-in while the bodies load.
+// The story cast wears the five realistic bodies (`model`, src/character/humanoid.ts NPC_MODELS); the crowd
+// (people.ts) wears the low-poly pack's. The rest of an outfit is the stand-in while the bodies load.
 
 import type { Outfit } from '../../character/humanoid.ts';
 
