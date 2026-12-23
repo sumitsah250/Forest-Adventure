@@ -700,6 +700,12 @@ export interface MeleeHost {
   charged: () => void;
   drew: () => void;
   sheathed: () => void;
+  /**
+   * A swing begins (campus/brawl.ts shows it with a downloaded swing clip over the arms, timed so its blow comes at
+   * `hitAt` s, the middle of the move's hit window; the move's own timing, sweep and sounds stay as they are).
+   * Optional: without it, or before the clips have loaded, the keyframed swing below is what shows.
+   */
+  swingClip?: (id: MoveId, dur: number, hitAt: number, twoHanded: boolean) => void;
 }
 
 /**
@@ -1056,6 +1062,10 @@ export class TScale {
     if (id === 'spin') yaw = p.facing;
     this.faceStart = yaw;
     p.faceYaw = yaw;
+    if (m.hit) {
+      const dur = m.dur * (this.spec?.pace ?? 1);
+      this.host.swingClip?.(id, dur, ((m.hit[0] + m.hit[1]) / 2) * dur, !!this.spec?.twoHanded);
+    }
   }
 
   /** The next swing: in the air the jump smash, else the combo (from the top after a pause). */

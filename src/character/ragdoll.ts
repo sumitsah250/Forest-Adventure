@@ -107,6 +107,43 @@ export class Ragdoll {
     for (const n of ['spine', 'neck', 'shoulder.L', 'shoulder.R', 'hand.L', 'hand.R', 'foot.L', 'foot.R', 'toe.L', 'toe.R'] as BoneName[]) this.keep.set(B[n], B[n].quaternion.clone());
   }
 
+  /**
+   * Where each point is for the rig's pose now (as the constructor places them). Taken a frame before going limp, it
+   * lets `carry` keep the body moving as the animation had it (a fall clip handing over to the ragdoll mid-fall).
+   */
+  static points(rig: Humanoid, out: THREE.Vector3[] = IDS.map(() => new THREE.Vector3())): THREE.Vector3[] {
+    const B = rig.bones;
+    rig.root.updateMatrixWorld(true);
+    for (const id of IDS) out[I[id]].setFromMatrixPosition(B[BONE[id]].matrixWorld);
+    const head = out[I.head];
+    head.addScaledVector(_v.subVectors(head, out[I.neck]).normalize(), 0.1);
+    for (const [h, e] of [['haL', 'elL'], ['haR', 'elR']] as const) out[I[h]].addScaledVector(_v.subVectors(out[I[h]], out[I[e]]).normalize(), 0.06);
+    return out;
+  }
+
+  /**
+   * Each point moving as it did from `before` (Ragdoll.points, `dt` seconds ago) to now: the body's own travel (its
+   * mass-weighted mean) times `k`, each point's motion about it (the tumble) times `k * spin`, at most 8 m/s. Keeping
+   * less of the tumble than of the travel is what stops a fall handing over in a somersault.
+   */
+  carry(before: THREE.Vector3[], dt: number, k = 1, spin = 0.45): void {
+    if (dt <= 1e-4) return;
+    const mean = _w.set(0, 0, 0);
+    let mass = 0;
+    const vel = IDS.map((id, i) => {
+      const v = new THREE.Vector3().subVectors(this.x[i], before[i]).divideScalar(dt);
+      mean.addScaledVector(v, MASS[id]);
+      mass += MASS[id];
+      return v;
+    });
+    mean.divideScalar(mass);
+    for (let i = 0; i < IDS.length; i += 1) {
+      _v.copy(vel[i]).sub(mean).multiplyScalar(k * spin).addScaledVector(mean, k);
+      if (_v.lengthSq() > 64) _v.setLength(8);
+      this.prev[i].copy(this.x[i]).addScaledVector(_v, -SUB);
+    }
+  }
+
   /** Sets every point moving at `v` (m/s), plus `extra` on the named points (a blow to the legs, a push to the chest). */
   launch(v: THREE.Vector3, extra: Partial<Record<PId, THREE.Vector3>> = {}, spin = 0): void {
     const c = this.x[I.pelvis];

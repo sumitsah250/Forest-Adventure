@@ -25,6 +25,9 @@ export interface BuildingOverride {
   use?: string;
   door?: Pt;
   forecourt?: Pt[];
+  /** A point on a pitched roof's ridge, and the roof's rise (as the survey's roofRidge and roofRise; see geo.ts). */
+  roofRidge?: Pt;
+  roofRise?: number;
 }
 
 export const BUILDING_OVERRIDES: Record<string, BuildingOverride> = {
@@ -38,6 +41,22 @@ export const BUILDING_OVERRIDES: Record<string, BuildingOverride> = {
   'Department of Civil Engineering': {
     forecourt: [[51, 22.5], [55, 22.5], [55, 17.5], [73, 17.5], [73, 30.4], [51, 30.4]],
   },
+  // The ground floor 3.5 m tall (the video and survey: one-storey wings with eaves about 4 m up, the middle block's
+  // first floor over it). The plan inside stays one storey; stoneBlocks.ts builds the first floor's outside.
+  'Department of Geomatics Engineering': { height: 3.5 },
+  // One storey, eaves about 3.6 m over the ground (survey), under the clerestory roofs stoneBlocks.ts builds.
+  'C Block': { height: 3.3 },
+  // Eaves about 3.7 m over the ground (survey; the map's 2.6 m is too low), under stoneBlocks.ts's tall gable.
+  'Civil Lab': { height: 3.3, roofRidge: [148.6, -138.0], roofRise: 4.5 },
+  // The workshops' north-light sheds (workshopSheds.ts): eaves about 4.5 m over the ground (the drone survey; the scan
+  // measured their walls 2.3 to 3.5 m), the ridge a quarter of the way in from the north wall. roofRise is the low
+  // north slope's height at the ridge (workshopSheds.ts SHED_LOW): interior.ts's trusses follow it, under the roof.
+  ...Object.fromEntries(([
+    ['Carpentry Workshop', 180.2, -96.9], ['Sheet Metal Workshop', 203.0, -66.55], ['Plumbing Workshop', 176.0, -58.45],
+    ['Welding/Fabrication Workshop', 205.0, -40.7], ['Electrical Lab', 254.0, -65.1], ['Automobile Workshop I', 265.5, -41.75],
+    ['Fitting and Maintainance Workshop', 172.0, -17.5], ['Machining Workshop', 201.7, -5.4], ['Automobile Workshop II', 261.0, -6.65],
+    ['Department of Mechanical and Automobile Engineering', 173.0, 8.4],
+  ] as [string, number, number][]).map(([name, x, z]) => [name, { height: 4.0, roofRidge: [x, z] as Pt, roofRise: 1.6 }])),
 };
 
 /**
@@ -53,6 +72,14 @@ export const BUILDINGS_AT: { at: Pt; ref: string; o?: BuildingOverride }[] = [
   { at: [149.9, -225.3], ref: 'gate-grey-block', o: { use: 'house', enterable: true } },
   { at: [141.0, -246.0], ref: 'gate-red-house', o: { use: 'shophouse', enterable: true } },
   { at: [171.4, -234.4], ref: 'gate-blue-house', o: { levels: 3, height: 8.6 } },
+  // The Applied Science blocks between Geomatics and the TCC Park (low eaves about 3 m up), and the two small blocks
+  // either side of the path east of them (the east one the toilets): their exteriors from the campus tour video (stoneBlocks.ts).
+  { at: [111.71, -39.11], ref: 'applied-science', o: { height: 3.0 } },
+  { at: [140.13, -33.75], ref: 'path-block' },
+  { at: [154.42, -35.26], ref: 'toilet-block' },
+  // The pavilion at the top of the WRC Parapet's terraces (stadiumPavilion.ts): one tall open storey under its red
+  // roof slab, 4.3 m over the top terrace (the drone survey), not the two storeys the map's scan guessed.
+  { at: [-20.7, 4.9], ref: 'stand-pavilion', o: { levels: 1, height: 4.3 } },
 ];
 
 /** A roofed footbridge between two buildings (`ref`s) on an upper floor: its centreline from one wall to the other. */

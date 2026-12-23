@@ -124,6 +124,8 @@ for (const b of DATA.buildings) {
   if (o.enterable !== undefined) b.enterable = o.enterable;
   if (o.use) b.use = o.use;
   if (o.door) b.door = o.door;
+  if (o.roofRidge) b.roofRidge = o.roofRidge;
+  if (o.roofRise !== undefined) b.roofRise = o.roofRise;
   if (o.forecourt) DATA.areas.push({ kind: 'plaza', pts: o.forecourt.map(([x, z]) => [x, z] as Pt), name: `${b.name} forecourt`, surface: 'paving_stones', forecourtOf: b.name });
 }
 // The "Table Tennis" building is the table itself (its footprint is 1.3 x 2.6 m): an outdoor table.

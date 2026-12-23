@@ -18,11 +18,11 @@ import { loadCampusTrees, type TreeModel } from './treeModels.ts';
 import { mulberry32, range, hash2 } from '../world/rng.ts';
 import { signTexture } from '../world/build.ts';
 import {
-  DATA, GATE_SITE, WORLD_HALF, badmintonCourts, buildingAt, buildingContaining, centroid, clearOfBuildings, glowSeed, orientedRect, pointInPoly, polyArea, segDist,
+  DATA, GATE, GATE_ROAD, GATE_SITE, WORLD_HALF, badmintonCourts, findArea, buildingAt, buildingContaining, centroid, clearOfBuildings, glowSeed, orientedRect, pointInPoly, polyArea, segDist,
   type BuildingData, type LineData, type Pt,
 } from './geo.ts';
 import { CLS, type CampusGround } from './ground.ts';
-import { approaches, classGrid, isPavement, paintEarth, paintGrass, paintLeaves, paintPlan, paintSurfaces } from './paint.ts';
+import { OLD_ASPHALT_TINT, nearFountainIsland, approaches, classGrid, isPavement, paintEarth, paintGrass, paintLeaves, paintPlan, paintSurfaces } from './paint.ts';
 import { loadScanGround, scanGround } from './scanGround.ts';
 import { roadDecals } from './roadSurface.ts';
 import { LEVELS, MONUMENT, RING, SEAT_DEPTH, arcSolid, gardenFonts, inGarden, monumentGeometry, paintTccAtlas, plaqueGeometry, tccGarden } from './garden.ts';
@@ -32,8 +32,11 @@ import { wallPaint } from './interiors/wallPaint.ts';
 import { programFor, type Use } from './interiors/program.ts';
 import { BRIDGES } from './buildingOverrides.ts';
 import { exteriorFor, type ExteriorCtx } from './customExteriors.ts';
+import { isHostelWall } from './hostelBuilding.ts';
+import { parkBarrier } from './stoneBlocks.ts';
 import { CAMPUS_FLAG } from './adminBuilding.ts';
 import { mainGate } from './gateArea.ts';
+import { campusBin, curvedLamp, gateRoadBoards, ioeFountain, lawnKerb, paintedTrunk, slatBench, type BoardSpot } from './streetFurniture.ts';
 import { footbridge, type BridgeEnd } from './bridges.ts';
 import type { GateSpot } from './props.ts';
 import { BY_GUARD_ROOM } from './story/routes.ts';
@@ -165,6 +168,18 @@ const ROAD_GLSL = /* glsl */ `
     float dp = smoothstep( 0.6, 0.76, wtNoise( rp * 0.12 + 27.0 ) * 0.75 + wtNoise( rp * 0.55 + 5.0 ) * 0.25 ) * rdA * ( 1.0 - grime );
     diffuseColor.rgb *= 1.0 - 0.2 * dp;
     roughnessFactor *= 1.0 - 0.38 * dp;
+    // The old campus asphalt (green in the earth mask): blotched over a few metres, paler where the binder has worn
+    // off its stones, darker where it was patched with new, as filmed.
+    float rdOld = smoothstep( 0.3, 0.7, wtM2.g ) * rdA;
+    if ( rdOld > 0.01 ) {
+      float on = wtNoise( rp * 0.31 + 61.0 ) * 0.62 + wtNoise( rp * 1.4 + 7.0 ) * 0.38;
+      float rav = smoothstep( 0.56, 0.72, on ) * rdOld;
+      float pat = ( 1.0 - smoothstep( 0.27, 0.36, on ) ) * rdOld;
+      diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 1.13, 1.11, 1.07 ), rav );
+      diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.62, 0.63, 0.66 ), pat );
+      roughnessFactor = mix( roughnessFactor, min( 1.0, roughnessFactor * 1.12 ), rav );
+      roughnessFactor *= 1.0 - 0.18 * pat;
+    }
   }
 `;
 
@@ -479,6 +494,16 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   };
   // Merged scenery (walls, gate, temple, benches) has no UVs: these surfaces are mapped by world position.
   const plain = (s: Surface, scale: number, mode: WorldLayer['mode'], extra: Partial<WorldLayer> = {}): WorldTexOptions => ({ key: `kit-${scale}-${mode}-${extra.albedo ?? 1}`, normals: wallDetail, fade: [45, 80], layers: [{ surface: s, scale, mode, ...extra }] });
+  /** Stone flags on the tops of faces (up to a chamfer), rubble stone on the upright faces. */
+  const stoneFlags = (): WorldTexOptions => {
+    const top = 'smoothstep( 0.55, 0.85, wtNrm.y )';
+    return {
+      key: 'kit-stone-flags', normals: wallDetail, fade: [45, 80], layers: [
+        { surface: surf.stone_tiles_02, scale: T.stone_tiles_02, mode: 'replace', tint: FLAG_TINT, relief: 1.1, weight: `wtMask * ${top}` },
+        { surface: surf.rock_wall_14, scale: T.rock_wall_14 * 0.8, mode: 'replace', tint: KERB_FACE_TINT, albedo: 0.6, relief: 1.0, weight: `wtMask * ( 1.0 - ${top} )` },
+      ],
+    };
+  };
   KIT_SURFACES = {
     // Plain walls and parapets: rough white plaster, painted the kit's colour.
     white: plain(surf.white_plaster_rough_01, T.white_plaster_rough_01, 'detail', { albedo: 0.7, relief: 0.7 }),
@@ -493,15 +518,18 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     concrete: plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.75, relief: 0.6 }),
     // The water tank's staging and tank: the same concrete, decades of monsoon on it (see AGED_GLSL).
     aged: { ...plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.85, relief: 0.8 }), key: 'kit-aged', post: { key: 'aged', glsl: AGED_GLSL } },
+    // The tank itself, painted cream long ago (as filmed): the same weathering, the same program.
+    cream: { ...plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.85, relief: 0.8 }), key: 'kit-aged', post: { key: 'aged', glsl: AGED_GLSL } },
     // The WRC parapet's terraces: cast blocks with their joints, dirt and moss (see TERRACE_GLSL).
     terrace: {
       ...plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.85, relief: 0.7 }),
       key: 'kit-terrace', post: { key: 'terrace', glsl: TERRACE_GLSL, decl: 'uniform vec2 uTerO;\nuniform vec2 uTerU;\nuniform vec2 uTerV;\nuniform vec4 uTerDims;', uniforms: TERRACE },
     },
-    // The road kerbs: worn cast concrete of their own (pitted, stained), not the painted concrete of walls and steps.
-    kerb: plain(surf.concrete_floor_worn_001, T.concrete_floor_worn_001, 'detail', { albedo: 0.9 }),
-    // The raised footpaths (footpathSlabs): laid concrete pavers.
-    pavers: plain(surf.concrete_pavers, T.concrete_pavers, 'replace', { relief: 1.1 }),
+    // The kerbs and the raised footpaths, as the tour video shows them: grey stone flags on top (stone_tiles_02,
+    // darkened to the filmed stone), rough rubble stone in grey mortar on the faces (rock_wall_14, greyed). One
+    // program for both (kerbs() lays its kerbs in the 'pavers' bucket: one draw call).
+    kerb: stoneFlags(),
+    pavers: stoneFlags(),
     // TCC Park's orange paint over plaster, and its polished granite.
     orange: plain(surf.white_plaster_rough_01, T.white_plaster_rough_01, 'detail', { albedo: 0.55, relief: 0.6 }),
     granite: plain(surf.granite_tile, T.granite_tile, 'detail', { albedo: 0.9 }),
@@ -550,16 +578,27 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const earth = `smoothstep( 0.25, 0.7, wtM2.r + ( wtNoise( wtUv * 0.7 + 3.0 ) - 0.5 ) * 0.3 ) * ${unpaved} * wtMask`;
   const gravel = `smoothstep( 0.3, 0.7, wtM2.g ) * ${unpaved} * wtMask`;
   const worn = `smoothstep( 0.25, 0.75, wtM2.a * ( 0.35 + 0.9 * wtNoise( wtUv * 1.3 + 11.0 ) ) ) * ${unpaved} * wtMask`;
-  const leaves = `smoothstep( 0.12, 0.5, wtM2.b * ( 0.5 + 0.8 * wtNoise( wtUv * 0.9 + 5.0 ) ) ) * ( 1.0 - 0.6 * max( wtM.r, wtM.g ) ) * wtMask`;
+  // (In patches under the densest crowns only: in the monsoon the tour video shows grass under the trees, the
+  // litter rotted into it.)
+  const leaves = `smoothstep( 0.3, 0.75, wtM2.b * ( 0.45 + 0.8 * wtNoise( wtUv * 0.9 + 5.0 ) ) ) * ( 1.0 - 0.6 * max( wtM.r, wtM.g ) ) * wtMask`;
   // The asphalt (roads and car parks): Poly Haven's clean_asphalt, its full PBR set (its own colour, relief,
   // roughness, ambient occlusion) at its real size, 2.1 m a repeat. A plain base with no long features: the lane
   // markings, cracks, patches, oil and skids are decals above it (roadSurface.ts), so the asphalt shows through
   // around them. Read twice, turned, and blended in 9 m patches so even its faint tone doesn't repeat; kept to
   // 70-120 m (the other layers fade at 32-60 m) so the road ahead isn't flat; beyond, the painted road is the
   // asphalt's average colour (asphaltTone above).
+  // The relaid roads (paint.ts newAsphaltAt) are this; the old campus asphalt (green in the earth mask where the
+  // road mask is red: paint.ts paintEarth) is the same texture laid a little larger, greyer and warmer, as the tour
+  // video shows it, with more relief (its stones stand proud of the worn binder).
+  const asphaltW = 'smoothstep( 0.3, 0.7, wtM.r ) * ( 1.0 - smoothstep( 70.0, 120.0, distance( vWtPos, cameraPosition ) ) )';
+  const oldRoad = 'smoothstep( 0.3, 0.7, wtM2.g )';
   const asphalt: WorldLayer = {
     surface: surf.clean_asphalt, scale: T.clean_asphalt, mode: 'replace', relief: 1.5, antiTile: 9, ao: 1,
-    weight: 'smoothstep( 0.3, 0.7, wtM.r ) * ( 1.0 - smoothstep( 70.0, 120.0, distance( vWtPos, cameraPosition ) ) )',
+    weight: `${asphaltW} * ( 1.0 - ${oldRoad} )`,
+  };
+  const asphaltOld: WorldLayer = {
+    surface: surf.clean_asphalt, scale: T.clean_asphalt * 1.2, mode: 'replace', relief: 2.0, antiTile: 7, ao: 1,
+    tint: new THREE.Color(...OLD_ASPHALT_TINT), weight: `${asphaltW} * ${oldRoad}`,
   };
   // The asphalt mask blurred to about 1.3 m for the edge grime: the mip level that gives at this mask's size.
   const edgeLod = Math.max(0, Math.log2(1.3 / ((WORLD_HALF * 2) / maskSize)));
@@ -574,9 +613,11 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
     },
     layers: [
       asphalt,
+      asphaltOld,
+      // Footways, plazas and forecourts: the campus's grey stone flags (stone_tiles_02), darkened to the video's.
       // (Paving paint where the map draws a footway over a road's edge gives way to the road's asphalt: the
       // pavement is built beside it, footpathSlabs.)
-      { surface: surf.concrete_pavers, scale: T.concrete_pavers, mode: 'detail', weight: `${edge('g')} * ( 1.0 - smoothstep( 0.3, 0.7, wtM.r ) )`, relief: 1.2 },
+      { surface: surf.stone_tiles_02, scale: T.stone_tiles_02, mode: 'replace', tint: FLAG_TINT, weight: `${edge('g')} * ( 1.0 - smoothstep( 0.3, 0.7, wtM.r ) )`, relief: 1.2 },
       // The courts' worn paint: not on phones (a third layer for a few courts).
       ...(relief ? [{ surface: surf.painted_concrete, scale: T.painted_concrete, mode: 'detail' as const, weight: edge('b'), albedo: 0.6, relief: 0.5 }] : []),
       ...grass(`${lawn} * ( 1.0 - ${earth} ) * ( 1.0 - 0.7 * ${worn} )`),
@@ -585,7 +626,7 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
       { surface: surf.park_dirt, scale: T.park_dirt, mode: 'colour', weight: earth, relief: 1.1 },
       { surface: surf.stony_dirt_path, scale: T.stony_dirt_path, mode: 'colour', weight: gravel, relief: 1.2 },
       { surface: surf.park_dirt, scale: T.park_dirt, mode: 'replace', weight: worn, albedo: 0.88, relief: 0.8 },
-      { surface: surf.dry_decay_leaves, scale: T.dry_decay_leaves, mode: 'replace', weight: leaves, albedo: 0.85, relief: 0.9 },
+      { surface: surf.dry_decay_leaves, scale: T.dry_decay_leaves, mode: 'replace', weight: leaves, albedo: 0.6, relief: 0.9 },
     ],
   });
   group.add(groundObj);
@@ -795,12 +836,21 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
   const panels = { grill: new Panels(), chain: new Panels() };
   boundaryWall(kit, ground, physics, panels);
   for (const l of DATA.lines) {
-    if (l.kind === 'wall') linearBarrier(kit, ground, physics, l.pts, 'wall', [], panels);
-    if (l.kind === 'fence') linearBarrier(kit, ground, physics, l.pts, 'fence', FENCE_GATES, panels);
-    if (l.kind === 'steps' && !claimedSteps.has(l)) stairs(kit, ground, l.pts, l.w);
+    // (The boys' hostel compound wall is stone with razor wire: hostelBuilding.ts builds it, with the hostel gate.)
+    // (The Abinash park's low chained wall and the GNSS station's cage are built as filmed: stoneBlocks.ts.)
+    if (l.kind === 'wall' && !isHostelWall(l.pts) && !parkBarrier(l.pts)) linearBarrier(kit, ground, physics, l.pts, 'wall', [], panels);
+    // (The IOE fountain's blue railing is drawn with the fountain: streetFurniture.ts.)
+    if (l.kind === 'fence' && l !== fountainRing() && !parkBarrier(l.pts)) linearBarrier(kit, ground, physics, l.pts, 'fence', FENCE_GATES, panels);
+    if (l.kind === 'steps' && !claimedSteps.has(l)) stairs(kit, ground, physics, l.pts, l.w);
   }
   standTiers(kit, ground, physics);
   kerbs(kit, ground);
+  // The lawn in front of the Administration: a stone kerb where the forecourt's asphalt meets it (as filmed).
+  const tuta = findArea("Tribhuvan University Teacher's Association Park");
+  if (tuta) lawnKerb(kit, ground, tuta.pts, (x, z) => {
+    const c = ground.classAt(x, z);
+    return c === CLS.road || c === CLS.paved;
+  });
   footpathSlabs(kit, ground, physics);
 
   // The main gate as photographed (gateArea.ts): stone pillars, slate canopy, LED board, blue leaves.
@@ -907,17 +957,18 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
    * board before the gap between its halves (adminBuilding.ts), the pole rising through the post.
    */
   const adminFlagSpot = (): Pt | null => CAMPUS_FLAG;
+  const posters: BoardSpot[] = [];
   for (const p of DATA.points) {
     if (Math.abs(p.x) > WORLD_HALF || Math.abs(p.z) > WORLD_HALF) continue;
     const y = ground.heightAt(p.x, p.z);
     switch (p.kind) {
       case 'bench': placeBench(kit, ground, physics, p.x, p.z, benches); break;
-      case 'lamp': placeLamp(kit, ground, physics, p.x, p.z, (x, z, ry) => put('street_lamp_01', x, z, ry)); break;
+      case 'lamp': placeLamp(kit, ground, physics, p.x, p.z); break;
       case 'statue':
         if (/mithila/i.test(p.name ?? '') && tccGarden(ground)) tccPark(group, kit, ground, physics, preset.textureSize >= 1024 ? 2048 : 1024);
         else statue(group, kit, p.x, y, p.z, p.name ?? '', physics);
         break;
-      case 'fountain': fountain(kit, p.x, y, p.z, physics); break;
+      case 'fountain': fountain(kit, p.x, y, p.z, physics, ground); break;
       case 'flagpole': {
         // The map has the campus flag between the Administration building's halves, where the bridge is: in front instead.
         const [fx, fz] = inGap(p.x, p.z) ? adminFlagSpot() ?? [p.x, p.z] : inDoorLane(p.x, p.z, 0.6) ? clearOfWays(p.x, p.z, 0.6) ?? [p.x, p.z] : [p.x, p.z];
@@ -925,20 +976,34 @@ export async function buildCampus(o: WorldOptions): Promise<CampusWorld> {
         break;
       }
       case 'board': {
+        // The unnamed boards along the gate road are its flex posters (as filmed): drawn together below.
+        const poster = !p.name ? gatePoster(p.x, p.z) : null;
+        if (poster) {
+          posters.push(poster);
+          break;
+        }
         // Not in front of a walk-in doorway (moved aside like a pole if it would be).
         const [bx, bz] = inDoorLane(p.x, p.z, 1.2) ? clearOfWays(p.x, p.z, 0.9) ?? [p.x, p.z] : [p.x, p.z];
         board(group, kit, bx, ground.heightAt(bx, bz), bz, pathAngle(bx, bz), physics);
         break;
       }
-      case 'bin':
-        if (put('metal_trash_can', p.x, p.z, hash2(Math.round(p.x), Math.round(p.z), 9) * Math.PI * 2, y)) physics.addCylinder(p.x, y, p.z, 0.45, 0.3);
-        else kit.cyl('green', 0.28, 0.8, p.x, y, p.z, 10);
+      case 'bin': {
+        // The campus's green bins with yellow flip lids, as filmed, turned to face the nearest way.
+        const spot = clearOfWays(p.x, p.z, 0.35) ?? [p.x, p.z];
+        campusBin(kit, physics, spot[0], ground.heightAt(spot[0], spot[1]), spot[1], pathAngle(spot[0], spot[1]));
         break;
+      }
       case 'tap': tap(kit, p.x, y, p.z); break;
       case 'watertower': waterTower(kit, p.x, y, p.z, physics, p.h, p.r); break;
       default: break;
     }
   }
+  // The gate road's posters and the campus map board facing the way in (streetFurniture.ts): one textured mesh.
+  gateRoadBoards(group, kit, physics, ground, posters, campusMapSpot(), {
+    boundary: DATA.boundary,
+    buildings: DATA.buildings.filter((b) => b.inside).map((b) => b.pts),
+    roads: DATA.lines.filter((l) => !l.area && l.pts.length > 1 && /^(service|residential|unclassified|tertiary)$/.test(l.kind)).map((l) => ({ pts: l.pts, w: l.w })),
+  }, preset.textureSize >= 1024 ? 2048 : 1024, wallBanners());
   if (!flag) {
     // The campus flag in front of the administration block.
     const at = adminFlagSpot();
@@ -2474,18 +2539,27 @@ function entranceStair(
       g.applyMatrix4(new THREE.Matrix4().makeTranslation(x, 0, z).multiply(basis));
       put('cheek', g);
       const sc = s0 + 0.13;
-      // Only the flat part beside the porch is solid; the sloped part is low enough to step over.
-      const [cx, cz] = P(porch / 2, sc);
-      physics.addBox({ x: cx, y: (floor + 0.3 + bottom) / 2, z: cz, hx: 0.13, hy: (floor + 0.3 - bottom) / 2, hz: porch / 2, rotY: e.facing });
+      // Handrail 85 cm above the coping on posts, along the porch and down the steps.
+      const railH = 0.85;
+      const yAt = (d: number) => (d <= porch ? floor : floor - ((Math.min(d, dFoot) - porch) / (dFoot - porch)) * (drop - rise)) + 0.36;
+      // Solid from the wall's foot up to the handrail's top, the porch in one box and then a box a tread long down
+      // each step. (Solid only to the coping, the wall was a 30 cm step up from the porch, and from its top the player
+      // walked off through the handrail; its sloped part had no collider at all.)
+      const solid = (d0: number, d1: number, top: number) => {
+        const [cx, cz] = P((d0 + d1) / 2, sc);
+        physics.tag(physics.addBox({ x: cx, y: (top + bottom) / 2, z: cz, hx: 0.13, hy: (top - bottom) / 2, hz: (d1 - d0) / 2, rotY: e.facing }), 'rock');
+      };
+      solid(0, porch, yAt(0) + railH);
+      for (let k = 1; k < n; k += 1) {
+        const d0 = porch + (k - 1) * tread;
+        solid(d0, k === n - 1 ? dFoot + 0.12 : d0 + tread, yAt(d0) + railH);
+      }
       // Coping: flat over the porch, sloped over the steps, 2 cm proud of the wall each side.
       box('coping', porch / 2, sc, floor + 0.33, porch, 0.3, 0.06);
       const midD = (porch + dFoot) / 2;
       const midY = floor + 0.33 - (drop - rise) / 2;
       box('coping', midD, sc, midY, slopeLen + 0.06, 0.3, 0.06, pitch);
       box('coping', dFoot + 0.06, sc, floor - drop + rise + 0.33, 0.14, 0.3, 0.06);
-      // Handrail 85 cm above the coping on posts, along the porch and down the steps.
-      const railH = 0.85;
-      const yAt = (d: number) => (d <= porch ? floor : floor - ((Math.min(d, dFoot) - porch) / (dFoot - porch)) * (drop - rise)) + 0.36;
       const posts = [0.25, porch];
       const nSlope = Math.max(1, Math.round((dFoot - porch) / 1.3));
       for (let k = 1; k <= nSlope; k += 1) posts.push(porch + ((dFoot - 0.05 - porch) * k) / nSlope);
@@ -2655,7 +2729,7 @@ function doorSteps(group: THREE.Group, e: Entrance, floor: number, physics: Phys
 
 // ==================================================================== kit: merged primitives
 
-type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar' | 'kerb' | 'pavers' | 'aged' | 'terrace' | 'orange' | 'granite' | 'benchred' | 'agave';
+type KitMat = 'stone' | 'concrete' | 'metal' | 'white' | 'wood' | 'green' | 'bronze' | 'water' | 'red' | 'gold' | 'tank' | 'net' | 'light' | 'brick' | 'blue' | 'tile' | 'paintwall' | 'pillar' | 'kerb' | 'pavers' | 'aged' | 'terrace' | 'orange' | 'granite' | 'benchred' | 'agave' | 'galv' | 'yellow' | 'cream';
 
 /**
  * Old exposed concrete, as on the campus water tank: rain running off every ledge leaves dark runs down the
@@ -2735,6 +2809,11 @@ const TERRACE_GLSL = /* glsl */ `
 /** World-mapped surfaces for kit materials (set by buildCampus once the textures are in). */
 let KIT_SURFACES: Partial<Record<KitMat, WorldTexOptions>> = {};
 
+/** The campus's stone flags (stone_tiles_02 times this, linear): the darker grey the tour video shows them. */
+const FLAG_TINT = new THREE.Color(0.66, 0.64, 0.6);
+/** Kerb and footpath faces: rock_wall_14 greyed (its white mortar to the filmed grey, its stones cooler). */
+const KERB_FACE_TINT = new THREE.Color(0.47, 0.56, 0.78);
+
 const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?: number; emissive?: string; transparent?: boolean; opacity?: number }> = {
   stone: { color: '#8f8a80', roughness: 0.92 },
   concrete: { color: '#aeaaa1', roughness: 0.9 },
@@ -2753,7 +2832,8 @@ const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?
   net: { color: '#e8e8e8', roughness: 0.8, transparent: true, opacity: 0.55 },
   light: { color: '#fff6dc', roughness: 0.4, emissive: '#5a5240' },
   brick: { color: '#9a5a44', roughness: 0.9 },
-  blue: { color: '#2d5b9a', roughness: 0.6 },
+  // The IOE fountain's railing and basin, the emblem's triangle: the bright blue paint filmed.
+  blue: { color: '#2f6fc0', roughness: 0.55 },
   // Terracotta roof tiles (the temple).
   tile: { color: '#4a2a20', roughness: 0.85 },
   // The campus boundary: cream-painted brick between red-painted pillars.
@@ -2765,10 +2845,16 @@ const KIT_COLOURS: Record<KitMat, { color: string; roughness: number; metalness?
   granite: { color: '#a19f9a', roughness: 0.42 },
   benchred: { color: '#b8412a', roughness: 0.5, metalness: 0.35 },
   agave: { color: '#5b7d4b', roughness: 0.7 },
-  // Road kerbs: weathered grey concrete, darker than fresh (worn concrete texture over it, KIT_SURFACES).
-  kerb: { color: '#96928a', roughness: 0.92 },
-  // The raised paved footpaths: concrete pavers (their texture's own colour, KIT_SURFACES).
-  pavers: { color: '#ffffff', roughness: 0.9 },
+  // Kerbs and the raised footpaths: stone flags over rubble faces (KIT_SURFACES); this is their average, seen past
+  // the textures' fade.
+  kerb: { color: '#646259', roughness: 0.9 },
+  pavers: { color: '#646259', roughness: 0.9 },
+  // Galvanised steel: the street lamps' poles and arms, the boards' frames.
+  galv: { color: '#8e9294', roughness: 0.42, metalness: 0.55 },
+  // The bins' yellow lids.
+  yellow: { color: '#e2b21c', roughness: 0.55 },
+  // The water tank's faded cream paint (the 'aged' weathering over it).
+  cream: { color: '#c3b992', roughness: 0.9 },
 };
 
 class Kit {
@@ -2832,21 +2918,17 @@ class Kit {
 
 // ==================================================================== props
 
+/** A campus bench as filmed: brown wooden slats on a dark steel frame (streetFurniture.ts). */
 function bench(kit: Kit, x: number, y: number, z: number, ry: number, physics: PhysicsWorld): void {
-  kit.boxAt('concrete', 1.8, 0.08, 0.45, x, y + 0.42, z, ry, 0, 0);
-  kit.boxAt('concrete', 1.8, 0.4, 0.08, x, y + 0.5, z, ry, 0, -0.22);
-  kit.boxAt('concrete', 0.12, 0.42, 0.4, x, y, z, ry, -0.75, 0);
-  kit.boxAt('concrete', 0.12, 0.42, 0.4, x, y, z, ry, 0.75, 0);
-  physics.addBox({ x, y: y + 0.3, z, hx: 0.9, hy: 0.3, hz: 0.25, rotY: ry });
+  slatBench(kit, physics, x, y, z, ry);
 }
 
-/** A campus lamp post; the arm reaches the way `dir` (radians, world x→z) points: over its road or path. */
-function lamp(kit: Kit, x: number, y: number, z: number, physics: PhysicsWorld, dir = 0): void {
-  const cx = Math.cos(dir), cz = Math.sin(dir);
-  kit.cyl('metal', 0.07, 5.2, x, y, z, 8, 0.05);
-  kit.box('metal', 0.9, 0.06, 0.08, x + cx * 0.4, y + 5.1, z + cz * 0.4, -dir);
-  kit.box('light', 0.4, 0.12, 0.22, x + cx * 0.8, y + 4.98, z + cz * 0.8, -dir);
-  physics.addCylinder(x, y, z, 1.5, 0.1);
+/**
+ * A campus lamp post; the arm reaches the way `dir` (radians, world x→z) points: over its road or path. As filmed:
+ * a galvanised pole curving over into its arm (streetFurniture.ts), lower beside a footpath.
+ */
+function lamp(kit: Kit, x: number, y: number, z: number, physics: PhysicsWorld, dir = 0, h = 7.4): void {
+  curvedLamp(kit, physics, x, y, z, dir, h);
 }
 
 /** Nearest mapped line of the given kinds to (x, z): distance, half width, the closest point and the unit normal towards (x, z). */
@@ -2955,7 +3037,7 @@ function placeBench(kit: Kit, ground: CampusGround, physics: PhysicsWorld, x: nu
  * A mapped campus lamp, set at the edge of the road or path it lights (the map points often sit in
  * the carriageway) with its arm over it. Skipped where the survey found a pole within 8 m.
  */
-function placeLamp(kit: Kit, ground: CampusGround, physics: PhysicsWorld, x: number, z: number, model?: (x: number, z: number, ry: number) => boolean): void {
+function placeLamp(kit: Kit, ground: CampusGround, physics: PhysicsWorld, x: number, z: number): void {
   if ((DATA.poles ?? []).some((p) => Math.hypot(p[0] - x, p[1] - z) < 8)) return;
   const road = nearestLine(x, z, ROAD_KINDS);
   const path = nearestLine(x, z, /^(footway|path|pedestrian)$/);
@@ -2969,12 +3051,8 @@ function placeLamp(kit: Kit, ground: CampusGround, physics: PhysicsWorld, x: num
   const dir = l ? Math.atan2(-l.nz, -l.nx) : 0;
   const spot = clearOfWays(x, z, 0.15);
   if (!spot || buildingAt(spot[0], spot[1])) return;
-  // Beside a footpath (or nothing mapped): the park-style street lamp model; over a road, the tall arm lamp.
-  if (model && (!l || l.gap < 0.6) && model(spot[0], spot[1], dir)) {
-    physics.addCylinder(spot[0], ground.heightAt(spot[0], spot[1]), spot[1], 1.9, 0.12);
-    return;
-  }
-  lamp(kit, spot[0], ground.heightAt(spot[0], spot[1]), spot[1], physics, dir);
+  // The campus's curved-arm lamp everywhere (as filmed: no park-style lanterns), a lower one beside a footpath.
+  lamp(kit, spot[0], ground.heightAt(spot[0], spot[1]), spot[1], physics, dir, l && l.gap < 0.6 ? 6 : 7.4);
 }
 
 /**
@@ -3251,7 +3329,99 @@ function scrollBench(kit: Kit, physics: PhysicsWorld, x: number, y: number, z: n
   physics.addBox({ x, y: y + 0.5, z, hx: 0.74, hy: 0.5, hz: 0.26, rotY: yaw });
 }
 
-function fountain(kit: Kit, x: number, y: number, z: number, physics: PhysicsWorld): void {
+/** A mapped board within 14 m of the gate road, as one of its flex posters: off the ways, facing the road. */
+function gatePoster(x: number, z: number): BoardSpot | null {
+  if (!GATE_ROAD) return null;
+  let best: { d: number; px: number; pz: number } | null = null;
+  for (let i = 0; i + 1 < GATE_ROAD.pts.length; i += 1) {
+    const s = segDist(x, z, GATE_ROAD.pts[i], GATE_ROAD.pts[i + 1]);
+    if (!best || s.d < best.d) best = s;
+  }
+  if (!best || best.d > 14) return null;
+  const [sx, sz] = clearOfWays(x, z, 0.6) ?? [x, z];
+  return { x: sx, z: sz, ry: Math.atan2(best.px - sx, best.pz - sz) };
+}
+
+/**
+ * The campus map board (filmed at 0:16): on the right of the way in, about 26 m past the gate, beside the
+ * boundary fence, turned toward the road and the traffic coming in.
+ */
+function campusMapSpot(): BoardSpot | null {
+  if (!GATE_ROAD) return null;
+  const p = GATE_ROAD.pts;
+  let k = 0;
+  for (let i = 1; i + 1 < p.length; i += 1) if (Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]) > Math.hypot(p[k + 1][0] - p[k][0], p[k + 1][1] - p[k][1])) k = i;
+  const [a, b] = Math.hypot(p[k][0] - GATE[0], p[k][1] - GATE[1]) < Math.hypot(p[k + 1][0] - GATE[0], p[k + 1][1] - GATE[1]) ? [p[k], p[k + 1]] : [p[k + 1], p[k]];
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const fx = (b[0] - a[0]) / L, fz = (b[1] - a[1]) / L;
+  // Right of the way in (looking along f): (-fz, fx). Between the footway and the little shed behind it, nearly
+  // square to the road, turned a little toward the traffic coming in.
+  const rx = -fz, rz = fx;
+  const nx = -rx * 0.92 - fx * 0.4, nz = -rz * 0.92 - fz * 0.4;
+  const nl = Math.hypot(nx, nz);
+  const tx = -nz / nl, tz = nx / nl;
+  for (const s of [25, 23, 27, 21, 29]) {
+    const at = clearOfWays(a[0] + fx * s + rx * 5.3, a[1] + fz * s + rz * 5.3, 0.3);
+    if (!at) continue;
+    // Clear of buildings at both ends of the board (1.3 m either side) and its middle.
+    if ([-1.4, 0, 1.4].some((o) => buildingAt(at[0] + tx * o, at[1] + tz * o))) continue;
+    return { x: at[0], z: at[1], ry: Math.atan2(nx, nz) };
+  }
+  return null;
+}
+
+/**
+ * Banners on the boundary wall left of the way in, from just inside the gate (filmed at 0:12-0:14): every 3 m from 4
+ * to 22 m along the road, where a ray to the left from the road's middle meets the wall within 3-9 m, on its face.
+ */
+function wallBanners(): BoardSpot[] {
+  if (!GATE_ROAD) return [];
+  const p = GATE_ROAD.pts;
+  let k = 0;
+  for (let i = 1; i + 1 < p.length; i += 1) if (Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]) > Math.hypot(p[k + 1][0] - p[k][0], p[k + 1][1] - p[k][1])) k = i;
+  const [a, b] = Math.hypot(p[k][0] - GATE[0], p[k][1] - GATE[1]) < Math.hypot(p[k + 1][0] - GATE[0], p[k + 1][1] - GATE[1]) ? [p[k], p[k + 1]] : [p[k + 1], p[k]];
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const fx = (b[0] - a[0]) / L, fz = (b[1] - a[1]) / L;
+  // Left of the way in: (fz, -fx).
+  const lx = fz, lz = -fx;
+  const ring = [...DATA.boundary, DATA.boundary[0]];
+  const out: BoardSpot[] = [];
+  for (let s = 4; s <= 22; s += 3) {
+    const o: Pt = [a[0] + fx * s, a[1] + fz * s];
+    const far: Pt = [o[0] + lx * 9, o[1] + lz * 9];
+    let hit: Pt | null = null;
+    let hd = Infinity;
+    for (let j = 0; j + 1 < ring.length; j += 1) {
+      const q = intersect(o, far, ring[j], ring[j + 1]);
+      const d = q ? Math.hypot(q[0] - o[0], q[1] - o[1]) : Infinity;
+      if (q && d > 3 && d < hd) {
+        hd = d;
+        hit = q;
+      }
+    }
+    if (!hit) continue;
+    // On the wall's face toward the road (the wall is 23 cm thick on its line).
+    out.push({ x: hit[0] - lx * 0.14, z: hit[1] - lz * 0.14, ry: Math.atan2(-lx, -lz) });
+  }
+  return out;
+}
+
+/** The mapped railing round the IOE fountain's island (a closed fence line round the fountain point), or null. */
+function fountainRing(): LineData | null {
+  const f = DATA.points.find((p) => p.kind === 'fountain' && /ioe/i.test(p.name ?? ''));
+  if (!f) return null;
+  return DATA.lines.find((l) => l.kind === 'fence' && l.pts.length > 3 && pointInPoly(f.x, f.z, l.pts)) ?? null;
+}
+
+function fountain(kit: Kit, x: number, y: number, z: number, physics: PhysicsWorld, ground: CampusGround): void {
+  // The IOE fountain, as filmed: its island, railing, pool and sculpture (streetFurniture.ts). The way in is where
+  // the footpath from the Administration meets the railing (FENCE_GATES' first opening there).
+  const ring = fountainRing();
+  if (ring && pointInPoly(x, z, ring.pts)) {
+    const gate = FENCE_GATES.find((g) => ring.pts.some((p, i) => i > 0 && segDist(g.x, g.z, ring.pts[i - 1], p).d < 1));
+    ioeFountain(kit, physics, ground, ring.pts, gate ? [gate.x, gate.z] : null);
+    return;
+  }
   kit.cyl('stone', 3.0, 0.6, x, y, z, 24);
   kit.cyl('water', 2.75, 0.04, x, y + 0.58, z, 24);
   kit.cyl('stone', 0.35, 1.6, x, y + 0.6, z, 12);
@@ -3355,6 +3525,8 @@ function tap(kit: Kit, x: number, y: number, z: number): void {
  * tied by ring beams every few metres, all bare concrete stained by decades of monsoon (kit 'aged'), a walkway
  * with railings round the foot of the tank, a steel ladder up one column, the supply pipe down the middle,
  * and a red flag on a pole at the top. Height and tank radius as surveyed (default: the campus tank, 20 m by 4 m).
+ * As the tour video shows it (0:14-0:34, 5:28-5:34): the tank painted cream long ago and streaked dark, standing on a
+ * wide balcony slab with a pipe railing, and the flag at the top is Nepal's (two crimson pennants, blue border).
  */
 function waterTower(kit: Kit, x: number, y: number, z: number, physics: PhysicsWorld, height = 20.4, radius = 4): void {
   const R = Math.max(2.5, radius);
@@ -3392,28 +3564,36 @@ function waterTower(kit: Kit, x: number, y: number, z: number, physics: PhysicsW
   // Intze tank: conical bottom out to the wall, the wall with a plain ledge round it and another at its top
   // (rain runs off both and darkens the wall under them), and a shallow dome.
   kit.add('aged', new THREE.CylinderGeometry(R, rc + 0.25, cone, 32), x, base + cone / 2, z);
-  kit.add('aged', new THREE.CylinderGeometry(R, R, wall, 32), x, base + cone + wall / 2, z);
-  kit.add('aged', new THREE.CylinderGeometry(R + 0.12, R + 0.12, 0.18, 32), x, base + cone + wall * 0.58, z);
-  kit.add('aged', new THREE.CylinderGeometry(R + 0.16, R + 0.16, 0.3, 32), x, base + cone + wall - 0.12, z);
+  kit.add('cream', new THREE.CylinderGeometry(R, R, wall, 32), x, base + cone + wall / 2, z);
+  kit.add('cream', new THREE.CylinderGeometry(R + 0.12, R + 0.12, 0.18, 32), x, base + cone + wall * 0.58, z);
+  kit.add('cream', new THREE.CylinderGeometry(R + 0.16, R + 0.16, 0.3, 32), x, base + cone + wall - 0.12, z);
   const capR = (R * R + dome * dome) / (2 * dome);
   const crown = base + cone + wall + dome;
-  kit.add('aged', new THREE.SphereGeometry(capR, 32, 6, 0, Math.PI * 2, 0, Math.asin(R / capR)), x, crown - capR, z);
+  kit.add('cream', new THREE.SphereGeometry(capR, 32, 6, 0, Math.PI * 2, 0, Math.asin(R / capR)), x, crown - capR, z);
   // Manhole and vent on the dome.
   kit.box('aged', 0.8, 0.35, 0.8, x + R * 0.35, base + cone + wall + dome * 0.8, z);
   kit.cyl('metal', 0.08, 0.9, x - R * 0.3, base + cone + wall + dome * 0.75, z, 8);
-  // The red flag on its pole at the top (a pennant, streaming).
+  // Nepal's flag on its pole at the top: two stacked pennants, crimson inside a blue border.
   kit.cyl('metal', 0.035, 3.0, x, crown - 0.05, z, 6);
-  const pennant = new THREE.Shape();
-  pennant.moveTo(0, 0);
-  pennant.lineTo(1.05, 0.34);
-  pennant.lineTo(0, 0.72);
-  pennant.closePath();
-  const flag = new THREE.ExtrudeGeometry(pennant, { depth: 0.015, bevelEnabled: false });
-  flag.translate(0.04, -0.72, -0.0075);
-  kit.add('red', flag, x, crown + 2.9, z, 0.6);
-  // Walkway round the foot of the tank, with railings.
-  const walkR = R + 0.75;
-  kit.add('aged', new THREE.CylinderGeometry(walkR, walkR, 0.15, 32), x, base + cone - 0.05, z);
+  const pennants = (inset: number) => {
+    const p = new THREE.Shape();
+    // (Hoist on the left; the bottom edge level, both tips out on the fly side.)
+    p.moveTo(inset * 0.6, 1.2 - inset * 1.8);
+    p.lineTo(inset * 0.6, inset);
+    p.lineTo(0.95 - inset * 2.2, inset);
+    p.lineTo(0.32 + inset * 0.4, 0.56);
+    p.lineTo(0.85 - inset * 2.2, 0.56);
+    p.lineTo(inset * 0.6, 1.2 - inset * 1.8);
+    return p;
+  };
+  for (const [mat, inset, depth] of [['blue', 0, 0.012], ['red', 0.05, 0.02]] as const) {
+    const flag = new THREE.ExtrudeGeometry(pennants(inset), { depth, bevelEnabled: false });
+    flag.translate(0.04, -1.2, -depth / 2);
+    kit.add(mat, flag, x, crown + 2.9, z, 0.6);
+  }
+  // The balcony round the foot of the tank (a wide, thick slab, as filmed), with a pipe railing.
+  const walkR = R + 1.15;
+  kit.add('aged', new THREE.CylinderGeometry(walkR, walkR - 0.05, 0.32, 40), x, base + cone - 0.14, z);
   const posts = Math.round((Math.PI * 2 * walkR) / 1.3);
   for (let k = 0; k < posts; k += 1) {
     const a = (k / posts) * Math.PI * 2;
@@ -3603,9 +3783,9 @@ function boundaryWall(kit: Kit, ground: CampusGround, physics: PhysicsWorld, pan
 /**
  * A flight of stairs along an OSM steps line: concrete treads of equal rise on
  * the graded incline (the ground beneath is the walking surface), side cheeks and
- * a steel handrail on each side.
+ * a steel handrail on each side. The cheeks and their handrails are solid (the treads are not: the ground is).
  */
-function stairs(kit: Kit, ground: CampusGround, pts: Pt[], width: number): void {
+function stairs(kit: Kit, ground: CampusGround, physics: PhysicsWorld, pts: Pt[], width: number): void {
   const s = [0];
   for (let i = 1; i < pts.length; i += 1) s.push(s[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
   const len = s[s.length - 1];
@@ -3639,6 +3819,9 @@ function stairs(kit: Kit, ground: CampusGround, pts: Pt[], width: number): void 
       const ox = Math.sin(p.ry) * (w / 2 + 0.12) * side;
       const oz = Math.cos(p.ry) * (w / 2 + 0.12) * side;
       kit.add('white', new THREE.BoxGeometry(d1 - d0 + 0.02, top - bottom + 0.3, 0.22), p.x + ox, (top + bottom + 0.3) / 2, p.z + oz, p.ry);
+      // The cheek and the handrail on it, solid up to the rail's top (1.2 m over the higher end of the step).
+      const railTop = Math.max(h(d0), h(d1)) + 1.2;
+      physics.tag(physics.addBox({ x: p.x + ox, y: (railTop + bottom) / 2, z: p.z + oz, hx: (d1 - d0 + 0.02) / 2, hy: (railTop - bottom) / 2, hz: 0.11, rotY: p.ry }), 'rock');
     }
   }
   // Handrails: posts every ~1.8 m and a sloped rail between their tops.
@@ -4170,6 +4353,22 @@ function plantTrees(
   place(trees, true);
   place(shrubs, false);
   for (const t of trees) crowns.push({ x: t.x, z: t.z, r: models[t.m].model.crownRadius * t.s });
+  // The trees along the campus roads have their trunks painted, red and white bands to a metre (as filmed): within
+  // 5 m of a campus road's edge, inside the wall (streetFurniture.ts; two meshes for all of them).
+  {
+    const roads = DATA.lines.filter((l) => !l.area && l.pts.length > 1 && /^(service|residential|unclassified|tertiary|living_street)$/.test(l.kind) && l.surface !== 'unpaved');
+    const painted = new Kit();
+    let n = 0;
+    for (const t of trees) {
+      if (!pointInPoly(t.x, t.z, DATA.boundary)) continue;
+      const near = roads.some((l) => l.pts.some((p, i) => i > 0 && segDist(t.x, t.z, l.pts[i - 1], p).d < l.w / 2 + 5));
+      if (!near) continue;
+      const r = Math.min(0.32, models[t.m].model.trunkRadius * t.s) * 1.08 + 0.01;
+      paintedTrunk(painted, t.x, ground.heightAt(t.x, t.z), t.z, r);
+      n += 1;
+    }
+    if (n) painted.build(group);
+  }
 
   // Re-sort only when the camera has moved or turned enough; the view test is widened so small turns stay covered.
   const frustum = new THREE.Frustum();
@@ -4478,8 +4677,10 @@ function mountainMaterial(): THREE.MeshStandardMaterial {
 
 /**
  * The roads and paths are painted into the ground, flush with the lawn beside them, so on their own they read
- * as printed on it. Where a paved way meets grass or bare earth it now has a built edge: chamfered concrete
- * kerbs 15 cm high along the campus roads (worn concrete of their own), low stone edging (4.5 cm) along the footpaths. Each stretch of edge
+ * as printed on it. Where a paved way meets grass or bare earth it now has a built edge: stone kerbs along the
+ * campus roads as the tour video shows them (32 cm wide, 17 cm proud of the road, grey flags on top and rough
+ * stone faces, the back battered down into the verge: the footpaths' material, one draw call), low stone edging
+ * (4.5 cm) along the footpaths. Each stretch of edge
  * is one swept strip following the ground. None where the way meets other paving (a junction, a plaza, a car
  * park, a court), a building, a doorway or a flight of steps. Visual only: people, Kalki and the karts cross
  * them on the ground as before.
@@ -4487,21 +4688,21 @@ function mountainMaterial(): THREE.MeshStandardMaterial {
 function kerbs(kit: Kit, ground: CampusGround): void {
   const onCampus = (x: number, z: number) => pointInPoly(x, z, DATA.boundary);
   const steps = DATA.lines.filter((l) => l.kind === 'steps' && l.pts.length >= 2);
-  type Edge = { mat: KitMat; half: number; w: number; h: number };
+  type Edge = { mat: KitMat; half: number; w: number; h: number; road: boolean };
   const edgeOf = (l: LineData): Edge | null => {
     if (l.area || l.tunnel || l.pts.length < 2) return null;
     const paved = l.surface !== 'unpaved' && l.surface !== 'gravel' && l.surface !== 'dirt' && l.surface !== 'ground';
-    if (/^(primary|secondary|tertiary|residential|unclassified|living_street)$/.test(l.kind) || (l.kind === 'service' && paved)) return { mat: 'kerb', half: l.w / 2, w: 0.16, h: 0.15 };
+    if (/^(primary|secondary|tertiary|residential|unclassified|living_street)$/.test(l.kind) || (l.kind === 'service' && paved)) return { mat: 'pavers', half: l.w / 2, w: 0.32, h: 0.17, road: true };
     // The paved footpaths (the pavements along the roads, and the approaches the game adds, like the temple's) keep
     // a low stone edge, flat on the ground; the earth paths between the buildings have no edging.
     // (A raised paved footpath has its own built edges: footpathSlabs.)
-    if (/^(footway|pedestrian|path|cycleway)$/.test(l.kind)) return slabbed(l) || (DATA.lines.includes(l) && !isPavement(l)) ? null : { mat: 'stone', half: Math.max(1.8, l.w) / 2, w: 0.1, h: 0.045 };
+    if (/^(footway|pedestrian|path|cycleway)$/.test(l.kind)) return slabbed(l) || (DATA.lines.includes(l) && !isPavement(l)) ? null : { mat: 'stone', half: Math.max(1.8, l.w) / 2, w: 0.1, h: 0.045, road: false };
     return null;
   };
   const soft = (c: number) => c === CLS.grass || c === CLS.soil;
   // A road keeps its kerb along a footpath beside it too (the usual road-and-pavement edge); a footpath's
   // edging is only against grass or earth.
-  const edged = (e: Edge, c: number) => soft(c) || (e.mat === 'kerb' && c === CLS.path);
+  const edged = (e: Edge, c: number) => soft(c) || (e.road && c === CLS.path);
   const nearSteps = (x: number, z: number) => steps.some((s) => s.pts.some((p, i) => i > 0 && segDist(x, z, s.pts[i - 1], p).d < s.w / 2 + 1.2));
   const out = new Map<KitMat, number[]>();
   /** Sweeps one run of kerb centres (x, z, outward nx, nz) into triangles. */
@@ -4509,8 +4710,11 @@ function kerbs(kit: Kit, ground: CampusGround): void {
     const tri = out.get(e.mat) ?? [];
     out.set(e.mat, tri);
     // Profile across the kerb (u outward from the way, v up from the ground): inner face, chamfer, top, outer face.
+    // A road's stone kerb: its top falls a little toward the verge and its back is battered down into the ground.
     const c = Math.min(0.025, e.h * 0.4);
-    const prof: [number, number][] = [[-e.w / 2, -0.1], [-e.w / 2, e.h - c], [-e.w / 2 + c, e.h], [e.w / 2, e.h], [e.w / 2, -0.1]];
+    const prof: [number, number][] = e.road
+      ? [[-e.w / 2, -0.1], [-e.w / 2, e.h - c], [-e.w / 2 + c, e.h], [e.w / 2 - 0.04, e.h - 0.025], [e.w / 2 + 0.06, -0.1]]
+      : [[-e.w / 2, -0.1], [-e.w / 2, e.h - c], [-e.w / 2 + c, e.h], [e.w / 2, e.h], [e.w / 2, -0.1]];
     const ring = run.map(([x, z, nx, nz]) => {
       const y = ground.heightAt(x, z);
       return prof.map(([u, v]) => [x + nx * u, y + v, z + nz * u] as [number, number, number]);
@@ -4568,7 +4772,8 @@ function kerbs(kit: Kit, ground: CampusGround): void {
           const x = cx + nx * off, z = cz + nz * off;
           // What lies beyond the edge, far enough out to be past the painted way (the class grid is ~0.8 m).
           const ox = cx + nx * (e.half + e.w + 0.9), oz = cz + nz * (e.half + e.w + 0.9);
-          const keep = onCampus(x, z) && edged(e, ground.classAt(ox, oz)) && !buildingContaining(x, z) && !inDoorLane(x, z, 0.2) && !nearSteps(x, z);
+          // (Not round the IOE fountain's island: its own red kerb hugs its lawn, streetFurniture.ts.)
+          const keep = onCampus(x, z) && edged(e, ground.classAt(ox, oz)) && !buildingContaining(x, z) && !inDoorLane(x, z, 0.2) && !nearSteps(x, z) && !nearFountainIsland(x, z, 1.2);
           if (keep) run.push([x, z, nx, nz]);
           else flush();
         }
@@ -4601,7 +4806,7 @@ function slabbed(l: LineData): boolean {
 
 /**
  * The paved footpaths as built pavements, not paint on the ground: a slab SLAB_H high along each one, its top
- * following the ground, edges chamfered and its sides dropping below the ground, in concrete pavers. A slab stops
+ * following the ground, edges chamfered and its sides dropping below the ground, in the campus's grey stone flags over rubble faces (as the tour video shows them). A slab stops
  * short of the roads it crosses (a kerb step down to the road), of buildings, of plazas, car parks and courts
  * (paved already) and of steps. Each straight stretch (at most 2.5 m, tilted with the slope) is a walkway box
  * (GROUP.WALKWAY): the player steps up onto it and people walk on it (people.ts walkSurface), while vehicles don't
@@ -4761,7 +4966,7 @@ function footpathSlabs(kit: Kit, ground: CampusGround, physics: PhysicsWorld): v
     }
     flush();
   }
-  // A forecourt's rim (buildingOverrides.ts): a low worn-concrete edge, 6 cm proud, where its paving meets the
+  // A forecourt's rim (buildingOverrides.ts): a low stone edge (the kerbs' flags and faces), 6 cm proud, where its paving meets the
   // bank; none along the building's own walls.
   const rim: number[] = [];
   for (const a of DATA.areas) {
@@ -4785,7 +4990,7 @@ function footpathSlabs(kit: Kit, ground: CampusGround, physics: PhysicsWorld): v
   for (let i = 0; i < rim.length; i += 5) {
     const [x0, z0, x1, z1, y] = rim.slice(i, i + 5);
     const len = Math.hypot(x1 - x0, z1 - z0);
-    kit.box('kerb', len + 0.02, 0.16, 0.14, (x0 + x1) / 2, y - 0.1, (z0 + z1) / 2, Math.atan2(z1 - z0, x0 - x1) + Math.PI);
+    kit.box('pavers', len + 0.02, 0.16, 0.14, (x0 + x1) / 2, y - 0.1, (z0 + z1) / 2, Math.atan2(z1 - z0, x0 - x1) + Math.PI);
   }
   if (!tri.length) return;
   const g = new THREE.BufferGeometry();

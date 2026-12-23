@@ -14,7 +14,10 @@
 //  - Poses for the air (jump/fall), sitting (vehicles) and surrender (kneeling).
 
 import * as THREE from 'three';
-import { BONE_PARENT, type BoneName, type Humanoid } from './humanoid.ts';
+import { BIND_JOINTS as DEFAULT_JOINTS, BONE_PARENT, type BoneName, type Humanoid } from './humanoid.ts';
+
+/** The default skeleton's leg (hip joint to ankle, straight): 0.85 m. The gait below is tuned for it. */
+const DEFAULT_LEG = DEFAULT_JOINTS['thigh.L'][1] - DEFAULT_JOINTS['foot.L'][1];
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -144,6 +147,14 @@ export class Animator {
   private breathIn = true;
   readonly legLen: number;
   private readonly hipJointDrop: number;
+  /**
+   * This body's leg over the default skeleton's. Steps, the pelvis's heights and the foot's lift scale with it, so a
+   * short-legged body takes shorter, quicker steps instead of lunging with straight legs and a bobbing pelvis, and a
+   * long-legged one stands tall instead of walking on bent knees.
+   */
+  private readonly legScale: number;
+  /** The pelvis standing (a soft knee): the bind pose's hips a little lower. */
+  private readonly standHips: number;
   /** World transform of the character root for this frame. */
   private rootPos = new THREE.Vector3();
   private rootYaw = 0;
@@ -181,6 +192,9 @@ export class Animator {
     // Hip joint to ankle with the leg straight (thigh + shin).
     this.legLen = BIND_JOINTS['thigh.L'][1] - BIND_JOINTS['foot.L'][1];
     this.hipJointDrop = BIND_JOINTS.hips[1] - BIND_JOINTS['thigh.L'][1];
+    this.legScale = this.legLen / DEFAULT_LEG;
+    // The default skeleton: hips at 0.97, standing at 0.955.
+    this.standHips = BIND_JOINTS.hips[1] - 0.015 * this.legScale;
   }
 
   private J(n: BoneName): Joint {
@@ -310,7 +324,8 @@ export class Animator {
     // Walk steps grow more slowly with speed than run strides (no lunging).
     // Running strides grow a little less with speed (quicker cadence instead), which keeps
     // the legs under the body rather than lunging into a split.
-    const stride = Math.min(2.45, THREE.MathUtils.lerp(0.9 + 0.36 * gs, 0.85 + 0.3 * gs, run));
+    // In proportion to the leg: at the same speed a shorter leg steps shorter and quicker.
+    const stride = this.legScale * Math.min(2.45, THREE.MathUtils.lerp(0.9 + 0.36 * gs, 0.85 + 0.3 * gs, run));
     if (!s.grounded) this.air += dt;
     else {
       if (this.air > 0.3) this.landVel -= Math.min(1, this.air * 1.4) * 1.6;
@@ -348,7 +363,7 @@ export class Animator {
           // Running: the heel comes up a little early in the swing, but the foot recovers low and
           // close under the hip (a big back-kick reads as a cartoon sprint).
           const swArc = Math.pow(sw, 1 - 0.15 * run);
-          const arc = (0.07 + 0.11 * run) * Math.sin(swArc * Math.PI) + Math.max(0, f.target.y - f.from.y) * Math.sin(sw * Math.PI * 0.5) * 0.4;
+          const arc = (0.07 + 0.11 * run) * this.legScale * Math.sin(swArc * Math.PI) + Math.max(0, f.target.y - f.from.y) * Math.sin(sw * Math.PI * 0.5) * 0.4;
           f.cur.y += arc;
           f.lift = Math.sin(sw * Math.PI);
           f.heel = sw < 0.5 ? -0.45 * (1 - sw * 2) : 0.25 * Math.sin((sw - 0.5) * Math.PI * 2);
@@ -376,7 +391,7 @@ export class Animator {
     // ------------------------------------------------ pelvis
     // Walking height comes from leg reach (compass gait, below); running adds a
     // bounce that peaks in the flight phase.
-    const runBob = -Math.cos(this.phase * Math.PI * 4) * 0.035 * run;
+    const runBob = -Math.cos(this.phase * Math.PI * 4) * 0.035 * run * this.legScale;
     this.bob = THREE.MathUtils.damp(this.bob, speed > 0.15 ? runBob : 0, 12, dt);
     this.landVel += (-this.landDip * 110 - this.landVel * 14) * dt;
     this.landDip += this.landVel * dt;
@@ -384,7 +399,7 @@ export class Animator {
     const footR = this.toChar(this.feet[1].cur, new THREE.Vector3());
     const crouch = s.crouch;
     // Standing height keeps a soft knee; running sinks a little lower.
-    let hipY = 0.955 - crouch * 0.36 - 0.05 * run * Math.min(1, speed / 3) + this.bob + this.landDip * 0.18;
+    let hipY = this.standHips - (crouch * 0.36 + 0.05 * run * Math.min(1, speed / 3)) * this.legScale + this.bob + this.landDip * 0.18;
     // Every planted foot must stay within reach: the hip joint may be at most a
     // (nearly straight) leg length from the ankle, which also lowers the pelvis
     // when the feet are spread in a stride or one foot is downhill.
@@ -399,7 +414,7 @@ export class Animator {
     }
     // Sitting lowers the pelvis onto the seat; kneeling lowers it further.
     hipY = THREE.MathUtils.lerp(hipY, 0.53, this.poseBlend.sit);
-    hipY = THREE.MathUtils.lerp(hipY, 0.62, this.poseBlend.surrender);
+    hipY = THREE.MathUtils.lerp(hipY, 0.62 * this.legScale, this.poseBlend.surrender);
     hipY = THREE.MathUtils.lerp(hipY, 0.2, this.poseBlend.down);
     this.hipsY = THREE.MathUtils.damp(this.hipsY, hipY, 20, dt);
     const sway = Math.sin(this.phase * Math.PI * 2) * 0.025 * (1 - run) * Math.min(1, speed / 1.5);

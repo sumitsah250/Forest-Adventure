@@ -85,6 +85,9 @@ import { CheckRing, Drone, coinModel, itemModel, shardModel } from './actors.ts'
 import { Cinema, type Shot } from './cinema.ts';
 import { Fireflies, Lightning, Rain, Sparks } from './fx.ts';
 import { Barks, TScale, type MeleeTarget } from './tscale.ts';
+import { Brawl } from './brawl.ts';
+import { FightFx } from './fightFx.ts';
+import { FightVoices } from './fightVoices.ts';
 import { CATEGORIES, WEAPONS, WeaponWheel, weaponById, weaponModel, type WeaponId } from './arsenal.ts';
 import { CampusGuns, WHEEL_GUN, sphereTarget } from './guns.ts';
 import { Grenades } from './grenades.ts';
@@ -190,9 +193,11 @@ async function boot(): Promise<void> {
   setMaxAnisotropy(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
   // Low (phones start there): textures at most textureSize, so the tab stays inside a phone's memory.
   setTextureCap(preset.textureSize < 1024 ? preset.textureSize : 0);
-  // High on a desktop GPU: the walls and the ground at 2K, block-compressed (less GPU memory than the 1K JPEGs).
+  // High on a desktop GPU: the surfaces block-compressed (2K walls, floors and ground in less GPU memory than the
+  // 1K JPEGs), their ARM maps too where the GPU reads BC5.
   useHiResSurfaces(settings.quality === 'high' && preset.textureSize >= 1024 && !touchDevice && params.get('hires') !== '0'
-    && renderer.extensions.has('WEBGL_compressed_texture_s3tc') && renderer.extensions.has('WEBGL_compressed_texture_s3tc_srgb'));
+    && renderer.extensions.has('WEBGL_compressed_texture_s3tc') && renderer.extensions.has('WEBGL_compressed_texture_s3tc_srgb'),
+    renderer.extensions.has('EXT_texture_compression_rgtc'));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(settings.fov, 1, 0.08, 1600);
   camera.rotation.order = 'YXZ';
@@ -1263,9 +1268,12 @@ async function boot(): Promise<void> {
   const UP_SCALE = ['My back...', 'Was that necessary?!', "I'm telling the HoD!", 'Ow! My viva is tomorrow!', 'Go practise orthographic!', 'Bistarai, dai!'];
   const UP_KART = ['Who taught you to drive?!', 'This is a footpath!', 'Aama! My leg!', 'Kalki! Slow down!', "I'm reporting this buggy!"];
   const DODGE = ['Oi! Watch it!', 'Woah!', 'Slow down!', 'Ke ho yo?!', 'Are you blind?!'];
+  // Fist fights' sounds and dust (fightFx.ts, recorded / Kenney, CC0); their banks load with the first fight.
+  const fightFx = new FightFx(scene, audio);
   // People going over: a thump and a ring of dust where they land (felt if it is close), a word once up.
   Person.onLand = (p, at, cause, force) => {
-    audio.play('bodyFall', at, cause === 'vehicle' ? 1.1 : 0.9);
+    // A recorded body fall once the fight sounds have loaded; the synthesised one until then.
+    if (!fightFx.fall(at, force)) audio.play('bodyFall', at, cause === 'vehicle' ? 1.1 : 0.9);
     // Shot (or cut): a pool spreads where they came down.
     if (bleeding.delete(p)) blood.pool(at);
     for (let i = 0; i < 18; i += 1) {
@@ -1281,7 +1289,11 @@ async function boot(): Promise<void> {
   };
   const UP_SHOT = ['Are you out of your mind?!', 'Somebody call the police!', "Aama... I can't feel my arm!", 'Stay away from me!', 'Help! Help!'];
   const UP_BLAST = ['My ears...!', 'What was that?!', 'Is everyone okay?!', 'Aama...'];
-  Person.onUp = (p, cause) => barks.say(p.drawnPos, pickLine(cause === 'vehicle' ? UP_KART : cause === 'shot' ? UP_SHOT : cause === 'blast' ? UP_BLAST : UP_SCALE));
+  Person.onUp = (p, cause) => {
+    // A spoken line for a blow or a blast (fightVoices.ts); a vehicle or a shot keeps its own words.
+    if ((cause === 'scale' || cause === 'blast') && brawl.sayFor(p, 'up')) return;
+    barks.say(p.drawnPos, pickLine(cause === 'vehicle' ? UP_KART : cause === 'shot' ? UP_SHOT : cause === 'blast' ? UP_BLAST : UP_SCALE));
+  };
   Person.onDodge = (p) => barks.say(p.drawnPos, pickLine(DODGE));
   // Knocked down, people go limp (character/ragdoll.ts): the ground, and walls, steps and Kalki through Rapier's
   // point projection (the terrain left out: the ground height covers it, exactly and for less).
@@ -1482,6 +1494,8 @@ async function boot(): Promise<void> {
       const heavy = power >= 2;
       const ws = meleeSound();
       p.hit(player.position.x, player.position.z, power, dir.x, dir.z);
+      // They may fight back (fists against a weapon: less likely) or run (brawl.ts).
+      brawl.struck(p, power, at, dir);
       audio.meleeHit('body', power, at, ws);
       // A blade draws blood (a heavy cut leaves them bleeding where they fall).
       if (ws?.edge) {
@@ -1493,10 +1507,12 @@ async function boot(): Promise<void> {
       if (heavy) {
         slowmo(0.32);
         barks.say(p.drawnPos, pickLine(OOF));
-      } else barks.say(p.drawnPos, pickLine(ws ? HURT : BARKS));
+      } else if (!brawl.sayFor(p, 'hurt')) barks.say(p.drawnPos, pickLine(ws ? HURT : BARKS));
     },
     wall: (material, at, normal, power) => {
       audio.meleeHit(material, power, at, meleeSound());
+      // A swing into Kalki dents it and rocks it.
+      if (!kalkiStowed && at.distanceTo(kart.position) < 2.4) damageKalki(0.14 * power, at, sv2.copy(normal).multiplyScalar(-0.5 * power).setY(0.1));
       const metal = material === 'metal';
       for (let i = 0; i < (metal ? 22 : 12); i += 1) sparks.emit(at, sv.set(normal.x * 3 + (Math.random() - 0.5) * 4, 0.8 + Math.random() * 3, normal.z * 3 + (Math.random() - 0.5) * 4), metal ? EMBER : DUST, 0.25 + Math.random() * 0.3, metal ? 9 : 5);
     },
@@ -1515,10 +1531,86 @@ async function boot(): Promise<void> {
       if (s >= 0.5) punch = Math.max(punch, 0.35);
     },
     charged: () => audio.chargeReady(),
+    // The swing shown with a downloaded clip (brawl.ts; the keyframed one until the clips have loaded).
+    swingClip: (id, dur, hitAt, twoHanded) => brawl.swing(id, dur, hitAt, twoHanded),
     drew: () => audio.play('tscaleDraw', player.renderPos),
     sheathed: () => audio.play('tscaleSheath', player.renderPos),
   });
   scene.add(tscale.root);
+
+  // ------------------------------------------------------------------ fist fights (brawl.ts)
+  // Spoken fight and crowd lines (fightVoices.ts: ElevenLabs recordings), each with its words in a bubble.
+  const fightVoices = new FightVoices(audio, (at, line) => barks.say(at, line));
+  // Knocked out (brawl.ts sets how dazed, 0..1): the edges of the screen darken, it blurs and greys, the ears ring.
+  const koVeil = document.createElement('div');
+  koVeil.style.cssText = 'position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .3s;background:radial-gradient(ellipse at center, rgba(0,0,0,0) 30%, rgba(18,4,4,0.9) 100%)';
+  uiRoot.appendChild(koVeil);
+  let koRing: { osc: OscillatorNode; gain: GainNode } | null = null;
+  const knockout = (level: number) => {
+    koVeil.style.opacity = level.toFixed(2);
+    renderer.domElement.style.filter = level > 0.02 ? `blur(${(level * 2.2).toFixed(2)}px) brightness(${(1 - level * 0.45).toFixed(2)}) saturate(${(1 - level * 0.6).toFixed(2)})` : '';
+    const ctx = audio.ctx;
+    if (level > 0.05 && !koRing && ctx.state === 'running') {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 3700;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      osc.connect(gain).connect(ctx.destination);
+      osc.start();
+      koRing = { osc, gain };
+    }
+    if (koRing) {
+      koRing.gain.gain.setTargetAtTime(level * 0.03, ctx.currentTime, 0.2);
+      if (level <= 0.01) {
+        const r = koRing;
+        koRing = null;
+        r.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
+        window.setTimeout(() => r.osc.stop(), 2000);
+      }
+    }
+  };
+  const SPIT = new THREE.Color('#e9e5de');
+  // Empty-handed: punches, kicks, a guard and dodges, all downloaded clips; people take the blows (reactions,
+  // staggers, knockdowns into a ragdoll, get-ups), fight back, run, fight each other, and gather to watch.
+  const brawl = new Brawl({
+    player,
+    people: () => people,
+    fx: fightFx,
+    impact: (stop, shake) => {
+      timeFx.hitStop(stop);
+      shakeAmp = Math.max(shakeT > 0 ? shakeAmp : 0, shake * 0.55);
+      shakeLen = shakeT = 0.2;
+      if (shake >= 0.35) punch = Math.max(punch, shake * 0.6);
+    },
+    slowmo,
+    bark: (at, line) => barks.say(at, line),
+    hint: (text) => ui.toast(text),
+    hud: uiRoot,
+    voices: fightVoices,
+    knockout,
+    // Blood off a hard blow (the guns' blood spray, CC0 sprites), and spit and sweat thrown off a face.
+    blood: (at, dir, amount) => guns.effects.blood(at, dir, amount),
+    spray: (at, dir) => {
+      for (let i = 0; i < 7; i += 1) sparks.emit(at, sv.set(dir.x * 2.2 + (Math.random() - 0.5) * 1.6, 0.5 + Math.random() * 1.3, dir.z * 2.2 + (Math.random() - 0.5) * 1.6), SPIT, 0.22 + Math.random() * 0.2, 2);
+    },
+    // A punch or a kick into Kalki: a clang off the frame, a puff of dust off the panel, the buggy rocked, a dent.
+    solid: (at, dir, power) => {
+      if (kalkiStowed || !kart.vehicle.root.visible) return false;
+      const b = kart.vehicle.phys.basis();
+      const rx = at.x - kart.position.x;
+      const rz = at.z - kart.position.z;
+      const along = rx * b.fx + rz * b.fz;
+      const side = rx * b.fz - rz * b.fx;
+      const up = at.y - kart.position.y;
+      if (Math.abs(along) > 1.55 || Math.abs(side) > 1.15 || up < -0.6 || up > 1.6) return false;
+      audio.meleeHit('metal', power, at);
+      fightFx.impact(at, dir, power * 0.6, 'block', false);
+      for (let i = 0; i < 6 + power * 4; i += 1) sparks.emit(at, sv.set(-dir.x * 2 + (Math.random() - 0.5) * 3, 0.5 + Math.random() * 2, -dir.z * 2 + (Math.random() - 0.5) * 3), i % 2 ? DUST : EMBER, 0.2 + Math.random() * 0.25, 4);
+      damageKalki(0.06 * power, at, sv2.copy(dir).multiplyScalar(0.35 * power).setY(0.12));
+      return true;
+    },
+  });
 
   // ------------------------------------------------------------------ the weapon wheel (arsenal.ts)
   // Hold Tab (LB on a pad) on foot: the world slows, the mouse picks a slice, letting go takes it in hand.
@@ -1574,7 +1666,10 @@ async function boot(): Promise<void> {
         blastDir.set(pd.x - at.x, 0, pd.z - at.z).normalize();
         p.knockDown(blastDir.x, blastDir.z, 3 + 11 * (1 - d / 8), 'blast', at.x, at.z);
         if (Math.random() < 0.5) barks.say(p.drawnPos, pickLine(SHOT_OOF));
-      } else if (d < 50) p.scare(at.x, at.z);
+      } else if (d < 50) {
+        p.scare(at.x, at.z);
+        if (Math.random() < 0.2) brawl.sayFor(p, 'flee');
+      }
     }
     for (const d of missions.meleeDrones(gunDrones)) {
       if (d.obj.position.distanceTo(at) < 9) missions.strikeDrone(d, blastDir.subVectors(d.obj.position, at).setY(0.4).normalize(), 2);
@@ -1585,12 +1680,19 @@ async function boot(): Promise<void> {
       blastDir.subVectors(kart.position, at).setY(0.6).normalize();
       const j = kb.mass() * 9 * (1 - kd / 9);
       kb.applyImpulseAtPoint({ x: blastDir.x * j, y: blastDir.y * j, z: blastDir.z * j }, { x: kart.position.x, y: kart.position.y - 0.2, z: kart.position.z }, true);
+      // Blackened and battered: a close one sets the engine on fire.
+      damageKalki(3.2 * (1 - kd / 9), kart.position);
+      scorchKalki(0.7 * (1 - kd / 9));
     }
     const pd = player.position.distanceTo(at);
     if (mode === 'foot' && pd < 7) {
       player.flinch = 1;
       blastDir.subVectors(player.position, at).setY(0).normalize();
-      player.push(blastDir.x * 7 * (1 - pd / 7), blastDir.z * 7 * (1 - pd / 7));
+      if (pd < 6) {
+        // Close enough to be thrown: knocked out a while (longer the closer), hurt after (brawl.ts).
+        const sev = 1 - pd / 6;
+        brawl.knockOutPlayer('blast', blastDir.clone(), 3 + 9 * sev, 2.5 + 5 * sev);
+      } else player.push(blastDir.x * 7 * (1 - pd / 7), blastDir.z * 7 * (1 - pd / 7));
     }
     // Felt as much as heard: the shake by distance, a beat of slow motion close by.
     const near = Math.max(0, 1 - camera.position.distanceTo(at) / 45);
@@ -1656,6 +1758,8 @@ async function boot(): Promise<void> {
   const holeQ = new THREE.Quaternion();
   guns.weapons.onWorldHit = (hit) => {
     if (hit.collider?.parent() !== kart.vehicle.phys.body) return;
+    // Each round into the bodywork adds up: smoke, then the engine catches.
+    damageKalki(0.09, hit.point);
     let h = holes[nextHole];
     if (!h) {
       h = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.06), holeMat);
@@ -2521,6 +2625,47 @@ async function boot(): Promise<void> {
   let crashCool = 0;
   let kartDamage = 0;
   let smokeT = 0;
+  /**
+   * Kalki's paint blackened by a blast (0..0.7), fading over a few minutes: its body materials (its own copies, made
+   * the first time) darkened by it. Lights and glowing parts are left alone.
+   */
+  let kalkiScorch = 0;
+  let scorchShown = 0;
+  const kalkiPaint: { m: THREE.MeshStandardMaterial; base: THREE.Color }[] = [];
+  const scorchKalki = (s: number) => {
+    kalkiScorch = Math.min(0.7, kalkiScorch + s);
+    if (kalkiPaint.length) return;
+    kart.vehicle.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const own = (m: THREE.Material) => {
+        const std = m as THREE.MeshStandardMaterial;
+        if (!std.isMeshStandardMaterial || std.emissiveIntensity * std.emissive.getHSL({ h: 0, s: 0, l: 0 }).l > 0.05 || std.transparent) return m;
+        const c = std.clone();
+        kalkiPaint.push({ m: c, base: c.color.clone() });
+        return c;
+      };
+      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(own) : own(mesh.material);
+    });
+  };
+  /**
+   * An attack on Kalki (a round, a blow, a kick, a blast): damage that builds into smoke and then an engine fire
+   * (kartAfterCrash), a shove at the point struck (m/s of the buggy's mass), a shake when the player is aboard.
+   */
+  const damageKalki = (amount: number, at: THREE.Vector3, push?: THREE.Vector3) => {
+    if (kalkiStowed) return;
+    void explosions.load();
+    kartDamage = Math.min(4, kartDamage + amount);
+    if (push) {
+      const kb = kart.vehicle.phys.body;
+      const j = kb.mass();
+      kb.applyImpulseAtPoint({ x: push.x * j, y: push.y * j, z: push.z * j }, { x: at.x, y: at.y, z: at.z }, true);
+    }
+    if (mode === 'kart' && amount > 0.05) {
+      shakeAmp = Math.max(shakeT > 0 ? shakeAmp : 0, Math.min(0.6, amount * 1.5));
+      shakeLen = shakeT = 0.2;
+    }
+  };
   const kartCrash = (k: number) => {
     if (crashCool > 0 || mode !== 'kart') return;
     const v = kart.vehicle.phys.body.linvel();
@@ -2570,6 +2715,14 @@ async function boot(): Promise<void> {
     engineFireT -= dt;
     if (engineFire?.visible && engineFireT > 0) engineFire.position.copy(kart.position).addScaledVector(sv2.set(eb.fx, 0, eb.fz), -0.9).setY(kart.position.y + 0.9);
     else if (engineFireT <= 0) engineFire = null;
+    // A blast's scorch fades over a few minutes.
+    if (kalkiScorch > 0 || scorchShown > 0) {
+      kalkiScorch = Math.max(0, kalkiScorch - dt * 0.003);
+      if (Math.abs(kalkiScorch - scorchShown) > 0.004) {
+        scorchShown = kalkiScorch;
+        for (const p of kalkiPaint) p.m.color.copy(p.base).multiplyScalar(1 - kalkiScorch);
+      }
+    }
     // The damage wears off in half a minute or so: the smoke thins (smaller, paler, further apart) and stops.
     kartDamage = Math.max(0, kartDamage - dt * 0.1);
     if (kartDamage < 1.2) return;
@@ -3200,6 +3353,10 @@ async function boot(): Promise<void> {
       renderer.compile(scene, camera);
     }
     for (const o of hidden) o.visible = false;
+    // One real frame with the warm-up group in it: compile() leaves out the shadow pass (an alpha-tested or instanced
+    // prop's shadow shader compiled when it first cast a shadow in play) and uploads no textures (a prop's first
+    // upload froze the frame it appeared in, up to 9.6 Mpx for Kalki's 37 parts).
+    renderer.render(scene, camera);
     scene.remove(warm);
   }
   // ------------------------------------------------------------------ name entry and the fest demo
@@ -3295,11 +3452,13 @@ async function boot(): Promise<void> {
         stats: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, mission: missions.def ? `${missions.index + 1}/${MISSION_COUNT} step ${missions.step + 1}` : 'free roam' }),
       })
     : null;
-  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, storyLock: STORY_LOCK, missionCount: MISSIONS.length, tscale, wheel, guns, grenades, cover, explosions, explode, get kartDamage() { return kartDamage; }, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, scenes, rover, dressing, get campaign() { return profile.campaign; }, syncCampaign: () => syncCampaign(profile), startMission: (i: number, s = 0, r = false) => startMission(i, s, r), continueStory: () => continueStory(), festLife, festBoard, festCrowd, voices, clips, get power() { return powerTo; }, sideOk: () => sideOk(), startSide: (i: number) => startSide(i), leaveSide: () => leaveSide(), openFestMenu: () => openFestMenu(play), tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, storyMusic, raceMusic, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, get landscape() { return landscape; }, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
+  (window as unknown as { __campus: unknown }).__campus = { storyVersion: STORY_VERSION, storyLock: STORY_LOCK, missionCount: MISSIONS.length, tscale, brawl, wheel, guns, grenades, cover, explosions, explode, get kartDamage() { return kartDamage; }, equip: (id: WeaponId) => equip(id, true), get weaponId() { return weaponId; }, get timeScale() { return testTimeScale; }, set timeScale(v: number) { testTimeScale = v; }, clues: clueBook, board: () => openBoardView(), cutscenes, scenes, rover, dressing, get campaign() { return profile.campaign; }, syncCampaign: () => syncCampaign(profile), startMission: (i: number, s = 0, r = false) => startMission(i, s, r), continueStory: () => continueStory(), festLife, festBoard, festCrowd, voices, clips, get power() { return powerTo; }, sideOk: () => sideOk(), startSide: (i: number) => startSide(i), leaveSide: () => leaveSide(), openFestMenu: () => openFestMenu(play), tarp, bike, people, cinema, missions, extras, fireflies, sound, audio, storyMusic, raceMusic, profile, player, kart, race, startRace, registerRace, physics, input, ui, world, ground, scene, camera, renderer, atmosphere, get landscape() { return landscape; }, enterKart, exitKart, garageStage, menuAudio, get mode() { return mode; }, get state() { return state; } };
 
   let last = performance.now();
   let acc = 0;
   let time = 0;
+  /** The fight clips and sounds have been asked for (brawl.preload, once play is under way). */
+  let brawlPreloaded = false;
   let titleT = 0;
   /**
    * The main menu's camera: slow shots of about 26 s with a dip to black between them. Over the campus to
@@ -3546,13 +3705,15 @@ async function boot(): Promise<void> {
     }
 
     // The T-scale reads the attack button and sets the body's heading, pace and arms for this frame.
-    tscale.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');
+    tscale.update(dt, input, playing && !lookAt && !wheel.open && !brawl.playerDown, mode === 'foot');
     // A gun in hand reads aim, fire and reload (H puts it away and brings it back).
-    guns.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');
+    guns.update(dt, input, playing && !lookAt && !wheel.open && !brawl.playerDown, mode === 'foot');
     if (playing && mode === 'foot' && !wheel.open && input.pressed('holster')) guns.toggleHolster();
     guns.syncTargets(people, missions.meleeDrones(gunDrones), onPersonShot, onDroneShot);
-    grenades.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot');
+    grenades.update(dt, input, playing && !lookAt && !wheel.open && !brawl.playerDown, mode === 'foot');
     cover.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot', tscale.busy);
+    // Fists (empty hands): read after everything that lets go of the body when nothing is in hand.
+    brawl.update(dt, input, playing && !lookAt && !wheel.open, mode === 'foot', weaponId === 'unarmed');
     tscale.hidden = mode !== 'foot';
     let exitPressed = false;
     let look = { x: 0, y: 0 };
@@ -3566,7 +3727,8 @@ async function boot(): Promise<void> {
       }
       if (mode === 'foot') {
         player.look(look.x, look.y);
-        if (input.pressed('jump')) player.requestJump();
+        // (With the fists' guard up, jump is the dodge.)
+        if (input.pressed('jump') && !brawl.takesJump) player.requestJump();
         if (input.pressed('KeyK')) summonKart();
       } else if (mode === 'race') {
         race.handleInput(input, dt);
@@ -3829,6 +3991,13 @@ async function boot(): Promise<void> {
       for (const s of [-1, 0, 1]) obs.push({ x: kart.position.x + kb.fx * s, z: kart.position.z + kb.fz * s, r: 0.95 });
     }
     for (const p of people) p.update(state === 'title' ? dt : adt, camera.position, state === 'play' ? focus() : null);
+    // People's blows land on their clips' impact frames; the crowd gathers round a fight.
+    brawl.afterPeople(adt);
+    // The fight clips and sounds load in a quiet moment once play is under way (or at the first punch).
+    if (state === 'play' && time > 25 && !brawlPreloaded) {
+      brawlPreloaded = true;
+      (window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 1)))(() => brawl.preload());
+    }
 
     // Missions take E first; otherwise E gets in / out of Kalki.
     const f = focus();

@@ -65,7 +65,7 @@ export interface GateSpot {
   heading: number;
   /** Half the distance between the pillars. */
   span: number;
-  /** Swings the two gate leaves: 1 wide open (into campus), 0 shut. A barrier blocks the road while shut. */
+  /** Swings the gate's leaves (the foot gate's with the two main ones): 1 wide open (into campus), 0 shut. Each is solid as it stands. */
   setOpen(open: number): void;
 }
 

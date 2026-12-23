@@ -10,7 +10,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "worn_cracked_plaster": {
@@ -22,7 +23,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "yellow_plaster": {
@@ -34,7 +36,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "peeling_painted_wall": {
@@ -46,7 +49,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "white_plaster_rough_01": {
@@ -58,7 +62,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "painted_worn_brick": {
@@ -70,7 +75,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "brick_wall_02": {
@@ -82,7 +88,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "clean_asphalt": {
@@ -98,25 +105,31 @@
       ]
     },
     "concrete_pavers": {
-      "kind": "pack",
+      "kind": "maps+pack",
       "rgb": [
         0.1406,
         0.1158,
         0.0893
       ],
       "files": [
+        "diff.bc1",
+        "nor_gl.bc1",
+        "arm.bc5",
         "packc.bc3",
         "packn.bc3"
       ]
     },
     "painted_concrete": {
-      "kind": "pack",
+      "kind": "maps+pack",
       "rgb": [
         0.0835,
         0.1576,
         0.0899
       ],
       "files": [
+        "diff.bc1",
+        "nor_gl.bc1",
+        "arm.bc5",
         "packc.bc3",
         "packn.bc3"
       ]
@@ -178,7 +191,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "red_brick": {
@@ -190,7 +204,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "rock_wall_14": {
@@ -202,7 +217,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "brick_wall_003": {
@@ -214,7 +230,8 @@
       ],
       "files": [
         "diff.bc1",
-        "nor_gl.bc1"
+        "nor_gl.bc1",
+        "arm.bc5"
       ]
     },
     "roof_slates_02": {
@@ -226,7 +243,100 @@
       ],
       "files": [
         "diff.bc1",
+        "nor_gl.bc1",
+        "arm.bc5"
+      ]
+    },
+    "terrazzo_tiles": {
+      "kind": "maps",
+      "rgb": [
+        0.2578,
+        0.1616,
+        0.1037
+      ],
+      "files": [
+        "diff.bc1",
+        "nor_gl.bc1",
+        "arm.bc5"
+      ]
+    },
+    "granite_tile": {
+      "kind": "maps",
+      "rgb": [
+        0.0769,
+        0.0776,
+        0.0782
+      ],
+      "files": [
+        "diff.bc1",
+        "nor_gl.bc1",
+        "arm.bc5"
+      ]
+    },
+    "grey_roof_tiles_02": {
+      "kind": "maps",
+      "rgb": [
+        0.1942,
+        0.2009,
+        0.1992
+      ],
+      "files": [
+        "diff.bc1",
+        "nor_gl.bc1",
+        "arm.bc5"
+      ]
+    },
+    "corrugated_iron": {
+      "kind": "maps",
+      "rgb": [
+        0.4035,
+        0.451,
+        0.4278
+      ],
+      "files": [
+        "diff.bc1",
         "nor_gl.bc1"
+      ]
+    },
+    "rusty_corrugated_iron": {
+      "kind": "maps",
+      "rgb": [
+        0.1004,
+        0.0248,
+        0.0102
+      ],
+      "files": [
+        "diff.bc1",
+        "nor_gl.bc1",
+        "arm.bc5"
+      ]
+    },
+    "concrete_floor_worn_001": {
+      "kind": "maps",
+      "rgb": [
+        0.0931,
+        0.0948,
+        0.0891
+      ],
+      "files": [
+        "diff.bc1",
+        "nor_gl.bc1",
+        "arm.bc5"
+      ]
+    },
+    "stone_tiles_02": {
+      "kind": "maps+pack",
+      "rgb": [
+        0.2,
+        0.198,
+        0.1728
+      ],
+      "files": [
+        "diff.bc1",
+        "nor_gl.bc1",
+        "arm.bc5",
+        "packc.bc3",
+        "packn.bc3"
       ]
     }
   }

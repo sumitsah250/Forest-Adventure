@@ -1,7 +1,7 @@
 // Paints the campus plan onto canvases: the ground colour texture, a surface-class grid
 // (footsteps, tree placement) and the clean top-down map used by the minimap.
 
-import { DATA, WORLD_HALF, badmintonCourts, orientedRect, segDist, type AreaData, type LineData, type Pt } from './geo.ts';
+import { DATA, WORLD_HALF, badmintonCourts, orientedRect, pointInPoly, segDist, type AreaData, type LineData, type Pt } from './geo.ts';
 import { CLS } from './ground.ts';
 import { SURF, type ScanGround } from './scanGround.ts';
 
@@ -15,7 +15,8 @@ const GROUND: Record<string, string> = {
   // The WRC ground is hard-packed earth, not turf.
   soccer: '#9a8662', table_tennis: '#9b9a93', badminton: '#4d6b5c', pitch: '#7a8a55',
   // Roads: overridden by the asphalt texture's own average colour on the ground (paintPlan's roadTone, world.ts).
-  road: '#706f6a', roadEdge: '#76746c', residentialRoad: '#76746e', service: '#73726c', footway: '#b9b2a3', footEdge: '#58544c', path: '#8b7150', steps: '#9d978c', trail: '#8a7255',
+  // (Footways: the grey stone flags' average, stone_tiles_02, seen past the texture's fade.)
+  road: '#706f6a', roadEdge: '#76746c', residentialRoad: '#76746e', service: '#73726c', footway: '#66645c', footEdge: '#4a4842', path: '#8b7150', steps: '#9d978c', trail: '#8a7255',
   track: '#86735a', drain: '#4c524c', apron: '#a39e92', footprint: '#77746d',
 };
 
@@ -57,6 +58,9 @@ const AREA_ORDER: AreaData['kind'][] = ['residential', 'grass', 'scrub', 'orchar
 function walkWidth(l: LineData): number {
   return Math.max(1.8, l.w);
 }
+
+/** Width of an earth path between the buildings (m): the trodden strip the tour video shows. */
+const TRAIL_W = 1.0;
 
 /** Nearest point on a mapped line of `kinds` to (x, z), at least `min` metres away. */
 function nearestOn(x: number, z: number, kinds: RegExp, min = 0): { d: number; px: number; pz: number } | null {
@@ -164,9 +168,10 @@ function lineStyle(l: LineData): { key: string; edge?: string; w: number } | nul
       return { key: 'residentialRoad', edge: 'roadEdge', w: l.w };
     case 'service': return { key: l.surface === 'unpaved' || l.surface === 'gravel' ? 'track' : 'service', w: l.w };
     // Pavements along the roads are paved; every other walking path is trodden earth (the approaches the game
-    // adds to the temple are paving stones).
+    // adds to the temple are paving stones). The earth paths are narrow, as the tour video shows them: a strip
+    // of packed soil a metre wide worn through the grass.
     case 'footway': case 'pedestrian': case 'cycleway': case 'path':
-      return isPavement(l) || (l.surface === 'paving_stones' && !DATA.lines.includes(l)) ? { key: 'footway', edge: 'footEdge', w: walkWidth(l) } : { key: 'path', w: walkWidth(l) };
+      return isPavement(l) || (l.surface === 'paving_stones' && !DATA.lines.includes(l)) ? { key: 'footway', edge: 'footEdge', w: walkWidth(l) } : { key: 'path', w: TRAIL_W };
     case 'steps': return { key: 'steps', w: l.w };
     case 'track': return { key: 'track', w: l.w };
     case 'drain': return { key: 'drain', w: l.w };
@@ -178,6 +183,110 @@ function lineStyle(l: LineData): { key: string; edge?: string; w: number } | nul
 export function isAsphalt(l: LineData): boolean {
   const k = lineStyle(l)?.key;
   return !l.area && (k === 'road' || k === 'residentialRoad' || k === 'service');
+}
+
+/**
+ * The campus's relaid asphalt, as the tour video shows it: dark and smooth, solid yellow lines along both edges and
+ * no centre line. The road in from the main gate, the loop round the IOE fountain and its link west, and the east
+ * ring road from the fountain round past the Girls Hostel to its car park (the junction at x 217, z 57). Each is
+ * known by two of its vertices (`zMax`: only the stretch north of that). Every other road inside the campus wall is
+ * the old asphalt: greyer, worn and patched, with no markings at all.
+ */
+const NEW_ROADS: { a: Pt; b: Pt; zMax?: number }[] = [
+  { a: [172.6, -257.3], b: [94.8, -189.4] },
+  { a: [81, -177.5], b: [96.3, -179.5] },
+  { a: [81, -177.5], b: [64.7, -161.3] },
+  { a: [228.4, -91.9], b: [94.8, -172.6] },
+  { a: [253.4, -114.2], b: [217.3, 56.9], zMax: 57.5 },
+];
+const newRoadCache = new WeakMap<LineData, { zMax: number } | null>();
+
+function newRoad(l: LineData): { zMax: number } | null {
+  let v = newRoadCache.get(l);
+  if (v !== undefined) return v;
+  const has = (p: Pt) => l.pts.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 1.5);
+  const r = isAsphalt(l) ? NEW_ROADS.find((n) => has(n.a) && has(n.b)) : undefined;
+  v = r ? { zMax: r.zMax ?? Infinity } : null;
+  newRoadCache.set(l, v);
+  return v;
+}
+
+/** Relaid campus asphalt at (x, z) of road `l` (a point on or beside it): yellow edge lines, dark and smooth. */
+export function newAsphaltAt(l: LineData, x: number, z: number): boolean {
+  void x;
+  const n = newRoad(l);
+  return !!n && z < n.zMax;
+}
+
+/** Old campus asphalt at (x, z) of road `l`: inside the campus wall and not relaid (no markings, worn grey). */
+export function oldAsphaltAt(l: LineData, x: number, z: number): boolean {
+  return isAsphalt(l) && !newAsphaltAt(l, x, z) && pointInPoly(x, z, DATA.boundary);
+}
+
+/** The stretches of an asphalt road that are old campus asphalt (split where it changes), as polylines. */
+export function oldAsphaltRuns(l: LineData): Pt[][] {
+  if (!isAsphalt(l) || l.area) return [];
+  const out: Pt[][] = [];
+  let run: Pt[] = [];
+  for (let i = 0; i + 1 < l.pts.length; i += 1) {
+    const a = l.pts[i], b = l.pts[i + 1];
+    const old = oldAsphaltAt(l, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    if (old) {
+      if (!run.length) run.push(a);
+      run.push(b);
+    } else if (run.length) {
+      out.push(run);
+      run = [];
+    }
+  }
+  if (run.length) out.push(run);
+  return out;
+}
+
+let islandCache: Pt[] | null | undefined;
+/**
+ * The IOE fountain's island: the mapped railing round the fountain (a closed fence line round its point). Its lawn
+ * reaches 35 cm past the railing to its red kerb (streetFurniture.ts); the fountain loop's asphalt stops there.
+ */
+export function fountainIsland(): Pt[] | null {
+  if (islandCache !== undefined) return islandCache;
+  const f = DATA.points.find((p) => p.kind === 'fountain' && /ioe/i.test(p.name ?? ''));
+  const ring = f ? DATA.lines.find((l) => l.kind === 'fence' && l.pts.length > 3 && pointInPoly(f.x, f.z, l.pts)) : undefined;
+  islandCache = ring ? ring.pts : null;
+  return islandCache;
+}
+
+/** Within `d` metres of the fountain's island (or on it). */
+export function nearFountainIsland(x: number, z: number, d: number): boolean {
+  const r = fountainIsland();
+  if (!r) return false;
+  return pointInPoly(x, z, r) || r.some((p, i) => i > 0 && segDist(x, z, r[i - 1], p).d < d);
+}
+
+/** Paints the fountain's island (grown by its lawn's margin) in `style` over whatever the roads left there. */
+function paintIsland(ctx: CanvasRenderingContext2D, k: number, P: (v: number) => number, colour: string): void {
+  const r = fountainIsland();
+  if (!r) return;
+  ctx.beginPath();
+  r.forEach((p, i) => (i ? ctx.lineTo(P(p[0]), P(p[1])) : ctx.moveTo(P(p[0]), P(p[1]))));
+  ctx.closePath();
+  ctx.fillStyle = colour;
+  ctx.fill();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 0.7 * k;
+  ctx.strokeStyle = colour;
+  ctx.stroke();
+}
+
+/** The old asphalt's colour against the relaid road's (linear multiplier): greyer and a little warmer, as filmed. */
+export const OLD_ASPHALT_TINT: [number, number, number] = [2.3, 2.15, 1.85];
+
+/** `hex` (sRGB #rrggbb) with OLD_ASPHALT_TINT applied in linear light. */
+function oldTone(hex: string): string {
+  const lin = (v: number) => Math.pow(v / 255, 2.2);
+  const s = (v: number) => Math.round(255 * Math.pow(Math.min(1, v), 1 / 2.2));
+  const c = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16)));
+  return `#${c.map((v, i) => s(v * OLD_ASPHALT_TINT[i]).toString(16).padStart(2, '0')).join('')}`;
 }
 
 /** Plan colours for the surveyed surface classes (scanGround.ts codes). */
@@ -265,14 +374,14 @@ export function paintPlan(size: number, style: Style, scan?: ScanGround, roadTon
     const trails = all.filter((l) => lineStyle(l)?.key === 'path');
     for (const l of trails) {
       trace(l.pts, false);
-      ctx.strokeStyle = 'rgba(92,74,52,0.5)';
-      ctx.lineWidth = (walkWidth(l) + 0.9) * k;
+      ctx.strokeStyle = 'rgba(92,74,52,0.45)';
+      ctx.lineWidth = (TRAIL_W + 0.6) * k;
       ctx.stroke();
     }
     for (const l of trails) {
       trace(l.pts, false);
       ctx.strokeStyle = GROUND.trail;
-      ctx.lineWidth = walkWidth(l) * k;
+      ctx.lineWidth = TRAIL_W * k;
       ctx.stroke();
     }
     for (const l of walks) {
@@ -322,8 +431,18 @@ export function paintPlan(size: number, style: Style, scan?: ScanGround, roadTon
       ctx.fillStyle = tone(s.key);
       ctx.fill();
     }
+    // The old campus asphalt, greyer (beyond the asphalt texture's fade; world.ts tints the texture to match).
+    if (roadTone && style === 'ground') {
+      for (const run of oldAsphaltRuns(l)) {
+        trace(run, false);
+        ctx.strokeStyle = oldTone(roadTone);
+        ctx.stroke();
+      }
+    }
   }
   // (Lane markings are decals on the road, roadSurface.ts: painted here they were a blur at the canvas's 20 cm a pixel.)
+  // The IOE fountain's island is lawn to its kerb (the fountain loop's painted width ran over it).
+  paintIsland(ctx, k, P, fill(style, style === 'class' ? 'grass' : 'park'));
 
   // Paved aprons around campus buildings (the photo has the real ones), then the footprints.
   for (const b of DATA.buildings) {
@@ -466,7 +585,8 @@ export function paintSurfaces(size: number): HTMLCanvasElement {
       ctx.fill();
     }
   }
-  // Nothing under the buildings.
+  // Nothing on the fountain's island (lawn), nor under the buildings.
+  paintIsland(ctx, k, P, '#000');
   ctx.fillStyle = '#000';
   for (const b of DATA.buildings) {
     trace(b.pts, true);
@@ -540,6 +660,9 @@ export function paintGrass(size: number, scan?: ScanGround): HTMLCanvasElement {
     ctx.stroke();
     if (l.area) ctx.fill();
   }
+  // The fountain's island is lawn.
+  paintIsland(ctx, k, P, '#fff');
+  ctx.fillStyle = '#000';
   for (const b of DATA.buildings) {
     trace(b.pts, true);
     ctx.fill();
@@ -644,6 +767,16 @@ export function paintEarth(size: number, scan?: ScanGround): { rgb: HTMLCanvasEl
     for (const b of DATA.buildings) {
       trace(g, b.pts, true);
       g.fill();
+    }
+  }
+  // The old campus asphalt, in green as well (world.ts tells it from gravel by the asphalt under it: gravel never
+  // shows on a road, and the old asphalt only on one).
+  ctx.strokeStyle = '#00ff00';
+  for (const { l, s } of lines) {
+    for (const run of oldAsphaltRuns(l)) {
+      trace(ctx, run, false);
+      ctx.lineWidth = s.w * k;
+      ctx.stroke();
     }
   }
   return { rgb: c, wear };

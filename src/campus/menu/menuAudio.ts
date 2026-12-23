@@ -395,7 +395,12 @@ export class MenuAudio {
   private schedule(): void {
     const c = this.ctx!;
     const now = c.currentTime;
-    const ahead = now + 0.6;
+    // Written 3 s ahead: the title screen loads the game behind it, and a loading step can hold the page (and this
+    // timer) for well over a second. The beds change by their gains, so writing far ahead costs nothing in response.
+    const ahead = now + 3;
+    // A hold longer than that: what fell due starts now, swelling in, rather than late with its envelope cut short.
+    if (this.nextChord < now) this.nextChord = now + 0.05;
+    if (this.nextPulse < now) this.nextPulse = now + 0.05;
     const m = MIX[this.bed];
     while (this.nextChord < ahead) {
       this.chord(this.nextChord, CHORDS[this.chordIdx % CHORDS.length]);

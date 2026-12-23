@@ -18,17 +18,21 @@
 //   node scripts/build-textures.mjs                      every set
 //   node scripts/build-textures.mjs granite_tile         just these
 //   node scripts/build-textures.mjs granite_tile --size=1024   these at another size (overrides SIZE)
-//   node scripts/build-textures.mjs --hires-only           only the High preset's compressed 2K maps (below)
+//   node scripts/build-textures.mjs --hires-only           only the High preset's compressed maps (below)
 //   node scripts/build-textures.mjs --no-hires             only the JPEGs
 //
-// The High preset's 2K walls and ground (HIRES below) are also written block-compressed (scripts/bc-encode.mjs),
-// so the GPU keeps them at a quarter or less of what the same JPEGs would take once decoded: 2048 px from the 2K
-// originals, full mip chains, rows bottom-up as an image texture is uploaded.
-//   walls ('maps'):  <slug>_diff.bc1 (sRGB colour) and <slug>_nor_gl.bc1 (normal); the ARM stays the JPEG.
-//   ground ('pack'): <slug>_packc.bc3 (colour, roughness in alpha) and <slug>_packn.bc3 (normal, ambient occlusion
-//                    in alpha): the layout of worldTex.ts's packed arrays, which take them as they are.
-// public/assets/textures/hires.json lists them with each set's mean colour (worldTex.ts surfaceOf can't read a
-// compressed texture back). Medium, Low, phones and any GPU without S3TC keep reading the JPEGs.
+// The High preset reads every set block-compressed as well (HIRES below; scripts/bc-encode.mjs), so the GPU keeps
+// each map at an eighth (BC1) or a quarter (BC3, BC5) of what the same JPEG takes once decoded: full mip chains,
+// rows bottom-up as an image texture is uploaded.
+//   maps: <slug>_diff.bc1 (sRGB colour) and <slug>_nor_gl.bc1 (normal) at the size HIRES gives (2048 for walls and
+//         floors; roofs, iron sheet and kerbs at their own 1024), and <slug>_arm.bc5 (ambient occlusion in R,
+//         roughness in G) at the ARM JPEG's size. A set with a metalness map keeps its JPEG ARM: BC5 has no third
+//         channel.
+//   pack: <slug>_packc.bc3 (colour, roughness in alpha) and <slug>_packn.bc3 (normal, ambient occlusion in alpha)
+//         at 2048: the layout of worldTex.ts's packed arrays, which take them as they are.
+// public/assets/textures/hires.json lists each set's files and mean colour (worldTex.ts surfaceOf can't read a
+// compressed texture back). Medium, Low, phones and any GPU without S3TC keep reading the JPEGs; a GPU without
+// RGTC reads the JPEG ARM maps.
 
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 
@@ -37,7 +41,7 @@ const FOREST_SHARED = new Set(['concrete_floor_worn_001', 'rusty_corrugated_iron
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { BC1, BC3, container, encodeBC1, encodeBC3, fromSrgb8, mipChain, toSrgb } from './bc-encode.mjs';
+import { BC1, BC3, BC5, container, encodeBC1, encodeBC3, encodeBC5, fromSrgb8, mipChain, toSrgb } from './bc-encode.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -74,35 +78,50 @@ export const SIZE = {
   concrete_floor_worn_001: 1024,
   clean_asphalt: 1024,
   concrete_pavers: 1024,
+  // The campus's grey stone flags: footpaths, kerb tops, paved courts (the tour video).
+  stone_tiles_02: 1024,
   grass_ground: 1024,
   park_dirt: 1024,
   stony_dirt_path: 1024,
   dry_decay_leaves: 1024,
 };
 
-/** Sets the High preset reads at 2K, block-compressed (keep in step with textureLibrary.ts, which reads hires.json). */
+/**
+ * Sets the High preset reads block-compressed (keep in step with textureLibrary.ts, which reads hires.json): `maps`
+ * gives the size (px) of their colour and normal maps, `pack` writes the ground's 2K slices for world.ts's arrays.
+ */
 export const HIRES = {
-  // Walls, read as maps by their materials.
-  plastered_wall_03: 'maps',
-  worn_cracked_plaster: 'maps',
-  yellow_plaster: 'maps',
-  peeling_painted_wall: 'maps',
-  white_plaster_rough_01: 'maps',
-  painted_worn_brick: 'maps',
-  brick_wall_02: 'maps',
-  rough_block_wall: 'maps',
-  red_brick: 'maps',
-  rock_wall_14: 'maps',
-  brick_wall_003: 'maps',
-  roof_slates_02: 'maps',
-  // The ground's layers (roads, paths, courts, lawns, earth, gravel, leaves): world.ts packs them into arrays.
-  clean_asphalt: 'pack',
-  concrete_pavers: 'pack',
-  painted_concrete: 'pack',
-  grass_ground: 'pack',
-  park_dirt: 'pack',
-  stony_dirt_path: 'pack',
-  dry_decay_leaves: 'pack',
+  // Walls, at 2K.
+  plastered_wall_03: { maps: 2048 },
+  worn_cracked_plaster: { maps: 2048 },
+  yellow_plaster: { maps: 2048 },
+  peeling_painted_wall: { maps: 2048 },
+  white_plaster_rough_01: { maps: 2048 },
+  painted_worn_brick: { maps: 2048 },
+  brick_wall_02: { maps: 2048 },
+  rough_block_wall: { maps: 2048 },
+  red_brick: { maps: 2048 },
+  rock_wall_14: { maps: 2048 },
+  brick_wall_003: { maps: 2048 },
+  roof_slates_02: { maps: 2048 },
+  // Indoor floors, stairs and washroom walls (as 2K JPEGs: 21 MB a map on the GPU).
+  terrazzo_tiles: { maps: 2048 },
+  granite_tile: { maps: 2048 },
+  // Roofs, iron sheet and kerbs, seen from a few metres: at their own 1K.
+  grey_roof_tiles_02: { maps: 1024 },
+  corrugated_iron: { maps: 1024 },
+  rusty_corrugated_iron: { maps: 1024 },
+  concrete_floor_worn_001: { maps: 1024 },
+  // The ground's layers (roads, paths, courts, lawns, earth, gravel, leaves): world.ts packs them into arrays. Painted
+  // concrete (walls, steps, the dado) and the pavers (the footpath slabs) are materials of their own as well.
+  clean_asphalt: { pack: true },
+  concrete_pavers: { pack: true, maps: 1024 },
+  stone_tiles_02: { pack: true, maps: 1024 },
+  painted_concrete: { pack: true, maps: 2048 },
+  grass_ground: { pack: true },
+  park_dirt: { pack: true },
+  stony_dirt_path: { pack: true },
+  dry_decay_leaves: { pack: true },
 };
 const HIRES_PX = 2048;
 
@@ -161,21 +180,24 @@ for (const slug of args.includes('--hires-only') ? [] : sets) {
 }
 console.log(`${sets.length} sets, ${(bytes / 1024).toFixed(1)} MB on disk`);
 
-// ------------------------------------------------------------------ the High preset's compressed 2K maps
+// ------------------------------------------------------------------ the High preset's compressed maps
 
-/** A source map at HIRES_PX, flipped bottom-up, as `channels` 8-bit channels. */
-const read2k = async (file, channels) => {
-  let img = sharp(file).resize(HIRES_PX, HIRES_PX, { kernel: 'lanczos3' }).flip();
+/** A source map at `size` px, flipped bottom-up, as `channels` 8-bit channels. */
+const readAt = async (file, channels, size = HIRES_PX) => {
+  let img = sharp(file).resize(size, size, { kernel: 'lanczos3' }).flip();
   img = channels === 1 ? img.extractChannel(0) : img.removeAlpha();
   return img.raw().toBuffer();
 };
 
-/** Mip chain of an 8-bit image (`ch` channels, `srgb` for colour: filtered in linear light), each level encoded. */
-function compress(px, ch, srgb, normal, encode) {
-  const n = HIRES_PX * HIRES_PX;
+/**
+ * Mip chain of a square 8-bit image `size` px across (`ch` channels, `srgb` for colour: filtered in linear light),
+ * each level encoded.
+ */
+function compress(px, size, ch, srgb, normal, encode) {
+  const n = size * size;
   const f = new Float32Array(n * ch);
   for (let i = 0; i < n * ch; i += 1) f[i] = srgb && i % ch < 3 ? fromSrgb8(px[i]) : px[i] / 255;
-  return mipChain(f, HIRES_PX, HIRES_PX, ch).map((m) => {
+  return mipChain(f, size, size, ch).map((m) => {
     const b = new Uint8Array(m.w * m.h * ch);
     for (let i = 0; i < m.w * m.h; i += 1) {
       let nx = 0, ny = 0, nz = 1;
@@ -212,35 +234,52 @@ if (!args.includes('--no-hires')) {
   const manifest = existsSync(manifestFile) ? JSON.parse(await readFile(manifestFile, 'utf8')) : { size: HIRES_PX, sets: {} };
   manifest.size = HIRES_PX;
   for (const slug of Object.keys(HIRES).filter((s) => !only.length || only.includes(s))) {
-    const kind = HIRES[slug];
+    const { maps, pack } = HIRES[slug];
+    const kind = [maps && 'maps', pack && 'pack'].filter(Boolean).join('+');
     const out = join(OUT, slug);
     mkdirSync(out, { recursive: true });
     const t0 = Date.now();
-    const diff = await read2k(source(slug, 'diff'), 3);
-    const nor = await read2k(source(slug, 'nor_gl'), 3);
+    const diff = await readAt(source(slug, 'diff'), 3);
+    const nor = await readAt(source(slug, 'nor_gl'), 3);
     // Mean linear colour (for worldTex.ts's distance fades), from the colour map.
     const mean = [0, 0, 0];
     for (let i = 0; i < HIRES_PX * HIRES_PX; i += 1) for (let c = 0; c < 3; c += 1) mean[c] += fromSrgb8(diff[i * 3 + c]);
     const rgb = mean.map((v) => +(v / (HIRES_PX * HIRES_PX)).toFixed(4));
     const files = [];
-    if (kind === 'maps') {
-      await writeFile(join(out, `${slug}_diff.bc1`), container(BC1, compress(diff, 3, true, false, encodeBC1)));
-      await writeFile(join(out, `${slug}_nor_gl.bc1`), container(BC1, compress(nor, 3, false, true, encodeBC1)));
+    const aoFile = source(slug, 'ao');
+    if (maps) {
+      const d = maps === HIRES_PX ? diff : await readAt(source(slug, 'diff'), 3, maps);
+      const n = maps === HIRES_PX ? nor : await readAt(source(slug, 'nor_gl'), 3, maps);
+      await writeFile(join(out, `${slug}_diff.bc1`), container(BC1, compress(d, maps, 3, true, false, encodeBC1)));
+      await writeFile(join(out, `${slug}_nor_gl.bc1`), container(BC1, compress(n, maps, 3, false, true, encodeBC1)));
       files.push('diff.bc1', 'nor_gl.bc1');
-    } else {
-      const rough = await read2k(source(slug, 'rough'), 1);
-      const aoFile = source(slug, 'ao');
-      const ao = aoFile ? await read2k(aoFile, 1) : null;
+      // The ARM map at the JPEG's size (half the set's), occlusion and roughness only.
+      if (!source(slug, 'metal')) {
+        const a = SIZE[slug] / 2;
+        const rough = await readAt(source(slug, 'rough'), 1, a);
+        const ao = aoFile ? await readAt(aoFile, 1, a) : null;
+        const rg = Buffer.alloc(a * a * 2);
+        for (let i = 0; i < a * a; i += 1) {
+          rg[i * 2] = ao ? ao[i] : 255;
+          rg[i * 2 + 1] = rough[i];
+        }
+        await writeFile(join(out, `${slug}_arm.bc5`), container(BC5, compress(rg, a, 2, false, false, encodeBC5)));
+        files.push('arm.bc5');
+      }
+    }
+    if (pack) {
+      const rough = await readAt(source(slug, 'rough'), 1);
+      const ao = aoFile ? await readAt(aoFile, 1) : null;
       const colour = rgbaOf(diff, rough);
       const normal = rgbaOf(nor, ao);
       // Colour in sRGB with linear roughness in alpha; the normal renormalised per level, occlusion in alpha.
-      await writeFile(join(out, `${slug}_packc.bc3`), container(BC3, compress(colour, 4, true, false, encodeBC3)));
-      await writeFile(join(out, `${slug}_packn.bc3`), container(BC3, compress(normal, 4, false, true, encodeBC3)));
+      await writeFile(join(out, `${slug}_packc.bc3`), container(BC3, compress(colour, HIRES_PX, 4, true, false, encodeBC3)));
+      await writeFile(join(out, `${slug}_packn.bc3`), container(BC3, compress(normal, HIRES_PX, 4, false, true, encodeBC3)));
       files.push('packc.bc3', 'packn.bc3');
     }
     manifest.sets[slug] = { kind, rgb, files };
     const kb = files.reduce((s, f) => s + statSync(join(out, `${slug}_${f}`)).size, 0) / 1024;
-    console.log(`${slug.padEnd(24)} 2K ${kind.padEnd(4)}  ${kb.toFixed(0)} KB  ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+    console.log(`${slug.padEnd(24)} ${kind.padEnd(9)} ${files.join(' ').padEnd(42)} ${kb.toFixed(0)} KB  ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   }
   await writeFile(manifestFile, JSON.stringify(manifest, null, 2));
 }

@@ -15,7 +15,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { PhysicsWorld } from '../physics/physics.ts';
+import { yQuat, type PhysicsWorld } from '../physics/physics.ts';
 import { GeoBuilder } from '../render/geoBuilder.ts';
 import { surfaceMaterial } from '../render/textureLibrary.ts';
 import type { CustomExterior, ExteriorCtx } from './customExteriors.ts';
@@ -195,7 +195,7 @@ function noticeTexture(): THREE.CanvasTexture {
  * The main gate across the gate road where it passes through the campus wall (GATE_SITE, about 22 m in from
  * Lamachaur Marg). One pillar stands against the guard room, the other at the road's far edge: beyond it the gate
  * for people on foot opens onto the footpath that runs in between the road and the wall, and the notice box stands
- * at the wall's corner. Both leaves open (setOpen) into campus; a barrier blocks the road while they are shut.
+ * at the wall's corner. Both leaves open (setOpen) into campus, the foot gate with them; every leaf is solid open or shut.
  */
 export function mainGate(group: THREE.Group, ground: CampusGround, physics: PhysicsWorld): GateSpot {
   const m = gateMats();
@@ -360,13 +360,28 @@ export function mainGate(group: THREE.Group, ground: CampusGround, physics: Phys
     gb.castShadow = true;
     group.add(gb);
   }
-  // The foot gate: a narrow blue leaf standing open into campus, hinged on the box, along the wall that runs in
-  // from the corner beside the footpath.
+  // Every leaf is solid wherever it stands, open or shut: a box from its hinge along it (12 cm thick), moved with it.
+  // 2.7 m tall, over the spear tips, so nobody climbs a shut gate (traversal.ts climbs thin walls up to 2.6 m).
+  const LEAF_HY = 1.35;
+  const leafBox = (len: number) => physics.tag(physics.addBox({ x: gx, y: y + LEAF_HY, z: gz, hx: len / 2, hy: LEAF_HY, hz: 0.06 }), 'metal');
+  /** Puts a leaf's box along the leaf: hinge at `at`, the leaf's local +x turned by `angle` (its rotation.y). */
+  const swing = (c: ReturnType<PhysicsWorld['addBox']>, at: THREE.Vector3, angle: number, len: number) => {
+    c.setTranslationWrtParent({ x: at.x + (Math.cos(angle) * len) / 2, y: y + LEAF_HY, z: at.z - (Math.sin(angle) * len) / 2 });
+    c.setRotationWrtParent(yQuat(angle));
+  };
+
+  // The foot gate: a narrow blue leaf hinged on the box. It opens and shuts with the main leaves (MITRA locks every
+  // gate; open, it let anyone walk round the shut main gate): open, it stands into campus along the wall that runs in
+  // from the corner beside the footpath; shut, it spans the footpath to the far pillar, just inside the board's post.
+  let foot: { leaf: THREE.Group; shut: number; delta: number; collider: ReturnType<PhysicsWorld['addBox']> } | null = null;
   {
-    const [hx, hz] = W(boxU0 + 0.03, 0.05);
+    const [hx, hz] = W(boxU0 + 0.03, 0.16);
     const leaf = new THREE.Group();
     leaf.position.set(hx, y, hz);
-    leaf.rotation.y = Math.atan2(-rz, rx);
+    const shut = Math.atan2(-pz, px);
+    let delta = Math.atan2(-rz, rx) - shut;
+    delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+    leaf.rotation.y = shut + delta;
     const parts: THREE.BufferGeometry[] = [];
     const lw = 1.1;
     const lh = 2.05;
@@ -381,6 +396,7 @@ export function mainGate(group: THREE.Group, ground: CampusGround, physics: Phys
     mm.castShadow = true;
     leaf.add(mm);
     group.add(leaf);
+    foot = { leaf, shut, delta, collider: leafBox(u0 - boxU0 - 0.05) };
   }
 
   // ---- the leaves: blue slats between rails, spear tips along the top; each one merged mesh in a pivot group
@@ -402,7 +418,7 @@ export function mainGate(group: THREE.Group, ground: CampusGround, physics: Phys
   for (const p of parts) p.dispose();
   // Rotation that points a leaf's local +x along a world direction (x, z).
   const yaw = (x: number, z: number) => Math.atan2(-z, x);
-  const leaves: { pivot: THREE.Group; shut: number; delta: number }[] = [];
+  const leaves: { pivot: THREE.Group; shut: number; delta: number; collider: ReturnType<PhysicsWorld['addBox']> }[] = [];
   for (const s of [-1, 1]) {
     const pivot = new THREE.Group();
     pivot.position.set(gx + px * hinge * s, y, gz + pz * hinge * s);
@@ -416,18 +432,18 @@ export function mainGate(group: THREE.Group, ground: CampusGround, physics: Phys
     const shut = yaw(-px * s, -pz * s);
     let delta = yaw(rx, rz) - shut;
     delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-    leaves.push({ pivot, shut, delta });
+    // Its collider runs from the hinge right to the middle, so the two shut leave no gap between them.
+    leaves.push({ pivot, shut, delta, collider: leafBox(hinge) });
   }
-  let barrier: ReturnType<PhysicsWorld['addBox']> | null = null;
   const setOpen = (o: number) => {
     const t = Math.max(0, Math.min(1, o));
-    for (const l of leaves) l.pivot.rotation.y = l.shut + l.delta * t;
-    const closed = t < 0.2;
-    // Local x runs along the road, so the barrier's length (across the opening) is its z.
-    if (closed && !barrier) barrier = physics.addBox({ x: gx, y: y + 1.35, z: gz, hx: 0.2, hy: 1.35, hz: hinge, rotY: ry });
-    else if (!closed && barrier) {
-      physics.removeCollider(barrier);
-      barrier = null;
+    for (const l of leaves) {
+      l.pivot.rotation.y = l.shut + l.delta * t;
+      swing(l.collider, l.pivot.position, l.pivot.rotation.y, hinge);
+    }
+    if (foot) {
+      foot.leaf.rotation.y = foot.shut + foot.delta * t;
+      swing(foot.collider, foot.leaf.position, foot.leaf.rotation.y, u0 - boxU0 - 0.05);
     }
   };
   setOpen(1);

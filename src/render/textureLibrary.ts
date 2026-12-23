@@ -48,6 +48,8 @@ export const TILE_M = {
   rusty_corrugated_iron: 2.0,
   clean_asphalt: 2.1,
   concrete_pavers: 1.9,
+  // Truly 2.0 m across; laid at 3.2 m so its flags come out the campus footpaths' (40-70 cm grey slabs).
+  stone_tiles_02: 3.2,
   grass_ground: 2.5,
   park_dirt: 3.0,
   stony_dirt_path: 2.2,
@@ -90,22 +92,27 @@ export function surfaceTextures(): [string, THREE.Texture][] {
   return [...textures].map(([t, n]) => [n, t]);
 }
 
-// ------------------------------------------------------------------ the High preset's 2K walls and ground
+// ------------------------------------------------------------------ the High preset's compressed surfaces
 
 interface HiresManifest {
   size: number;
-  sets: Partial<Record<SurfaceSlug, { kind: 'maps' | 'pack'; rgb: [number, number, number]; files: string[] }>>;
+  /** files: what the build wrote, by suffix (diff.bc1, nor_gl.bc1, arm.bc5, packc.bc3, packn.bc3). */
+  sets: Partial<Record<SurfaceSlug, { kind: string; rgb: [number, number, number]; files: string[] }>>;
 }
 let hiresOn = false;
+let rgtcOn = false;
 let hiresManifest: Promise<HiresManifest | null> | null = null;
 
 /**
- * The High preset on a GPU that reads S3TC: the walls and the ground at 2K, block-compressed (scripts/
- * build-textures.mjs HIRES, listed in textures/hires.json). Walls get 2K colour and normal maps; the ground's
- * layers come as ready-made slices for its packed arrays (worldTex.ts). Set before the first loadSurface.
+ * The High preset on a GPU that reads S3TC: the surfaces block-compressed (scripts/build-textures.mjs HIRES,
+ * listed in textures/hires.json). Walls and floors get 2K colour and normal maps, roofs, iron sheet and kerbs
+ * their 1K ones, at an eighth of the GPU memory the JPEGs take; with `rgtc` (EXT_texture_compression_rgtc) the ARM
+ * maps come compressed too. The ground's layers come as ready-made slices for its packed arrays (worldTex.ts).
+ * Set before the first loadSurface.
  */
-export function useHiResSurfaces(on: boolean): void {
+export function useHiResSurfaces(on: boolean, rgtc = false): void {
   hiresOn = on;
+  rgtcOn = on && rgtc;
 }
 /** Whether the 2K walls and ground are on (world.ts packs the ground's arrays at 2048 then). */
 export function hiResSurfaces(): boolean {
@@ -135,50 +142,58 @@ export function loadSurface(slug: SurfaceSlug): Promise<SurfaceSet> {
   if (!p) {
     const tile = TILE_M[slug];
     const jpeg = (m: string) => loadImage(`textures/${slug}/${slug}_${m}.jpg`);
+    const hctx = (f: string, srgb: boolean) => loadHctx(assetUrl(`textures/${slug}/${slug}_${f}`), srgb);
     p = (async (): Promise<SurfaceSet> => {
       const hi = (await hires())?.sets[slug];
-      // Walls on High: the 2K block-compressed colour and normal maps (the ARM map stays the JPEG).
-      if (hi?.kind === 'maps') {
-        try {
-          const [d, n, a] = await Promise.all([
-            loadHctx(assetUrl(`textures/${slug}/${slug}_diff.bc1`), true),
-            loadHctx(assetUrl(`textures/${slug}/${slug}_nor_gl.bc1`), false),
-            jpeg('arm'),
-          ]);
-          const arm = texture(a, false, tile, `${slug}_arm`);
-          return {
-            slug, tile, metal: METAL.has(slug), mean: hi.rgb,
-            map: compressed(d, tile, `${slug}_diff 2K`), normalMap: compressed(n, tile, `${slug}_nor_gl 2K`),
-            roughnessMap: arm, aoMap: arm, arm,
-          };
-        } catch (e) {
-          console.warn(`[textures] ${slug}: 2K maps not read, using the JPEGs`, e);
-        }
-      }
-      const [d, n, a] = await Promise.all(['diff', 'nor_gl', 'arm'].map(jpeg));
-      const arm = texture(a, false, tile, `${slug}_arm`);
-      const set: SurfaceSet = {
-        slug,
-        tile,
-        metal: METAL.has(slug),
-        map: texture(d, true, tile, `${slug}_diff`),
-        normalMap: texture(n, false, tile, `${slug}_nor_gl`),
-        roughnessMap: arm,
-        aoMap: arm,
-        arm,
-      };
-      // Ground layers on High: their 2K slices for the packed arrays, beside the JPEGs other materials use.
-      if (hi?.kind === 'pack') {
+      const has = (f: string) => hi?.files.includes(f) ?? false;
+      const metal = METAL.has(slug);
+      // Ground layers on High: their 2K slices for the packed arrays.
+      let pack: SurfaceSet['pack'];
+      if (has('packc.bc3') && has('packn.bc3')) {
         try {
           const [colour, normal] = await Promise.all([
             readHctx(assetUrl(`textures/${slug}/${slug}_packc.bc3`)),
             readHctx(assetUrl(`textures/${slug}/${slug}_packn.bc3`)),
           ]);
-          set.pack = { size: colour.width, colour, normal };
+          pack = { size: colour.width, colour, normal };
         } catch (e) {
           console.warn(`[textures] ${slug}: 2K ground slices not read, packing the JPEGs`, e);
         }
       }
+      // On High: the block-compressed colour and normal maps, and the ARM map where the GPU reads BC5 (a metal set
+      // keeps its JPEG ARM, whose blue channel is the metalness). A ground layer whose slices failed is packed from
+      // its maps' pixels (worldTex.ts pack), which a compressed map can't give back: it takes the JPEGs.
+      let set: SurfaceSet | null = null;
+      if (hi && has('diff.bc1') && has('nor_gl.bc1') && (pack || !has('packc.bc3'))) {
+        try {
+          const armBc = rgtcOn && !metal && has('arm.bc5');
+          const [d, n, a] = await Promise.all([hctx('diff.bc1', true), hctx('nor_gl.bc1', false), armBc ? hctx('arm.bc5', false) : jpeg('arm')]);
+          const k = `${Math.round(d.image.width / 1024)}K`;
+          const arm = a instanceof THREE.CompressedTexture ? compressed(a, tile, `${slug}_arm BC5`) : texture(a, false, tile, `${slug}_arm`);
+          set = {
+            slug, tile, metal, mean: hi.rgb,
+            map: compressed(d, tile, `${slug}_diff ${k}`), normalMap: compressed(n, tile, `${slug}_nor_gl ${k}`),
+            roughnessMap: arm, aoMap: arm, arm,
+          };
+        } catch (e) {
+          console.warn(`[textures] ${slug}: compressed maps not read, using the JPEGs`, e);
+        }
+      }
+      if (!set) {
+        const [d, n, a] = await Promise.all(['diff', 'nor_gl', 'arm'].map(jpeg));
+        const arm = texture(a, false, tile, `${slug}_arm`);
+        set = {
+          slug,
+          tile,
+          metal,
+          map: texture(d, true, tile, `${slug}_diff`),
+          normalMap: texture(n, false, tile, `${slug}_nor_gl`),
+          roughnessMap: arm,
+          aoMap: arm,
+          arm,
+        };
+      }
+      if (pack) set.pack = pack;
       return set;
     })();
     sets.set(slug, p);

@@ -14,6 +14,52 @@ export type GunMech =
 
 type Surface = 'gravel' | 'mud' | 'forest' | 'moss' | 'rock' | 'water' | 'grass' | 'wood' | 'metal';
 
+/**
+ * The voice budget: one-shots (a footstep, a shot, a crash) sounding at once, the way big open-world games keep the
+ * mix from choking. Past it a new sound is not built at all, so a firefight or a pile-up never stacks up enough nodes
+ * for the audio thread to fall behind (which is heard as crackle, dropouts and sounds arriving late). Each kind has its
+ * own cap too (four crashes at once are heard as one); ambience (birds, owls) gives way first, at half the budget.
+ */
+const VOICES = 40;
+/**
+ * One-shots pan with equal power (left-right and distance), as most games do; HRTF (a head model that adds
+ * front-back and height) costs about twice as much on the audio thread (scripts/audio-check.mjs), so only the few
+ * long-running sources (an engine, the creek) use it.
+ */
+const ONE_SHOT_PANNING: PanningModelType = 'equalpower';
+
+interface VoiceOpts {
+  /** Most of this kind sounding at once (default 4). */
+  max?: number;
+  /** Least time between two of this kind (s): a burst in one frame is one sound. */
+  gap?: number;
+  /** Ambience: refused once half the budget is in use. */
+  low?: boolean;
+  /** Always plays (the player's own gun, a voice line); still counted. */
+  must?: boolean;
+}
+
+/** play() sounds that are the game talking to the player (story cues, pick-ups, alarms): never dropped. */
+const MUST_PLAY = new Set(['clue', 'clueGold', 'clueSilver', 'objective', 'sting', 'badge', 'chirp', 'alarm', 'power', 'powerDown', 'unlock', 'combo', 'radioBeep', 'speakers']);
+
+/** A recorded set's kind and caps in the voice budget (playSample). */
+function sampleVoice(name: string, must = false): { kind: string; o: VoiceOpts } {
+  const colon = name.indexOf(':');
+  const family = colon < 0 ? name : name.slice(0, colon);
+  switch (family) {
+    // Every gun shares one cap: a firefight is heard as its nearest ten shots.
+    case 'shot': return { kind: 'shot', o: { max: 10, must } };
+    case 'impact': return { kind: 'impact', o: { max: 6, must } };
+    case 'mech': return { kind: 'mech', o: { max: 3, must } };
+    case 'ricochet': return { kind: 'ricochet', o: { max: 2, must } };
+    // Brass landing from a burst: three at once and a beat apart is all the ear takes in.
+    case 'casing': return { kind: 'casing', o: { max: 3, gap: 0.03, must } };
+    // A fighter's spoken line (fightVoices.ts) is never dropped.
+    case 'fv': return { kind: 'fv', o: { must: true } };
+    default: return { kind: name, o: { max: 4, must } };
+  }
+}
+
 /** A melee weapon's impact character (Campus Quest's wheel weapons; none for the T-scale). */
 export interface MeleeSound {
   edge: boolean;
@@ -52,6 +98,16 @@ export class AudioEngine implements SfxApi {
   wet = 0;
   private listenerPos = new THREE.Vector3();
   private volume = 0.8;
+  /** One-shots sounding (kind, audio time they end); `open` is the one being built, its end not known yet. */
+  private voices: { kind: string; end: number }[] = [];
+  private open: { kind: string; end: number } | null = null;
+  /** When each kind last started (audio time). */
+  private lastVoice = new Map<string, number>();
+  /** The latest end of anything scheduled for the one-shot being built (tone, burst and click move it). */
+  private tail = 0;
+  private fwd = new THREE.Vector3();
+  private up = new THREE.Vector3();
+  private stepAt = new THREE.Vector3();
 
   constructor() {
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -180,6 +236,51 @@ export class AudioEngine implements SfxApi {
     else this.ctx.resume().catch(() => undefined);
   }
 
+  // ------------------------------------------------------------ the voice budget (VOICES)
+
+  /**
+   * A voice for a one-shot of `kind`; false: over budget, and the sound is not built. It counts for at least `life`
+   * seconds, or as long as what it schedules through tone, burst and click.
+   */
+  private voice(kind: string, life: number, o: VoiceOpts = {}): boolean {
+    const now = this.ctx.currentTime;
+    this.closeVoice();
+    const v = this.voices;
+    let live = 0;
+    let same = 0;
+    for (const x of v) {
+      if (x.end <= now) continue;
+      v[live++] = x;
+      if (x.kind === kind) same += 1;
+    }
+    v.length = live;
+    if (!o.must) {
+      if (same >= (o.max ?? 4)) return false;
+      if (live >= (o.low ? VOICES / 2 : VOICES)) return false;
+      const last = this.lastVoice.get(kind);
+      if (o.gap && last !== undefined && now - last < o.gap) return false;
+    }
+    this.lastVoice.set(kind, now);
+    this.open = { kind, end: now + life };
+    v.push(this.open);
+    this.tail = 0;
+    return true;
+  }
+
+  /** The one-shot built last ends where the last thing it scheduled ends. */
+  private closeVoice(): void {
+    if (!this.open) return;
+    this.open.end = Math.max(this.open.end, this.tail);
+    this.open = null;
+  }
+
+  /** One-shots sounding now (the voice budget's count; tests read it). */
+  get voiceCount(): number {
+    const now = this.ctx.currentTime;
+    this.closeVoice();
+    return this.voices.filter((x) => x.end > now).length;
+  }
+
   // ------------------------------------------------------------ buffers
 
   private noise(kind: 'white' | 'pink' | 'brown', seconds: number): AudioBuffer {
@@ -266,7 +367,7 @@ export class AudioEngine implements SfxApi {
    * One take from a set, at `pos` (never the same take twice running, pitch varied a little). False when the set
    * isn't loaded. `room` and `echo` are the reverb and long-echo sends; `delay` holds it back (sound travelling).
    */
-  playSample(name: string, pos: THREE.Vector3 | null, o: { gain?: number; ref?: number; rolloff?: number; bus?: 'guns' | 'sfx'; room?: number; echo?: number; delay?: number; rate?: number } = {}): boolean {
+  playSample(name: string, pos: THREE.Vector3 | null, o: { gain?: number; ref?: number; rolloff?: number; bus?: 'guns' | 'sfx'; room?: number; echo?: number; delay?: number; rate?: number; must?: boolean } = {}): boolean {
     const list = this.bank.get(name);
     if (!list?.length || !this.started) return !!list?.length;
     const c = this.ctx;
@@ -274,6 +375,10 @@ export class AudioEngine implements SfxApi {
     if (list.length > 1 && k === this.bankLast.get(name)) k = (k + 1) % list.length;
     this.bankLast.set(name, k);
     const take = list[k];
+    const rate = (o.rate ?? 1) * (0.97 + Math.random() * 0.06);
+    // Over the voice budget: handled (true), just not heard.
+    const v = sampleVoice(name, o.must);
+    if (!this.voice(v.kind, take.dur / rate + (o.delay ?? 0) + 0.05, v.o)) return true;
     const t = c.currentTime + 0.005 + (o.delay ?? 0);
     const out = c.createGain();
     out.gain.value = o.gain ?? 1;
@@ -298,7 +403,7 @@ export class AudioEngine implements SfxApi {
     }
     const src = c.createBufferSource();
     src.buffer = take.buf;
-    src.playbackRate.value = (o.rate ?? 1) * (0.97 + Math.random() * 0.06);
+    src.playbackRate.value = rate;
     // A short fade at the end of a region, so a cut never clicks.
     const end = take.dur / src.playbackRate.value;
     out.gain.setValueAtTime(o.gain ?? 1, t + Math.max(0, end - 0.03));
@@ -309,9 +414,10 @@ export class AudioEngine implements SfxApi {
     return true;
   }
 
-  private panner(pos?: THREE.Vector3, ref = 4, rolloff = 1.2): PannerNode {
+  /** A positional source: equal-power panning for one-shots, HRTF (`hrtf`) for the few long-running sources. */
+  private panner(pos?: THREE.Vector3, ref = 4, rolloff = 1.2, hrtf = false): PannerNode {
     const p = this.ctx.createPanner();
-    p.panningModel = 'HRTF';
+    p.panningModel = hrtf ? 'HRTF' : ONE_SHOT_PANNING;
     p.distanceModel = 'inverse';
     p.refDistance = ref;
     p.rolloffFactor = rolloff;
@@ -363,7 +469,14 @@ export class AudioEngine implements SfxApi {
     this.rustleGain.gain.value = 0.05;
     rustle.connect(bp).connect(this.rustleGain).connect(this.amb);
     rustle.start();
-    // Creek: three positional sources that follow the nearest stretch of water.
+  }
+
+  /**
+   * Creek: three positional sources that follow the nearest stretch of water. Made the first time a game passes
+   * water to update() (the forest); a game with none (Campus Quest) never runs their three HRTF panners for nothing.
+   */
+  private startCreek(): void {
+    const c = this.ctx;
     for (let i = 0; i < 3; i += 1) {
       const s = this.src(i === 1 ? this.pink : this.brown);
       s.playbackRate.value = 0.8 + i * 0.15;
@@ -373,7 +486,7 @@ export class AudioEngine implements SfxApi {
       f.Q.value = 0.45;
       const gain = c.createGain();
       gain.gain.value = i === 1 ? 0.22 : 0.45;
-      const p = this.panner(new THREE.Vector3(0, -1000, 0), 5, 1.5);
+      const p = this.panner(new THREE.Vector3(0, -1000, 0), 5, 1.5, true);
       s.connect(f).connect(gain).connect(p).connect(this.amb);
       s.start(0, Math.random() * 3);
       this.creek.push({ panner: p, gain });
@@ -386,20 +499,23 @@ export class AudioEngine implements SfxApi {
     const l = this.ctx.listener;
     const p = camera.position;
     this.listenerPos.copy(p);
-    const f = new THREE.Vector3();
-    camera.getWorldDirection(f);
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    const f = camera.getWorldDirection(this.fwd);
+    const up = this.up.set(0, 1, 0).applyQuaternion(camera.quaternion);
     const t = this.ctx.currentTime;
     if (l.positionX) {
-      l.positionX.setTargetAtTime(p.x, t, 0.02);
-      l.positionY.setTargetAtTime(p.y, t, 0.02);
-      l.positionZ.setTargetAtTime(p.z, t, 0.02);
-      l.forwardX.setTargetAtTime(f.x, t, 0.02);
-      l.forwardY.setTargetAtTime(f.y, t, 0.02);
-      l.forwardZ.setTargetAtTime(f.z, t, 0.02);
-      l.upX.setTargetAtTime(up.x, t, 0.02);
-      l.upY.setTargetAtTime(up.y, t, 0.02);
-      l.upZ.setTargetAtTime(up.z, t, 0.02);
+      // Set directly, not smoothed with setTargetAtTime: while the listener has automation running, Chrome works out
+      // every panner's direction and distance sample by sample instead of once a block of 128, the whole time.
+      // scripts/audio-check.mjs: 32 panners took 52 % of real time that way, 12 % set directly. A frame's step (a few
+      // centimetres, a few degrees) is inaudible.
+      l.positionX.value = p.x;
+      l.positionY.value = p.y;
+      l.positionZ.value = p.z;
+      l.forwardX.value = f.x;
+      l.forwardY.value = f.y;
+      l.forwardZ.value = f.z;
+      l.upX.value = up.x;
+      l.upY.value = up.y;
+      l.upZ.value = up.z;
     } else {
       l.setPosition(p.x, p.y, p.z);
       l.setOrientation(f.x, f.y, f.z, up.x, up.y, up.z);
@@ -408,6 +524,7 @@ export class AudioEngine implements SfxApi {
     this.windGain.gain.setTargetAtTime(0.1 + gust * 0.12 + Math.min(0.12, height * 0.004), t, 0.5);
     this.windFilter.frequency.setTargetAtTime(300 + gust * 380 + height * 6, t, 0.6);
     this.rustleGain.gain.setTargetAtTime((0.02 + gust * 0.06) * (0.4 + canopy * 0.8), t, 0.4);
+    if (creekPoints.length && !this.creek.length) this.startCreek();
     creekPoints.forEach((cp, i) => {
       const e = this.creek[i];
       if (e) this.setPos(e.panner, cp);
@@ -437,6 +554,7 @@ export class AudioEngine implements SfxApi {
   }
 
   private bird(): void {
+    if (!this.voice('bird', 1, { max: 2, low: true })) return;
     const c = this.ctx;
     const pos = this.randomAround(12, 55, [4, 16]);
     const out = c.createGain();
@@ -503,6 +621,7 @@ export class AudioEngine implements SfxApi {
   }
 
   private woodpecker(): void {
+    if (!this.voice('woodpecker', 1, { max: 1, low: true })) return;
     const c = this.ctx;
     const pos = this.randomAround(40, 90, [5, 12]);
     const out = c.createGain();
@@ -515,6 +634,7 @@ export class AudioEngine implements SfxApi {
   }
 
   private owl(): void {
+    if (!this.voice('owl', 1.5, { max: 1, low: true })) return;
     const c = this.ctx;
     const pos = this.randomAround(50, 110, [6, 14]);
     const out = c.createGain();
@@ -547,6 +667,7 @@ export class AudioEngine implements SfxApi {
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(f).connect(g).connect(dest);
     s.start(t, Math.random() * 1.5, dur + 0.02);
+    this.tail = Math.max(this.tail, t + dur + 0.02);
   }
 
   private burst(dest: AudioNode, t: number, o: { buf?: AudioBuffer; type: BiquadFilterType; freq: number; q?: number; attack?: number; dur: number; vol: number }): void {
@@ -562,6 +683,7 @@ export class AudioEngine implements SfxApi {
     g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
     s.connect(f).connect(g).connect(dest);
     s.start(t, Math.random() * 1.5, o.dur + 0.05);
+    this.tail = Math.max(this.tail, t + o.dur + 0.05);
   }
 
   private tone(dest: AudioNode, t: number, f0: number, f1: number, dur: number, vol: number, type: OscillatorType = 'sine'): void {
@@ -586,17 +708,19 @@ export class AudioEngine implements SfxApi {
     } else o.connect(g).connect(dest);
     o.start(t);
     o.stop(t + dur + 0.05);
+    this.tail = Math.max(this.tail, t + dur + 0.05);
   }
 
   // ------------------------------------------------------------ footsteps
 
   footstep(surface: Surface, intensity: number, pos: THREE.Vector3): void {
-    if (!this.started) return;
+    // Six: the forest's brass casings land through here too, and must not crowd out the player's own steps.
+    if (!this.started || !this.voice('step', 0.3, { max: 6 })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.005;
     const out = c.createGain();
     out.gain.value = 0.32 * (0.6 + intensity * 0.6);
-    const p = this.panner(pos.clone().add(new THREE.Vector3(0, 0.05, 0)), 2, 1);
+    const p = this.panner(this.stepAt.copy(pos).setY(pos.y + 0.05), 2, 1);
     out.connect(p).connect(this.sfx);
     const v = 0.85 + Math.random() * 0.3;
     switch (surface) {
@@ -661,7 +785,7 @@ export class AudioEngine implements SfxApi {
 
   /** A palm slapping down on a ledge or a wall top (`surface`), as hard as `strength` (0..1). */
   handPlant(surface: Surface, strength: number, pos: THREE.Vector3): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('hand', 0.2, { max: 2 })) return;
     const k = Math.min(1, Math.max(0.2, strength));
     const out = this.bodyOut(0.3 * (0.5 + 0.6 * k), pos);
     const t = this.ctx.currentTime + 0.005;
@@ -676,7 +800,7 @@ export class AudioEngine implements SfxApi {
 
   /** Clothes and a bag moving with a sudden move (a jump, a vault, a climb): a soft whoosh, `strength` 0..1. */
   cloth(strength: number, pos: THREE.Vector3): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('cloth', 0.35, { max: 3 })) return;
     const k = Math.min(1, Math.max(0.15, strength));
     const out = this.bodyOut(0.22 * k, pos);
     const t = this.ctx.currentTime + 0.005;
@@ -699,7 +823,7 @@ export class AudioEngine implements SfxApi {
 
   /** Shoes scraping on `surface` (pushing up a wall, skidding to a stop), as hard as `strength` (0..1), `len` s long. */
   scuff(surface: Surface, strength: number, pos: THREE.Vector3, len = 0.18): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('scuff', len, { max: 3 })) return;
     const k = Math.min(1, Math.max(0.15, strength));
     const out = this.bodyOut(0.26 * k, pos);
     const t = this.ctx.currentTime + 0.005;
@@ -713,7 +837,7 @@ export class AudioEngine implements SfxApi {
 
   /** A heavy landing's body thud under the footstep (knees taking it), as hard as `strength` (0..1). */
   bodyLand(strength: number, pos: THREE.Vector3): void {
-    if (!this.started || strength < 0.3) return;
+    if (!this.started || strength < 0.3 || !this.voice('land', 0.3, { max: 2 })) return;
     const k = Math.min(1, strength);
     const out = this.bodyOut(0.5 * k, pos);
     const t = this.ctx.currentTime + 0.008;
@@ -724,7 +848,7 @@ export class AudioEngine implements SfxApi {
 
   /** Running into something solid (`surface`): a shoulder and a bag thumping it, as hard as `strength` (0..1). */
   bump(strength: number, surface: Surface, pos: THREE.Vector3): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('bump', 0.4, { max: 2 })) return;
     const k = Math.min(1, Math.max(0.2, strength));
     const out = this.bodyOut(0.42 * k, pos);
     const t = this.ctx.currentTime + 0.005;
@@ -740,6 +864,10 @@ export class AudioEngine implements SfxApi {
   /** Starter motor, then the engine catches. `starterOnly` leaves the running engine to another module. */
   engineStart(pos: THREE.Vector3, starterOnly = false): void {
     if (!this.started) return;
+    if (!this.voice('starter', 0.9, { max: 1 })) {
+      if (!starterOnly) this.ensureEngine();
+      return;
+    }
     const c = this.ctx;
     const t = c.currentTime;
     const out = c.createGain();
@@ -789,7 +917,7 @@ export class AudioEngine implements SfxApi {
     shaper.curve = curve;
     const gain = c.createGain();
     gain.gain.value = 0;
-    const panner = this.panner(undefined, 5, 1);
+    const panner = this.panner(undefined, 5, 1, true);
     const osc: OscillatorNode[] = [];
     const types: OscillatorType[] = ['sawtooth', 'sawtooth', 'square'];
     const mix = c.createGain();
@@ -846,7 +974,7 @@ export class AudioEngine implements SfxApi {
   }
 
   impact(strength: number, pos: THREE.Vector3): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('vehicleImpact', 0.35, { max: 3 })) return;
     const out = this.ctx.createGain();
     out.gain.value = Math.min(1, strength);
     out.connect(this.panner(pos, 4, 1)).connect(this.sfx);
@@ -893,7 +1021,7 @@ export class AudioEngine implements SfxApi {
    * of good moves sounds like it is going somewhere.
    */
   chime(step: number): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('chime', 0.3, { must: true })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.01;
     const out = c.createGain();
@@ -916,7 +1044,8 @@ export class AudioEngine implements SfxApi {
    * `strength` 0..1: a nudge is a muffled bump, a big hit the full crunch. At `pos`, on the effects bus.
    */
   carCrash(pos: THREE.Vector3 | null, strength: number, scrape = 0): void {
-    if (!this.started) return;
+    // A crash is the heaviest one-shot here (up to ~50 sources): a pile-up is heard as three at most.
+    if (!this.started || !this.voice('crash', 0.5, { max: 3 })) return;
     const c = this.ctx;
     const k = Math.min(1, Math.max(0, strength));
     const t = c.currentTime + 0.01;
@@ -986,6 +1115,7 @@ export class AudioEngine implements SfxApi {
     if (!this.started) return;
     // Vehicles colliding (the Grand Prix karts): the built-up crash, not a single bang.
     if (name === 'crash') return this.carCrash(pos ?? null, Math.min(1, gain * 0.75));
+    if (!this.voice(`play:${name}`, 0.3, { max: 4, must: MUST_PLAY.has(name) })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.01;
     const out = c.createGain();
@@ -1340,10 +1470,13 @@ export class AudioEngine implements SfxApi {
   gunshot(snd: GunSound, pos: THREE.Vector3, shooterIsPlayer: boolean, id?: string): void {
     if (!this.started) return;
     // A recorded gun (Campus Quest loads them): the take placed in the world the same way.
-    if (id && this.playSample(`shot:${id}`, pos, { gain: snd.level * 1.1, ref: shooterIsPlayer ? 3 : 8, rolloff: 0.9, bus: 'guns', room: 0.06, echo: 0.22 + snd.tail * 0.06, delay: shooterIsPlayer ? 0 : Math.min(0.6, pos.distanceTo(this.listenerPos) / 343) })) return;
+    // The player's own shots always play; everyone else's share the budget (a firefight is heard as its nearest shots).
+    if (id && this.playSample(`shot:${id}`, pos, { gain: snd.level * 1.1, ref: shooterIsPlayer ? 3 : 8, rolloff: 0.9, bus: 'guns', room: 0.06, echo: 0.22 + snd.tail * 0.06, delay: shooterIsPlayer ? 0 : Math.min(0.6, pos.distanceTo(this.listenerPos) / 343), must: shooterIsPlayer })) return;
     const c = this.ctx;
     const dist = pos.distanceTo(this.listenerPos);
     const delay = shooterIsPlayer ? 0 : Math.min(0.6, dist / 343);
+    const list = this.takes(snd);
+    if (!this.voice('shot', list[0].duration + delay, { max: 10, must: shooterIsPlayer })) return;
     const t = c.currentTime + 0.005 + delay;
     const out = c.createGain();
     out.gain.value = snd.level * (shooterIsPlayer ? 1.0 : 1.2);
@@ -1360,7 +1493,6 @@ export class AudioEngine implements SfxApi {
     const echo = c.createGain();
     echo.gain.value = 0.28 + snd.tail * 0.1;
     out.connect(echo).connect(this.echo);
-    const list = this.takes(snd);
     this.takeIndex = (this.takeIndex + 1 + Math.floor(Math.random() * (list.length - 1))) % list.length;
     const src = c.createBufferSource();
     src.buffer = list[this.takeIndex];
@@ -1375,6 +1507,7 @@ export class AudioEngine implements SfxApi {
   gunMech(kind: GunMech, pos: THREE.Vector3): void {
     if (!this.started) return;
     if (this.playSample(`mech:${kind}`, pos, { gain: 0.85, ref: 2, rolloff: 1.4, room: 0.05 })) return;
+    if (!this.voice('mech', 0.2, { max: 3 })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.005;
     const out = c.createGain();
@@ -1415,6 +1548,7 @@ export class AudioEngine implements SfxApi {
     }
     if (!this.started) return;
     if (pos.distanceTo(this.listenerPos) > 70) return;
+    if (!this.voice('impact', 0.2, { max: 6 })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.01;
     const out = c.createGain();
@@ -1452,7 +1586,7 @@ export class AudioEngine implements SfxApi {
 
   /** A round passing close to the listener. */
   whizz(pos: THREE.Vector3): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('whizz', 0.15, { max: 3 })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.005;
     const out = c.createGain();
@@ -1464,7 +1598,7 @@ export class AudioEngine implements SfxApi {
 
   /** Short confirmation tick when a shot connects with a target. */
   hitTick(heavy: boolean): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('hitTick', 0.1, { must: true })) return;
     const out = this.ctx.createGain();
     out.gain.value = 0.18;
     out.connect(this.sfx);
@@ -1480,7 +1614,7 @@ export class AudioEngine implements SfxApi {
    * swings are lower and longer with a push of air; the spin is two passes.
    */
   meleeSwing(kind: 'light' | 'heavy' | 'spin', pos: THREE.Vector3): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('swing', kind === 'spin' ? 0.65 : 0.4, { max: 3 })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.005;
     const out = c.createGain();
@@ -1519,7 +1653,7 @@ export class AudioEngine implements SfxApi {
    * or the ground thumped by the head).
    */
   meleeHit(kind: 'metal' | 'stone' | 'wood' | 'drone' | 'body' | 'ground', strength: number, pos: THREE.Vector3, weapon?: MeleeSound): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('meleeHit', 0.3, { max: 4 })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.005;
     const out = c.createGain();
@@ -1580,7 +1714,7 @@ export class AudioEngine implements SfxApi {
 
   /** The charged spin is ready: a bright ting. */
   chargeReady(): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('chargeReady', 0.5, { must: true })) return;
     const out = this.ctx.createGain();
     out.gain.value = 1;
     out.connect(this.sfx);
@@ -1593,7 +1727,7 @@ export class AudioEngine implements SfxApi {
 
   /** A drone's stun-zap: a crackling buzz. */
   zap(pos: THREE.Vector3): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('zap', 0.45, { max: 3 })) return;
     const c = this.ctx;
     const t = c.currentTime + 0.005;
     const out = c.createGain();
@@ -1621,7 +1755,7 @@ export class AudioEngine implements SfxApi {
    * harder huff out once winded. Not placed in the world (it is the listener's own breath).
    */
   breath(inhale: boolean, strength: number): void {
-    if (!this.started || strength < 0.32) return;
+    if (!this.started || strength < 0.32 || !this.voice('breath', 0.4, { max: 2 })) return;
     const k = Math.min(1, (strength - 0.3) / 0.7);
     const out = this.ctx.createGain();
     out.gain.value = 0.16 * k * (0.85 + Math.random() * 0.3);
@@ -1638,7 +1772,7 @@ export class AudioEngine implements SfxApi {
 
   /** Being hit: a dull thump and a breath. */
   playerHurt(): void {
-    if (!this.started) return;
+    if (!this.started || !this.voice('hurt', 0.45, { must: true })) return;
     const out = this.ctx.createGain();
     out.gain.value = 0.5;
     out.connect(this.sfx);

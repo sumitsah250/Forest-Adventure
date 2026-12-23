@@ -24,9 +24,16 @@ import type { CampusGround } from './ground.ts';
 import type { EnterableBuild, ShellBuilders } from './interior.ts';
 import { ADMIN_EAST, ADMIN_WEST } from './adminBuilding.ts';
 import { CIVIL_EXTERIOR } from './civilBuilding.ts';
+import { EAST_COURT } from './eastCourt.ts';
 import { BLUE_HOUSE, GREY_BLOCK, GUARD_ROOM, RED_HOUSE } from './gateArea.ts';
+import { GIRLS_HOSTEL } from './girlsHostel.ts';
+import { HOSTEL_GUARD_ROOM, HOSTEL_HALL } from './hostelBuilding.ts';
 import { LIBRARY_EXTERIOR } from './libraryBuilding.ts';
+import { QUARTERS, isQuarter } from './quartersBuilding.ts';
 import { RIC_EXTERIOR, RIC_SHED } from './ric.ts';
+import { STAND_PAVILION } from './stadiumPavilion.ts';
+import { APPLIED_SCIENCE_EXTERIOR, C_BLOCK_EXTERIOR, CIVIL_LAB_EXTERIOR, GEOMATICS_EXTERIOR, MULTIMEDIA_EXTERIOR, PATH_BLOCK_EXTERIOR, TOILET_BLOCK_EXTERIOR } from './stoneBlocks.ts';
+import { WORKSHOP_SHEDS } from './workshopSheds.ts';
 
 /** A wall layer other than the campus blocks' painted plaster (wallMaterial). */
 export interface WallBase {
@@ -104,12 +111,42 @@ const EXTERIORS: Record<string, CustomExterior> = {
   'gate-blue-house': BLUE_HOUSE,
   // The library: buff stone, white window bands, slate plinth, concrete fascia, the slate canopy at its gate.
   'WRC Library': LIBRARY_EXTERIOR,
+  // Stone and yellow, piers, the porch with its name on the fascia (stoneBlocks.ts).
+  'Department of Geomatics Engineering': GEOMATICS_EXTERIOR,
+  // Squared grey stone, square piers, the clerestory, the C BLOCK canopy (stoneBlocks.ts).
+  'C Block': C_BLOCK_EXTERIOR,
+  // The Applied Science blocks and the two small blocks east of them (buildingOverrides.ts BUILDINGS_AT; stoneBlocks.ts).
+  'applied-science': APPLIED_SCIENCE_EXTERIOR,
+  'path-block': PATH_BLOCK_EXTERIOR,
+  'toilet-block': TOILET_BLOCK_EXTERIOR,
+  // Electronics and Computer Engineering, its east block the Multimedia Hall and Internet Zone (stoneBlocks.ts).
+  'Department of Electronics and Computer Engineering': MULTIMEDIA_EXTERIOR,
+  // The Civil Lab: rubble stone, the yellow band with its name, the tall red gable (stoneBlocks.ts).
+  'Civil Lab': CIVIL_LAB_EXTERIOR,
+  // The boys' hostel gate (hostelBuilding.ts): the yellow hut, and with it the stone compound walls and the gate.
+  'Hostel Guard Room': HOSTEL_GUARD_ROOM,
+  // The pavilion on the WRC Parapet's terraces, the stadium board and the section markers (stadiumPavilion.ts).
+  'stand-pavilion': STAND_PAVILION,
+  // The workshops and the Mechanical department: north-light sheds of stone under rust-red sheets (workshopSheds.ts).
+  ...WORKSHOP_SHEDS,
+  // Ochre plaster, piers of red brick, grilled windows, the banded stair tower (girlsHostel.ts).
+  'Girls Hostel': GIRLS_HOSTEL,
 };
 
 /** Unnamed footprints, by the middle of their outline (within 1.5 m). */
 const PLACED: { at: Pt; ext: CustomExterior }[] = [
   // The RIC's shutter shed, in front of its south-west wing.
   { at: [41.7, -69.75], ext: RIC_SHED },
+  // The boys' hostels' common block (its common room and dining hall), at the end of the road through the hostel gate.
+  { at: [-46.0, 166.0], ext: HOSTEL_HALL },
+  // The cafeteria and auditorium complex round its stone-paved court (eastCourt.ts).
+  { at: [150.6, 68.8], ext: EAST_COURT },
+];
+
+/** Unnamed footprints of a whole estate built to one design, by a test of where they stand (and their size). */
+const AREAS: { test: (b: BuildingData, cx: number, cz: number) => boolean; ext: CustomExterior }[] = [
+  // The WRC Quarters: the staff houses south of the campus wall (quartersBuilding.ts).
+  { test: isQuarter, ext: QUARTERS },
 ];
 
 export function exteriorFor(b: BuildingData): CustomExterior | undefined {
@@ -117,5 +154,5 @@ export function exteriorFor(b: BuildingData): CustomExterior | undefined {
   if (named || b.name || b.ref) return named;
   const cx = b.pts.reduce((s, p) => s + p[0], 0) / b.pts.length;
   const cz = b.pts.reduce((s, p) => s + p[1], 0) / b.pts.length;
-  return PLACED.find((p) => Math.hypot(p.at[0] - cx, p.at[1] - cz) < 1.5)?.ext;
+  return PLACED.find((p) => Math.hypot(p.at[0] - cx, p.at[1] - cz) < 1.5)?.ext ?? AREAS.find((a) => a.test(b, cx, cz))?.ext;
 }

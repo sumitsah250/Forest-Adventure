@@ -167,16 +167,24 @@ function pack(surfaces: Surface[], size: number, normals: boolean, aniso?: numbe
   const g = c.getContext('2d', { willReadFrequently: true })!;
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = 'high';
-  const read = (t: THREE.Texture) => {
+  // A block-compressed map can't be drawn back (a High set whose own slices loaded while another layer's failed):
+  // it packs as a flat `rgba` (its mean colour, flat relief, mid roughness, no occlusion).
+  const read = (t: THREE.Texture, rgba: [number, number, number, number]) => {
+    if ((t as THREE.CompressedTexture).isCompressedTexture) {
+      const flat = new Uint8ClampedArray(size * size * 4);
+      for (let i = 0; i < flat.length; i += 4) flat.set(rgba, i);
+      return flat;
+    }
     g.clearRect(0, 0, size, size);
     g.drawImage(t.image as CanvasImageSource, 0, 0, size, size);
     return g.getImageData(0, 0, size, size).data;
   };
+  const srgb8 = (v: number) => Math.round(255 * Math.pow(Math.min(1, v), 1 / 2.2));
   surfaces.forEach((s, layer) => {
-    const d = read(s.set.map);
-    const r = read(s.set.roughnessMap);
-    const nm = normal ? read(s.set.normalMap) : null;
-    const ao = normal && s.set.aoMap ? read(s.set.aoMap) : null;
+    const d = read(s.set.map, [srgb8(s.rgb[0]), srgb8(s.rgb[1]), srgb8(s.rgb[2]), 255]);
+    const r = read(s.set.roughnessMap, [255, 200, 0, 255]);
+    const nm = normal ? read(s.set.normalMap, [128, 128, 255, 255]) : null;
+    const ao = normal && s.set.aoMap ? read(s.set.aoMap, [255, 200, 0, 255]) : null;
     for (let y = 0; y < size; y += 1) {
       const from = y * size * 4;
       const to = (layer * size + size - 1 - y) * size * 4;

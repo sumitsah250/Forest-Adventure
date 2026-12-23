@@ -1,0 +1,40 @@
+{
+  "_about": "Campus Quest's fight and crowd voices (src/campus/fightVoices.ts): ElevenLabs eleven_v4, one take per voice with the lines a blank line apart, split on the pauses by scripts/voice-split.mjs into public/assets/audio/voices/fight/<voice>/<key>.wav. Light Indian / Nepali English, short and shouted like a street fight.",
+  "voices": {
+    "M": { "who": "male students and mechanics", "voice": "Devrath - Expressive Warm & Happy Man", "voice_id": "E0MUTOIAkEIraSJfpOPI" },
+    "F": { "who": "female students", "voice": "Manisha - Warm & Expressive Indian Voice", "voice_id": "mMcCLwaDQUSVP7qt0uCP" },
+    "G": { "who": "the guards", "voice": "Krishna Upadhyay (Nepali-accented English)", "voice_id": "7zVOsERQxAC6l2EDvwIk" },
+    "P": { "who": "the player", "voice": "Kabir - Calm Conversational", "voice_id": "mTX2MaBD2CZR41Db9iDg" }
+  },
+  "lines": {
+    "M": [
+      ["start", "You want a fight?!"], ["start", "Come on then!"], ["start", "Big mistake, dai!"], ["start", "Oi! You asked for it!"],
+      ["win", "Stay down!"], ["win", "That's what you get!"], ["win", "Ha! Go home!"],
+      ["quit", "Okay, okay! Enough!"], ["quit", "I'm out of here!"],
+      ["hurt", "Aiya!"], ["hurt", "Ow! My nose!"], ["hurt", "Ke gareko?!"], ["hurt", "Oi! Watch it!"], ["hurt", "Hey! Not cool!"],
+      ["watch", "Fight! Fight! Fight!"], ["watch", "Hit him!"], ["watch", "Whoa! Did you see that?!"],
+      ["up", "My back..."], ["up", "Was that necessary?!"], ["up", "I'm telling the HoD!"],
+      ["flee", "Run!"], ["flee", "He's got a gun!"]
+    ],
+    "F": [
+      ["start", "Don't you touch me!"], ["start", "You'll regret that!"],
+      ["win", "Serves you right!"],
+      ["quit", "Help! Somebody help!"], ["quit", "Leave me alone!"],
+      ["hurt", "Ow!"], ["hurt", "Aama!"], ["hurt", "Are you crazy?!"], ["hurt", "Bistarai!"],
+      ["watch", "Somebody stop them!"], ["watch", "Call the guard!"], ["watch", "Oh my God!"],
+      ["up", "Aama... my head..."], ["up", "Who does that?!"],
+      ["flee", "Run! Run!"]
+    ],
+    "G": [
+      ["start", "Oi! Stop right there!"], ["start", "That's it, you're coming with me!"],
+      ["win", "Behave yourself on this campus!"],
+      ["quit", "I'm calling for backup!"],
+      ["hurt", "Aiya!"], ["hurt", "You hit a guard?!"],
+      ["up", "Not on my watch..."]
+    ],
+    "P": [
+      ["taunt", "Come on!"], ["taunt", "Is that all you've got?"], ["taunt", "Stay down."], ["taunt", "Who's next?"],
+      ["down", "Ugh... my head."], ["down", "That... hurt."], ["down", "What was that?!"]
+    ]
+  }
+}

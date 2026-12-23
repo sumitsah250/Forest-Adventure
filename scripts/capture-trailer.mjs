@@ -10,6 +10,8 @@
 //   node scripts/capture-trailer.mjs scout views.json D   # render single views from a JSON list into folder D
 //   npm run loading-stills [-- a,b]                       # only the loading screen's pictures (LOADING below), into
 //                                                         # public/assets/loading/ (the trailer and its stills stay)
+//   node scripts/capture-trailer.mjs stills views.json D [2048x1152]   # pictures for posts: views from a JSON list
+//                                                         # (keys as in LOADING), as JPEGs in folder D
 //
 // Each frame is rendered on demand: the page's requestAnimationFrame runs on a virtual clock this script advances
 // 1/60 s at a time, so the film is smooth however slow the machine is. Frames are piped as JPEG into the VP9
@@ -228,6 +230,48 @@ async function filmShot(shot, i) {
   }
 }
 
+/**
+ * Held views (SHOTS' keys: cam, look, fov, sky, weather, power, kalki), each in a browser of its own: within one
+ * page the sky only moves forward, and a fresh GPU process keeps one lost context from spoiling the rest. Rendered
+ * at `render`, saved at `out` into `dir` as `<name>.webp` or `.jpg`.
+ */
+async function takeStills(list, dir, { render, out, type, q, only }) {
+  await mkdir(dir, { recursive: true });
+  const ext = type === 'image/webp' ? 'webp' : 'jpg';
+  for (const v of list) {
+    if (only && !only.includes(v.name)) continue;
+    for (let attempt = 1; ; attempt += 1) {
+      if (attempt > 3) throw new Error(`still ${v.name}: the game kept failing to render it`);
+      let game;
+      try {
+        game = await openGame(render);
+      } catch (e) {
+        console.warn(`still ${v.name}: the game didn't start (${e.message})`);
+        continue;
+      }
+      const { browser, page, step } = game;
+      try {
+        await page.evaluate((v) => window.__film.setup(v), v);
+        await page.evaluate((v) => window.__film.pose(v.cam, v.look, v.fov ?? 50), v);
+        // Storm rain takes a few seconds to build up, as in the film.
+        await step(SETTLE + (v.weather === 'storm' ? 150 : 0));
+        const b64 = await page.evaluate(([w, h, t, qq]) => window.__film.grab(w, h, t, qq, 0), [out.width, out.height, type, q]);
+        const data = Buffer.from(b64, 'base64');
+        // A tiny file is a black frame: the context went without a lost event.
+        if ((await page.evaluate(() => window.__cap.lost)) || data.length < 20000) {
+          console.warn(`still ${v.name}: graphics context lost, taking it again`);
+          continue;
+        }
+        await writeFile(join(dir, `${v.name}.${ext}`), data);
+        console.log(`still ${v.name}: ${Math.round(data.length / 1024)} KB`);
+        break;
+      } finally {
+        await browser.close();
+      }
+    }
+  }
+}
+
 let open = null;
 try {
   if (process.argv[2] === 'preview') {
@@ -264,42 +308,12 @@ try {
       console.log('scouted', v.name);
     }
   } else if (process.argv[2] === 'loading') {
-    // The loading screen's pictures, each a held view in a browser of its own: within one page the sky only
-    // moves forward, and a fresh GPU process keeps one lost context from spoiling the rest.
-    const only = process.argv[3]?.split(',');
-    await mkdir(LOADING_OUT, { recursive: true });
-    for (const v of LOADING) {
-      if (only && !only.includes(v.name)) continue;
-      for (let attempt = 1; ; attempt += 1) {
-        if (attempt > 3) throw new Error(`still ${v.name}: the game kept failing to render it`);
-        let game;
-        try {
-          game = await openGame(LOADING_SIZE);
-        } catch (e) {
-          console.warn(`still ${v.name}: the game didn't start (${e.message})`);
-          continue;
-        }
-        const { browser, page, step } = game;
-        try {
-          await page.evaluate((v) => window.__film.setup(v), v);
-          await page.evaluate((v) => window.__film.pose(v.cam, v.look, v.fov ?? 50), v);
-          // Storm rain takes a few seconds to build up, as in the film.
-          await step(SETTLE + (v.weather === 'storm' ? 150 : 0));
-          const b64 = await page.evaluate(([w, h]) => window.__film.grab(w, h, 'image/webp', 0.86, 0), [LOADING_SIZE.width, LOADING_SIZE.height]);
-          const data = Buffer.from(b64, 'base64');
-          // A tiny file is a black frame: the context went without a lost event.
-          if ((await page.evaluate(() => window.__cap.lost)) || data.length < 20000) {
-            console.warn(`still ${v.name}: graphics context lost, taking it again`);
-            continue;
-          }
-          await writeFile(join(LOADING_OUT, `${v.name}.webp`), data);
-          console.log(`still ${v.name}: ${Math.round(data.length / 1024)} KB`);
-          break;
-        } finally {
-          await browser.close();
-        }
-      }
-    }
+    await takeStills(LOADING, LOADING_OUT, { render: LOADING_SIZE, out: LOADING_SIZE, type: 'image/webp', q: 0.86, only: process.argv[3]?.split(',') });
+  } else if (process.argv[2] === 'stills') {
+    // Pictures for posts: rendered a quarter larger than they are saved, which smooths the edges.
+    const [w, h] = (process.argv[5] ?? '2048x1152').split('x').map(Number);
+    const views = JSON.parse(await readFile(process.argv[3], 'utf8'));
+    await takeStills(views, process.argv[4], { render: { width: Math.round(w * 1.25), height: Math.round(h * 1.25) }, out: { width: w, height: h }, type: 'image/jpeg', q: 0.93 });
   } else {
     await mkdir(OUT, { recursive: true });
     const webm = join(OUT, 'campus-trailer.webm');

@@ -120,6 +120,11 @@ export class Player implements TraverseBody {
   clipFade = 8;
   /** Weapon hold provider (null = free arms). */
   hands: ((a: Animator) => HandTargets | null) | null = null;
+  /**
+   * Poses laid over the body after the clips each drawn frame (Campus Quest's fist fights: punches, kicks, blocks and
+   * reactions from campus/brawl.ts), or null.
+   */
+  overlay: ((dt: number) => void) | null = null;
   /** Surface override when standing on structures (decks, floors). */
   surfaceOverride: (() => StepEvent['surface'] | null) | null = null;
   onStep: ((e: StepEvent) => void) | null = null;
@@ -385,6 +390,17 @@ export class Player implements TraverseBody {
     this.airTime = 0;
     this.jumped = false;
     this.lastFwd = Math.hypot(vx, vz);
+  }
+
+  /**
+   * Holds the shove at (vx, vz) m/s for now, in place of whatever shove there was (a dodge or a stagger travelling as
+   * its clip does: Campus Quest's fist fights). Call every frame it lasts; left alone it fades like any shove.
+   */
+  carry(vx: number, vz: number): void {
+    const cx = this.hVel.x - this.shove.x;
+    const cz = this.hVel.y - this.shove.y;
+    this.shove.set(vx, vz);
+    this.hVel.set(cx + vx, cz + vz);
   }
 
   /** A shove (m/s, world x and z): a lunge into a swing, or a knock-back. It fades with the normal acceleration. */
@@ -719,6 +735,7 @@ export class Player implements TraverseBody {
       body: this.bodyLanguage ? { accel: this.drawAccel, turn: this.drawYaw, grade: this.grade } : null,
       act,
     });
+    this.overlay?.(dt);
   }
 
   /**

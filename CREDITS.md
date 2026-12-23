@@ -30,7 +30,24 @@ Fontsource, SIL Open Font License 1.1:
 Every sound in both games, the Campus Quest menu music, the interface clicks and the garage's workshop ambience
 included (`src/campus/menu/menuAudio.ts`), is synthesised at runtime with the Web Audio API, except Campus Quest's
 guns, grenade and Kalki's crashes (below): shots, bolt, magazine, slide, casings, impacts, ricochets, explosions and crunches are
-recordings (`src/campus/guns.ts`, `explosions.ts`).
+recordings (`src/campus/guns.ts`, `explosions.ts`); and its fist fights (below): punches, kicks, blocks, misses, grunts,
+body falls and the crowd are recordings (`src/campus/fightFx.ts`).
+
+## Fight voices (ElevenLabs)
+
+The shouts and lines in Campus Quest's fights (`public/assets/audio/voices/fight/`, `src/campus/fightVoices.ts`) were
+generated for the game with ElevenLabs (eleven_v4) on the project's account, in the library voices "Devrath -
+Expressive Warm & Happy Man", "Manisha - Warm & Expressive Indian Voice", "Krishna Upadhyay" and "Kabir - Calm
+Conversational Podcast Host". Lines: `scripts/fight-voices.json`.
+
+## Fist-fight sounds and effects (CC0)
+
+Campus Quest's fist fights (`src/campus/brawl.ts`, `fightFx.ts`): 61 recordings from Freesound, every one CC0 1.0
+(each licence read from the sound's own page): punches, heavy punches, body blows, blocks, whooshes, men's and women's
+pain grunts, efforts, body falls, a crowd yelling at a street fight, a group "ooh", shoe scuffs, clothes rustling and
+breaths. Per-file titles,
+authors and links: `public/assets/audio/fight/ATTRIBUTION.md`. The impact flash and dust are sprites from Kenney's
+Particle Pack (CC0, already in `public/assets/vfx/kenney_particle_pack/`).
 
 ## Weapon sounds and effects (CC0)
 
@@ -42,8 +59,8 @@ explosion sprites and flipbooks (Kenney; Unity Labs). All CC0 1.0. Per-file sour
 Player and character animation clips added for sneaking, getting up, hit reactions and throwing (CrouchIdle,
 CrouchWalk, GetUp, HitChest, HitHead, Throw): the Mesh2Motion human animation library, CC0
 (https://github.com/Mesh2Motion/mesh2motion-app, static/assets/human/animations/), retargeted by
-`tools/retarget_player.py`; 53 more of its clips (pistol, rifle, melee, deaths, dodges) are in
-`art-source/animation/mesh2motion/` for later.
+`tools/retarget_player.py`. The whole library (250 clips) is in `art-source/animation/mesh2motion-all/`; the fist
+fights and melee swings use 55 of them (below).
 
 ## Assets: Poly Haven, CC0 (public domain)
 
@@ -60,6 +77,7 @@ building's stone), red_brick (Rob Tuytel; the RIC's exposed-brick piers), rock_w
 brick_wall_003 (Rob Tuytel, Dimitrios Savva; the grey block inside the gate), roof_slates_02 (Rob Tuytel; the main gate's roof), grey_roof_tiles_02 (Rob Tuytel; the Civil department's slate
 canopies), terrazzo_tiles, granite_tile, grass_ground,
 park_dirt, stony_dirt_path, dry_decay_leaves (and rusty_corrugated_iron, above, on the old tin roofs).
+stone_tiles_02 (Charlotte Baglioni; the grey stone flags of the campus footpaths and kerbs).
 
 **Foliage maps** (used on procedurally built cards): fern_02, grass_medium_01, shrub_02, shrub_04.
 
@@ -121,6 +139,26 @@ The raw source files are not redistributed in this repository.
   from NSF EIA-0196217."
 - **Mesh2Motion** human animation library by Scott Petrovic, https://github.com/Mesh2Motion/mesh2motion-app,
   animations licensed **CC0 1.0** (public domain): jump-start, jump-air, freefall, jump-land.
+
+## Fist-fight animation (Campus Quest)
+
+The clips in `public/assets/models/player/clips-fight.glb` (67 of them, retargeted by `tools/retarget_player.py
+--lib=fight`; loaded only when a fight starts): punches, kicks, the guard, blocks, dodges, hit reactions, staggers,
+falls, get-ups, the crowd's cheering, clapping, filming and cowering, and the melee weapons' swings. None were made for the game; each is a
+downloaded clip, used whole, cut out of a longer take, or mirrored.
+
+- **Universal Animation Library** and **Universal Animation Library 2** by Quaternius (https://quaternius.com), CC0 1.0,
+  by way of the Mesh2Motion library (which carries them on its skeleton): the guard (Fighting Idle), jabs, crosses,
+  the hook, front, roundhouse, side, spin and push kicks, the block, dodges and the roll, hit reactions, the knockback,
+  dizzy, hurt idle and walk, shake-off, the falls (Death A-D, Spin Death), cheering, clapping, the phone, folded arms,
+  crying on the ground, insult, angry, victory, fist pump, confused, help, the strafes and walking backwards (a
+fighter's footwork); and for the melee weapons, Sword Regular A,
+  B and C, Sword Attack, Two Handed Horizontal Swing, Two Handed Overhead Slam and Dagger Stab. The two libraries' free Standard downloads
+  (OpenGameArt) are kept as source in `art-source/animation/quaternius-ual1/` and `quaternius-ual2/`.
+- **CMU Graphics Lab Motion Capture Database** (as above, the cgspeed BVH conversion): boxing (13_17 one-two, 14_01
+  hooks, haymaker and uppercut), punching (143_23 left uppercut), karate (135_04 front kick, 135_07 roundhouse,
+  135_11 side kick), a street kick (143_24), stumbles (91_59, 104_13), a fall on the face (90_16), and getting up from
+  the floor (111_06 from face down, 113_08 rolling over from the back).
 
 ## Campus Quest map data
 

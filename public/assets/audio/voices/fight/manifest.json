@@ -1,0 +1,367 @@
+{
+ "M": [
+  {
+   "key": "M01",
+   "cat": "start",
+   "text": "You want a fight?!",
+   "file": "M/M01.wav",
+   "dur": 1.28
+  },
+  {
+   "key": "M02",
+   "cat": "start",
+   "text": "Come on then!",
+   "file": "M/M02.wav",
+   "dur": 1.08
+  },
+  {
+   "key": "M03",
+   "cat": "start",
+   "text": "Big mistake, dai!",
+   "file": "M/M03.wav",
+   "dur": 1.58
+  },
+  {
+   "key": "M04",
+   "cat": "start",
+   "text": "Oi! You asked for it!",
+   "file": "M/M04.wav",
+   "dur": 1.7
+  },
+  {
+   "key": "M05",
+   "cat": "win",
+   "text": "Stay down!",
+   "file": "M/M05.wav",
+   "dur": 1.04
+  },
+  {
+   "key": "M06",
+   "cat": "win",
+   "text": "That's what you get!",
+   "file": "M/M06.wav",
+   "dur": 1.42
+  },
+  {
+   "key": "M07",
+   "cat": "win",
+   "text": "Ha! Go home!",
+   "file": "M/M07.wav",
+   "dur": 1.42
+  },
+  {
+   "key": "M08",
+   "cat": "quit",
+   "text": "Okay, okay! Enough!",
+   "file": "M/M08.wav",
+   "dur": 1.82
+  },
+  {
+   "key": "M09",
+   "cat": "quit",
+   "text": "I'm out of here!",
+   "file": "M/M09.wav",
+   "dur": 0.96
+  },
+  {
+   "key": "M10",
+   "cat": "hurt",
+   "text": "Aiya!",
+   "file": "M/M10.wav",
+   "dur": 0.82
+  },
+  {
+   "key": "M11",
+   "cat": "hurt",
+   "text": "Ow! My nose!",
+   "file": "M/M11.wav",
+   "dur": 1.76
+  },
+  {
+   "key": "M12",
+   "cat": "hurt",
+   "text": "Ke gareko?!",
+   "file": "M/M12.wav",
+   "dur": 0.96
+  },
+  {
+   "key": "M13",
+   "cat": "hurt",
+   "text": "Oi! Watch it!",
+   "file": "M/M13.wav",
+   "dur": 1.3
+  },
+  {
+   "key": "M14",
+   "cat": "hurt",
+   "text": "Hey! Not cool!",
+   "file": "M/M14.wav",
+   "dur": 1.56
+  },
+  {
+   "key": "M15",
+   "cat": "watch",
+   "text": "Fight! Fight! Fight!",
+   "file": "M/M15.wav",
+   "dur": 1.68
+  },
+  {
+   "key": "M16",
+   "cat": "watch",
+   "text": "Hit him!",
+   "file": "M/M16.wav",
+   "dur": 0.78
+  },
+  {
+   "key": "M17",
+   "cat": "watch",
+   "text": "Whoa! Did you see that?!",
+   "file": "M/M17.wav",
+   "dur": 1.82
+  },
+  {
+   "key": "M18",
+   "cat": "up",
+   "text": "My back...",
+   "file": "M/M18.wav",
+   "dur": 1.14
+  },
+  {
+   "key": "M19",
+   "cat": "up",
+   "text": "Was that necessary?!",
+   "file": "M/M19.wav",
+   "dur": 1.4
+  },
+  {
+   "key": "M20",
+   "cat": "up",
+   "text": "I'm telling the HoD!",
+   "file": "M/M20.wav",
+   "dur": 1.76
+  },
+  {
+   "key": "M21",
+   "cat": "flee",
+   "text": "Run!",
+   "file": "M/M21.wav",
+   "dur": 0.66
+  },
+  {
+   "key": "M22",
+   "cat": "flee",
+   "text": "He's got a gun!",
+   "file": "M/M22.wav",
+   "dur": 1.04
+  }
+ ],
+ "F": [
+  {
+   "key": "F01",
+   "cat": "start",
+   "text": "Don't you touch me!",
+   "file": "F/F01.wav",
+   "dur": 1.48
+  },
+  {
+   "key": "F02",
+   "cat": "start",
+   "text": "You'll regret that!",
+   "file": "F/F02.wav",
+   "dur": 1.42
+  },
+  {
+   "key": "F03",
+   "cat": "win",
+   "text": "Serves you right!",
+   "file": "F/F03.wav",
+   "dur": 1.48
+  },
+  {
+   "key": "F04",
+   "cat": "quit",
+   "text": "Help! Somebody help!",
+   "file": "F/F04.wav",
+   "dur": 2.14
+  },
+  {
+   "key": "F05",
+   "cat": "quit",
+   "text": "Leave me alone!",
+   "file": "F/F05.wav",
+   "dur": 1.42
+  },
+  {
+   "key": "F06",
+   "cat": "hurt",
+   "text": "Ow!",
+   "file": "F/F06.wav",
+   "dur": 0.94
+  },
+  {
+   "key": "F07",
+   "cat": "hurt",
+   "text": "Aama!",
+   "file": "F/F07.wav",
+   "dur": 1.02
+  },
+  {
+   "key": "F08",
+   "cat": "hurt",
+   "text": "Are you crazy?!",
+   "file": "F/F08.wav",
+   "dur": 1.52
+  },
+  {
+   "key": "F09",
+   "cat": "hurt",
+   "text": "Bistarai!",
+   "file": "F/F09.wav",
+   "dur": 1.02
+  },
+  {
+   "key": "F10",
+   "cat": "watch",
+   "text": "Somebody stop them!",
+   "file": "F/F10.wav",
+   "dur": 1.54
+  },
+  {
+   "key": "F11",
+   "cat": "watch",
+   "text": "Call the guard!",
+   "file": "F/F11.wav",
+   "dur": 1.34
+  },
+  {
+   "key": "F12",
+   "cat": "watch",
+   "text": "Oh my God!",
+   "file": "F/F12.wav",
+   "dur": 1.5
+  },
+  {
+   "key": "F13",
+   "cat": "up",
+   "text": "Aama... my head...",
+   "file": "F/F13.wav",
+   "dur": 2.1
+  },
+  {
+   "key": "F14",
+   "cat": "up",
+   "text": "Who does that?!",
+   "file": "F/F14.wav",
+   "dur": 1.42
+  },
+  {
+   "key": "F15",
+   "cat": "flee",
+   "text": "Run! Run!",
+   "file": "F/F15.wav",
+   "dur": 1.28
+  }
+ ],
+ "G": [
+  {
+   "key": "G01",
+   "cat": "start",
+   "text": "Oi! Stop right there!",
+   "file": "G/G01.wav",
+   "dur": 1.72
+  },
+  {
+   "key": "G02",
+   "cat": "start",
+   "text": "That's it, you're coming with me!",
+   "file": "G/G02.wav",
+   "dur": 2.2
+  },
+  {
+   "key": "G03",
+   "cat": "win",
+   "text": "Behave yourself on this campus!",
+   "file": "G/G03.wav",
+   "dur": 2.2
+  },
+  {
+   "key": "G04",
+   "cat": "quit",
+   "text": "I'm calling for backup!",
+   "file": "G/G04.wav",
+   "dur": 1.66
+  },
+  {
+   "key": "G05",
+   "cat": "hurt",
+   "text": "Aiya!",
+   "file": "G/G05.wav",
+   "dur": 0.96
+  },
+  {
+   "key": "G06",
+   "cat": "hurt",
+   "text": "You hit a guard?!",
+   "file": "G/G06.wav",
+   "dur": 1.52
+  },
+  {
+   "key": "G07",
+   "cat": "up",
+   "text": "Not on my watch...",
+   "file": "G/G07.wav",
+   "dur": 1.36
+  }
+ ],
+ "P": [
+  {
+   "key": "P01",
+   "cat": "taunt",
+   "text": "Come on!",
+   "file": "P/P01.wav",
+   "dur": 0.86
+  },
+  {
+   "key": "P02",
+   "cat": "taunt",
+   "text": "Is that all you've got?",
+   "file": "P/P02.wav",
+   "dur": 1.58
+  },
+  {
+   "key": "P03",
+   "cat": "taunt",
+   "text": "Stay down.",
+   "file": "P/P03.wav",
+   "dur": 1.1
+  },
+  {
+   "key": "P04",
+   "cat": "taunt",
+   "text": "Who's next?",
+   "file": "P/P04.wav",
+   "dur": 1.22
+  },
+  {
+   "key": "P05",
+   "cat": "down",
+   "text": "Ugh... my head.",
+   "file": "P/P05.wav",
+   "dur": 2.06
+  },
+  {
+   "key": "P06",
+   "cat": "down",
+   "text": "That... hurt.",
+   "file": "P/P06.wav",
+   "dur": 1.84
+  },
+  {
+   "key": "P07",
+   "cat": "down",
+   "text": "What was that?!",
+   "file": "P/P07.wav",
+   "dur": 1.24
+  }
+ ]
+}

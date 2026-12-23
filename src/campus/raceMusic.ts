@@ -21,6 +21,7 @@
 
 import * as THREE from 'three';
 import type { AudioEngine } from '../audio/audio.ts';
+import { Lookahead, Pending } from '../audio/lookahead.ts';
 
 export type RaceState = 'idle' | 'intro' | 'countdown' | 'racing' | 'finished' | 'replay' | 'results';
 
@@ -50,7 +51,13 @@ type Section = 'off' | 'intro' | 'count' | 'race' | 'final' | 'outro';
 
 const BPM = 124;
 const STEP = 60 / BPM / 4;
-const LOOKAHEAD = 0.25;
+/**
+ * The sequencer's lookahead (s): half a second while frames are smooth, up to 1.2 s after a hitch (lookahead.ts). The
+ * race's layers answer through their gains and a section change cancels what was written ahead, so writing half a
+ * second ahead costs nothing in response and rides out an ordinary long frame.
+ */
+const LOOKAHEAD_MIN = 0.5;
+const LOOKAHEAD_MAX = 1.2;
 const hz = (m: number) => 440 * 2 ** ((m - 69) / 12);
 
 /** A chord: bass root, pad voicing and arpeggio notes (MIDI). */
@@ -110,6 +117,9 @@ export class RaceMusic {
   /** The next sixteenth to schedule: its audio time and its index from the section's (or the green light's) start. */
   private next = 0;
   private step = 0;
+  private ahead = new Lookahead(LOOKAHEAD_MIN, LOOKAHEAD_MAX);
+  /** Notes written ahead and not yet started (the green light and the finish cancel them). */
+  private q = new Pending();
   private offFor = 0;
   /** A snare roll into the final lap: the step it starts on (-1: none). */
   private rollFrom = -1;
@@ -238,12 +248,16 @@ export class RaceMusic {
     this.tone.frequency.setTargetAtTime(slow ? 420 : hurt > 0 ? 1100 : 18000, now, slow || hurt > 0 ? 0.08 : 0.5);
     this.out.gain.setTargetAtTime(this.level * (slow ? 0.75 : 1), now, 0.4);
     // Schedule what falls within the lookahead.
+    const lookahead = this.ahead.at(now);
+    this.q.prune(now);
     if (this.next < now) this.next = now + 0.02;
-    while (this.next < now + LOOKAHEAD) {
+    this.q.on = true;
+    while (this.next < now + lookahead) {
       this.play(this.step, this.next);
       this.step += 1;
       this.next += STEP;
     }
+    this.q.on = false;
     this.crowdUpdate(mood, rdt);
   }
 
@@ -258,12 +272,15 @@ export class RaceMusic {
       this.next = now + 0.05;
       this.step = 0;
       this.stung = false;
+      this.ahead.reset();
     }
     if (s === 'count' && mood) {
       // The riser lands on the green light: the race's groove starts there, on a downbeat.
       this.riser(now, Math.max(0.5, mood.toGreen));
     }
     if (s === 'race' && (prev === 'count' || prev === 'intro' || prev === 'off')) {
+      // The count's notes written ahead go: the groove starts clean on the impact.
+      this.q.cancel(now);
       this.next = now + 0.01;
       this.step = 0;
       this.impact(this.next);
@@ -274,6 +291,7 @@ export class RaceMusic {
     }
     if (s === 'outro' && !this.stung) {
       this.stung = true;
+      this.q.cancel(now);
       this.stinger(now + 0.02, mood?.finished === 1);
       this.step = 0;
       this.next = now + 1.6;
@@ -351,7 +369,7 @@ export class RaceMusic {
     g.gain.exponentialRampToValueAtTime(v, t + 0.004);
     g.gain.exponentialRampToValueAtTime(0.0001, t + (layer === 'pulse' ? 0.38 : 0.3));
     o.connect(g).connect(this.g[layer]);
-    o.start(t);
+    this.q.start(o, t);
     o.stop(t + 0.42);
     if (layer === 'drums') {
       this.noise(t, 'highpass', 3500, 0.012, 0.25 * v, this.g.drums);
@@ -377,7 +395,7 @@ export class RaceMusic {
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
     o.connect(g).connect(this.g.drums);
     g.connect(this.verb);
-    o.start(t);
+    this.q.start(o, t);
     o.stop(t + 0.12);
   }
 
@@ -404,7 +422,7 @@ export class RaceMusic {
     g.gain.exponentialRampToValueAtTime(Math.max(0.0002, v), t + 0.002);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(f).connect(g).connect(dest);
-    s.start(t, Math.random() * 0.5, dur + 0.05);
+    this.q.start(s, t, Math.random() * 0.5, dur + 0.05);
   }
 
   /** A bass note: two detuned saws and a sub, plucked through the bass filter (which follows the speed). */
@@ -424,7 +442,7 @@ export class RaceMusic {
       const og = c.createGain();
       og.gain.value = lvl;
       o.connect(og).connect(g);
-      o.start(t);
+      this.q.start(o, t);
       o.stop(t + dur + 0.12);
     }
   }
@@ -446,7 +464,7 @@ export class RaceMusic {
         o.frequency.value = hz(m);
         o.detune.value = det + (Math.random() - 0.5) * 4;
         o.connect(g);
-        o.start(t);
+        this.q.start(o, t);
         o.stop(t + len + 1);
       }
     }
@@ -467,7 +485,7 @@ export class RaceMusic {
     g.gain.exponentialRampToValueAtTime(0.07 * v, t + 0.004);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
     o.connect(f).connect(g).connect(this.g.arp);
-    o.start(t);
+    this.q.start(o, t);
     o.stop(t + 0.2);
   }
 
@@ -495,10 +513,10 @@ export class RaceMusic {
       o.detune.value = det;
       vg.connect(o.detune);
       o.connect(f);
-      o.start(t);
+      this.q.start(o, t);
       o.stop(t + len + 0.3);
     }
-    vib.start(t);
+    this.q.start(vib, t);
     vib.stop(t + len + 0.3);
   }
 
@@ -518,7 +536,7 @@ export class RaceMusic {
     g.gain.exponentialRampToValueAtTime(0.22, t + len);
     g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.08);
     s.connect(f).connect(g).connect(this.g.drums);
-    s.start(t);
+    this.q.start(s, t);
     s.stop(t + len + 0.1);
     const o = c.createOscillator();
     o.type = 'sawtooth';
@@ -533,7 +551,7 @@ export class RaceMusic {
     og.gain.exponentialRampToValueAtTime(0.08, t + len);
     og.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.05);
     o.connect(of).connect(og).connect(this.g.drums);
-    o.start(t);
+    this.q.start(o, t);
     o.stop(t + len + 0.1);
   }
 
@@ -551,7 +569,7 @@ export class RaceMusic {
     g.gain.exponentialRampToValueAtTime(0.35, t + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 1.2);
     o.connect(g).connect(this.g.drums);
-    o.start(t);
+    this.q.start(o, t);
     o.stop(t + 1.3);
   }
 
@@ -576,7 +594,7 @@ export class RaceMusic {
         o.frequency.value = hz(m);
         o.detune.value = det;
         o.connect(f);
-        o.start(t);
+        this.q.start(o, t);
         o.stop(t + 3.3);
       }
     }
@@ -592,7 +610,7 @@ export class RaceMusic {
       sg.gain.exponentialRampToValueAtTime(0.3, t + 0.05);
       sg.gain.exponentialRampToValueAtTime(0.0001, t + 2.6);
       o.connect(sg).connect(this.tone);
-      o.start(t);
+      this.q.start(o, t);
       o.stop(t + 2.7);
     }
   }
@@ -628,7 +646,7 @@ export class RaceMusic {
         const g = c.createGain();
         g.gain.value = lvl;
         s.connect(f).connect(g).connect(gain);
-        s.start(now, Math.random() * 3);
+        this.q.start(s, now, Math.random() * 3);
         return g;
       };
       // A low murmur of many voices, and brighter chatter over it.
@@ -694,7 +712,7 @@ export class RaceMusic {
     g.gain.linearRampToValueAtTime(0.9 * v, t + len * 0.25);
     g.gain.linearRampToValueAtTime(0.0001, t + len);
     s.connect(f).connect(g).connect(cr.gain);
-    s.start(t, Math.random() * 2, len + 0.1);
+    this.q.start(s, t, Math.random() * 2, len + 0.1);
     // A few whoops: short rising whistles of voice inside the swell.
     for (let i = 0; i < 3; i += 1) {
       const wt = t + Math.random() * len * 0.6;
@@ -712,7 +730,7 @@ export class RaceMusic {
       bf.frequency.value = f0 * 1.4;
       bf.Q.value = 2;
       o.connect(bf).connect(og).connect(cr.gain);
-      o.start(wt);
+      this.q.start(o, wt);
       o.stop(wt + 0.4);
     }
   }

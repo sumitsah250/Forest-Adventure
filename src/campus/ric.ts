@@ -565,7 +565,14 @@ function build(ctx: ExteriorCtx): void {
       shape.closePath();
       const basis = new THREE.Matrix4().makeBasis(F.n, UP, F.u).setPosition(F.at(sc, 0, 0));
       P.geo('clad', C.clad, new THREE.ExtrudeGeometry(shape, { depth: 0.25, bevelEnabled: false }), basis);
-      F.solid(ctx, sc, sc + 0.25, D, tEnd, bottom, F0 + 0.22);
+      // Solid up to the handrail's top, a box a tread long down the flight. (Solid only to the porch's cheek top, it
+      // was a 22 cm step up from the porch, and from there the player walked off through the handrail.)
+      const segs = Math.max(1, n - 1);
+      for (let j = 0; j < segs; j += 1) {
+        const ta = D + ((tEnd - D) * j) / segs;
+        const tb = D + ((tEnd - D) * (j + 1)) / segs;
+        F.solid(ctx, sc, sc + 0.25, ta, tb, bottom, F0 + 0.22 + ((ta - D) / (tEnd - D)) * (yEnd - F0) + 0.92);
+      }
       const m = sc + 0.125;
       const tr = tEnd - 0.1;
       railing(P, F.at(m, D + 0.08, F0 + 0.22), F.at(m, tr, F0 + 0.22 + ((tr - D) / (tEnd - D)) * (yEnd - F0)), [0.35, 0.62, 0.9], 1.0);

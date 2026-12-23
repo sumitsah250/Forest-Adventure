@@ -1,16 +1,22 @@
 // The road's paint and wear, laid on the asphalt as decals (the asphalt itself is a layer of the ground's
-// material, world.ts): faded off-white lane markings, tyre-polished wheel paths along each lane, and scattered
-// cracks, tar-sealed cracks, alligator cracking, repair patches, oil stains, skid marks and dust washed in from
-// the verge. Two merged meshes (a draw call each), draped on the ground a centimetre up with a polygon offset so
+// material, world.ts): road markings, tyre-polished wheel paths along each lane, and scattered cracks, tar-sealed
+// cracks, alligator cracking, repair patches, potholes, ravelled patches, oil stains, skid marks and dust washed in
+// from the verge. Two merged meshes (a draw call each), draped on the ground a centimetre up with a polygon offset so
 // they never fight it, under the race's own paint (2.5 cm up, raceTrack.ts). Visual only: nothing here collides.
+//
+// Markings as the campus tour video shows them: the relaid campus roads (paint.ts newAsphaltAt: the gate road, the
+// loop round the IOE fountain, the east ring road) have a solid yellow line along each edge and no centre line, and
+// so does the lawn in front of the Administration where the forecourt's asphalt meets it; the old campus roads have
+// no markings at all, and more wear (patches, potholes, ravelling, cracks); the town roads outside the wall keep their
+// off-white centre and edge lines.
 //
 // The textures are drawn here at load (no downloads): one worn-paint strip that repeats along the road, and one
 // atlas of the spot decals with its own roughness and relief.
 
 import * as THREE from 'three';
-import { DATA, GATE_ROAD, WORLD_HALF, segDist, type LineData, type Pt } from './geo.ts';
-import type { CampusGround } from './ground.ts';
-import { isAsphalt } from './paint.ts';
+import { DATA, WORLD_HALF, findArea, pointInPoly, segDist, type LineData, type Pt } from './geo.ts';
+import { CLS, type CampusGround } from './ground.ts';
+import { fountainIsland, isAsphalt, nearFountainIsland, newAsphaltAt, oldAsphaltAt } from './paint.ts';
 import { mulberry32, type Rng } from '../world/rng.ts';
 
 export interface RoadDecals {
@@ -36,6 +42,17 @@ const PAINT_REPEAT = 6;
 const POLISH_REPEAT = 37;
 /** Off-white road paint, a little warm (not pure white). */
 const PAINT = [0xd8, 0xd4, 0xc8];
+/** The campus's yellow edge lines (vertex colour over the worn paint). */
+const YELLOW = [1.0, 0.74, 0.12] as const;
+/**
+ * Wear per kind of road: cumulative chances, at each spot, of a crack, sealed crack, alligator cracking, repair
+ * patch, oil stain, skid marks, silt, pothole and ravelled patch (spots every 6-12 m; 3-7 m on the old roads).
+ */
+const WEAR: Record<'fresh' | 'old' | 'town', readonly number[]> = {
+  fresh: [0.03, 0.05, 0.05, 0.08, 0.16, 0.18, 0.26, 0.26, 0.26],
+  town: [0.14, 0.2, 0.25, 0.32, 0.42, 0.45, 0.53, 0.53, 0.53],
+  old: [0.12, 0.17, 0.25, 0.45, 0.49, 0.49, 0.56, 0.66, 0.84],
+};
 
 // ==================================================================== a mapped road as a path
 
@@ -315,8 +332,8 @@ type Rect = readonly [number, number, number, number];
 /** Atlas cells in a 1024 px layout: x, y, width, height (scaled to the atlas's size). */
 const CELLS = {
   crackA: [0, 0, 512, 256], crackB: [512, 0, 512, 256], alligator: [0, 256, 512, 256], seal: [512, 256, 512, 256],
-  patchA: [0, 512, 256, 256], patchB: [256, 512, 256, 256], oilA: [512, 512, 256, 256], oilB: [768, 512, 256, 256],
-  skidA: [0, 768, 512, 128], skidB: [0, 896, 512, 128], dustA: [512, 768, 256, 256], dustB: [768, 768, 256, 256],
+  patchA: [0, 512, 256, 256], patchB: [256, 512, 256, 256], oilA: [512, 512, 256, 256], pothole: [768, 512, 256, 256],
+  skidA: [0, 768, 512, 128], skidB: [0, 896, 512, 128], dustA: [512, 768, 256, 256], ravel: [768, 768, 256, 256],
 } as const satisfies Record<string, Rect>;
 type Cell = keyof typeof CELLS;
 
@@ -514,7 +531,49 @@ function atlasTextures(S: number, relief: boolean): { map: THREE.DataTexture; ro
     }
   };
   cell('oilA', 707, '#0d0d0c', oil);
-  cell('oilB', 808, '#0d0d0c', oil);
+  // A pothole, as on the old campus roads: a ragged hole through the surface course, its edge broken paler, loose
+  // stones in it and rain standing in its middle (dark and glossy), sunk in the relief.
+  cell('pothole', 808, '#2c2b28', (g, layer, rng, w, h) => {
+    const blob = (scale: number, rough: number, seed: number): Pt[] => {
+      const r2 = mulberry32(seed);
+      const pts: Pt[] = [];
+      const n = 22;
+      for (let i = 0; i < n; i += 1) {
+        const a = (i / n) * Math.PI * 2;
+        const r = scale * (1 - rough / 2 + r2() * rough) * (0.85 + 0.15 * Math.sin(a * 3 + seed));
+        pts.push([w / 2 + Math.cos(a) * r * w * 0.5, h / 2 + Math.sin(a) * r * h * 0.42]);
+      }
+      return pts;
+    };
+    const fill = (pts: Pt[], style: string) => {
+      g.beginPath();
+      pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.closePath();
+      g.fillStyle = style;
+      g.fill();
+    };
+    const seed = Math.floor(rng() * 1000);
+    const rim = blob(0.92, 0.3, seed);
+    const hole = blob(0.72, 0.35, seed + 1);
+    const pool = blob(0.4, 0.4, seed + 2);
+    if (layer === 'c') { fill(rim, '#55524c'); fill(hole, '#22211f'); fill(pool, '#121314'); }
+    if (layer === 'a') { fill(rim, 'rgba(255,255,255,0.55)'); fill(hole, 'rgba(255,255,255,0.96)'); }
+    if (layer === 'h') { fill(rim, 'rgb(122,122,122)'); fill(hole, 'rgb(52,52,52)'); fill(pool, 'rgb(40,40,40)'); }
+    if (layer === 'r') { fill(rim, 'rgb(240,240,240)'); fill(hole, 'rgb(215,215,215)'); fill(pool, 'rgb(28,28,28)'); }
+    // Loose stones in the hole, out of the water.
+    if (layer === 'c' || layer === 'h') {
+      for (let s = 0; s < 260 * k * k; s += 1) {
+        const a = rng() * Math.PI * 2;
+        const r = 0.45 + rng() * 0.3;
+        const x = w / 2 + Math.cos(a) * r * w * 0.5 * 0.72;
+        const y = h / 2 + Math.sin(a) * r * h * 0.42 * 0.72;
+        const sz = (1.2 + rng() * 2.4) * k;
+        const light = rng() < 0.55;
+        g.fillStyle = layer === 'c' ? (light ? '#6e6a62' : '#3a3834') : light ? 'rgb(96,96,96)' : 'rgb(70,70,70)';
+        g.fillRect(x, y, sz, sz);
+      }
+    }
+  });
   // Skid marks: two rubber streaks a car's track apart, streaky along their length, fading in where the brakes bit.
   const skid = (g: CanvasRenderingContext2D, layer: 'c' | 'a' | 'h' | 'r', rng: Rng, w: number, h: number) => {
     if (layer === 'c' || layer === 'h') return;
@@ -560,7 +619,32 @@ function atlasTextures(S: number, relief: boolean): { map: THREE.DataTexture; ro
     if (layer === 'a') vignette(g, w, h, 0.5);
   };
   cell('dustA', 1102, '#8b7f6b', dust);
-  cell('dustB', 1203, '#8b7f6b', dust);
+  // Ravelling: the binder worn off the surface so its stones stand bare, paler and rougher, in a soft-edged patch.
+  cell('ravel', 1203, '#6f6b64', (g, layer, rng, w, h) => {
+    if (layer === 'r') { g.fillStyle = 'rgb(250,250,250)'; g.fillRect(0, 0, w, h); return; }
+    if (layer === 'a') {
+      for (let b = 0; b < 26; b += 1) {
+        const x = w * (0.2 + rng() * 0.6);
+        const y = h * (0.2 + rng() * 0.6);
+        const r = w * (0.12 + rng() * 0.18);
+        const gr = g.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, 'rgba(255,255,255,0.32)');
+        gr.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = gr;
+        g.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      vignette(g, w, h, 0.6);
+      return;
+    }
+    for (let s = 0; s < 3200 * k * k; s += 1) {
+      const x = rng() * w;
+      const y = rng() * h;
+      const sz = (0.8 + rng() * 2.2) * k;
+      const t = rng();
+      g.fillStyle = layer === 'c' ? (t < 0.4 ? '#8f8a80' : t < 0.75 ? '#57544e' : '#34322f') : t < 0.4 ? 'rgb(150,150,150)' : t < 0.75 ? 'rgb(128,128,128)' : 'rgb(104,104,104)';
+      g.fillRect(x, y, sz, sz);
+    }
+  });
 
   // Pack: colour with the coverage as alpha; roughness; normals from the height (OpenGL: green = +v = down the canvas).
   const c = C.getImageData(0, 0, S, S).data;
@@ -647,30 +731,34 @@ export function roadDecals(ground: CampusGround, o: RoadDecalOptions): RoadDecal
       }
     }
 
-    // The road in through the main gate has no centre line, and solid yellow lines along both edges (as
-    // photographed), 25 cm in, broken where a side road or path joins.
-    const gateRoad = l === GATE_ROAD;
-    if (gateRoad) {
-      const YELLOW = [1.0, 0.74, 0.12] as const;
-      for (const side of [-1, 1]) {
-        const off = side * (half - 0.25);
-        let start = -1;
-        for (let d = 0; d <= path.len; d += 1.5) {
-          const good = ok(d, off, 0.4);
-          if (good && start < 0) start = d;
-          if ((!good || d + 1.5 > path.len) && start >= 0) {
-            const end = good ? path.len : d - 0.75;
-            if (end - start > 2) lines.strip(path, start, end, off, 0.06, PAINT_REPEAT, 0, 1, 1, 0.85, 0.85, 1.5, YELLOW);
-            start = -1;
-          }
+    // Inside the campus wall and where along the road: the relaid campus asphalt, the old, or a town road.
+    const at = (d: number) => {
+      const p = path.at(d);
+      return { fresh: newAsphaltAt(l, p.x, p.z), old: oldAsphaltAt(l, p.x, p.z), campus: pointInPoly(p.x, p.z, DATA.boundary) };
+    };
+    // The relaid campus roads (the gate road, the fountain's loop, the east ring road) have no centre line and a
+    // solid yellow line along each edge (as filmed), 25 cm in, broken where a side road or path joins.
+    for (const side of [-1, 1]) {
+      const off = side * (half - 0.25);
+      let start = -1;
+      for (let d = 0; d <= path.len; d += 1.5) {
+        const p = path.at(d);
+        const good = ok(d, off, 0.4) && at(d).fresh && !nearFountainIsland(p.x - p.dz * off, p.z + p.dx * off, 0.9);
+        if (good && start < 0) start = d;
+        if ((!good || d + 1.5 > path.len) && start >= 0) {
+          const end = good ? path.len : d - 0.75;
+          if (end - start > 2) lines.strip(path, start, end, off, 0.06, PAINT_REPEAT, 0, 1, 1, 0.85, 0.85, 1.5, YELLOW);
+          start = -1;
         }
       }
     }
-    // The centre line, dashed (3 m dash, 5 m gap; 2 and 4 on the narrow service roads), each dash worn its own amount.
+    // The town roads outside the wall: a dashed centre line (3 m dash, 5 m gap; 2 and 4 on the narrow service
+    // roads), each dash worn its own amount. None on campus: its old roads have no markings at all.
     const narrow = l.w < 5.5;
     const [dash, gap] = narrow ? [2, 4] : [3, 5];
     const lw = narrow ? 0.1 : 0.12;
-    for (let d = 1.5; !gateRoad && d + dash < path.len - 1; d += dash + gap) {
+    for (let d = 1.5; d + dash < path.len - 1; d += dash + gap) {
+      if (at(d).campus || at(d + dash).campus) continue;
       if (!ok(d, 0, 1.2) || !ok(d + dash / 2, 0, 1.2) || !ok(d + dash, 0, 1.2)) continue;
       lines.strip(path, d, d + dash, 0, lw / 2, PAINT_REPEAT, 0, 1, 1, 0.55 + 0.42 * rng(), 0.55 + 0.42 * rng(), 1);
     }
@@ -680,7 +768,7 @@ export function roadDecals(ground: CampusGround, o: RoadDecalOptions): RoadDecal
         const off = side * (half - 0.35);
         let start = -1;
         for (let d = 0; d <= path.len; d += 1.5) {
-          const good = ok(d, off, 0.4) && ok(d, off + side * 1.5, 0.4);
+          const good = ok(d, off, 0.4) && ok(d, off + side * 1.5, 0.4) && !at(d).campus;
           if (good && start < 0) start = d;
           if ((!good || d + 1.5 > path.len) && start >= 0) {
             const end = good ? path.len : d - 0.75;
@@ -691,10 +779,13 @@ export function roadDecals(ground: CampusGround, o: RoadDecalOptions): RoadDecal
       }
     }
 
-    // Scattered wear: every 9 m or so, maybe a crack, sealed crack, alligator cracking in a wheel path, a repair
-    // patch, an oil stain (mostly mid-lane, where cars drip), a pair of skid marks, or silt in from the verge.
-    for (let d = 4 + rng() * 6; d < path.len - 3; d += 6 + rng() * 6) {
+    // Scattered wear. The relaid roads are nearly clean (an oil stain, silt from the verge, the odd crack or
+    // patch); the old campus roads are worn as filmed, every few metres a repair patch, ravelled stones, a pothole
+    // with rain in it, cracks, sealed cracks, alligator cracking in a wheel path; the town roads in between.
+    for (let d = 4 + rng() * 6; d < path.len - 3; ) {
       const p = path.at(d);
+      const age = at(d);
+      const kind = age.fresh ? 'fresh' : age.old ? 'old' : 'town';
       const roll = rng();
       const along = Math.atan2(p.dz, p.dx);
       const nx = -p.dz;
@@ -706,36 +797,86 @@ export function roadDecals(ground: CampusGround, o: RoadDecalOptions): RoadDecal
         spots.quad(x, z, ang, len, wid, atlas.uv[name], 1, alpha);
       };
       const room = (wid: number) => Math.max(0, half - wid / 2 - 0.15);
-      if (roll < 0.14) {
+      // Cumulative chances of each kind of wear on this kind of road (the rest of the time: none).
+      const P = WEAR[kind];
+      if (roll < P[0]) {
         // Cracks: mostly along the road, some across it.
         const across = rng() < 0.35;
         const len = across ? Math.min(l.w - 0.4, 3 + rng() * 1.5) : 3 + rng() * 2;
         place(across ? (rng() - 0.5) * 0.6 : (rng() - 0.5) * 2 * room(1.8), across ? along + Math.PI / 2 + (rng() - 0.5) * 0.3 : along + (rng() - 0.5) * 0.2, len, 1.8, rng() < 0.5 ? 'crackA' : 'crackB', 0.75 + 0.25 * rng());
-      } else if (roll < 0.2) {
+      } else if (roll < P[1]) {
         place((rng() - 0.5) * 2 * room(1.8), along + (rng() - 0.5) * 0.3, 3.5 + rng() * 2, 1.8, 'seal', 0.85);
-      } else if (roll < 0.25) {
+      } else if (roll < P[2]) {
         const lane = lanes[rng() < 0.5 ? 0 : 1] + (rng() < 0.5 ? -0.72 : 0.72);
         place(Math.max(-room(1.6), Math.min(room(1.6), lane)), along + (rng() - 0.5) * 0.2, 2.2 + rng() * 1.5, 1.4, 'alligator', 0.8);
-      } else if (roll < 0.32) {
-        const w = 1.4 + rng() * 1.4;
-        place((rng() - 0.5) * 2 * room(w), along + (rng() - 0.5) * 0.08, 1.8 + rng() * 2.4, w, rng() < 0.5 ? 'patchA' : 'patchB', 0.9);
-      } else if (roll < 0.42) {
+      } else if (roll < P[3]) {
+        // Repair patches: on the old (paler) roads a shade darker than the worn surface round them, not black.
+        const w = 1.4 + rng() * (kind === 'old' ? 1.8 : 1.4);
+        place((rng() - 0.5) * 2 * room(w), along + (rng() - 0.5) * 0.08, 1.8 + rng() * (kind === 'old' ? 2.6 : 2.4), w, rng() < 0.5 ? 'patchA' : 'patchB', kind === 'old' ? 0.5 + 0.15 * rng() : 0.9);
+      } else if (roll < P[4]) {
         const s = 1 + rng() * 1.2;
         const lane = lanes[rng() < 0.5 ? 0 : 1];
-        place(Math.max(-room(s), Math.min(room(s), lane + (rng() - 0.5) * 0.8)), rng() * Math.PI * 2, s, s * (0.8 + rng() * 0.3), rng() < 0.5 ? 'oilA' : 'oilB', 0.55 + 0.4 * rng());
-      } else if (roll < 0.45) {
+        place(Math.max(-room(s), Math.min(room(s), lane + (rng() - 0.5) * 0.8)), rng() * Math.PI * 2, s, s * (0.8 + rng() * 0.3), 'oilA', 0.55 + 0.4 * rng());
+      } else if (roll < P[5]) {
         // Skid marks only on a straight stretch clear of junctions.
         const len = 6 + rng() * 4;
         if (ok(d - len / 2, 0, 1) && ok(d + len / 2, 0, 1)) {
           const lane = lanes[rng() < 0.5 ? 0 : 1];
           place(Math.max(-room(1.8), Math.min(room(1.8), lane)), along + (rng() < 0.5 ? 0 : Math.PI) + (rng() - 0.5) * 0.06, len, 1.8, rng() < 0.5 ? 'skidA' : 'skidB', 0.6 + 0.3 * rng());
         }
-      } else if (roll < 0.53) {
+      } else if (roll < P[6]) {
         const side = rng() < 0.5 ? -1 : 1;
         const s = 1.6 + rng() * 1.6;
-        place(side * Math.max(0, half - s * 0.35), rng() * Math.PI * 2, s * 1.4, s, rng() < 0.5 ? 'dustA' : 'dustB', 0.8);
+        place(side * Math.max(0, half - s * 0.35), rng() * Math.PI * 2, s * 1.4, s, 'dustA', 0.8);
+      } else if (roll < P[7]) {
+        // A pothole, mostly in a wheel path or near the edge where the road breaks up.
+        const s = 0.7 + rng() * 0.9;
+        const lat = rng() < 0.6 ? lanes[rng() < 0.5 ? 0 : 1] + (rng() < 0.5 ? -0.72 : 0.72) : (rng() < 0.5 ? -1 : 1) * room(s);
+        place(Math.max(-room(s), Math.min(room(s), lat)), rng() * Math.PI * 2, s * (1 + rng() * 0.5), s, 'pothole', 1);
+      } else if (roll < P[8]) {
+        // Ravelling: a soft patch of bare stones, often half the road across.
+        const s = 2 + rng() * 2.5;
+        place((rng() - 0.5) * 2 * room(s * 0.7), along + (rng() - 0.5) * 0.4, s * (1.2 + rng() * 0.6), s, 'ravel', 0.85);
+      }
+      d += kind === 'old' ? 3 + rng() * 4 : 6 + rng() * 6;
+    }
+  }
+
+  // The lawn in front of the Administration (Tribhuvan University Teachers' Association Park): a yellow line on the
+  // forecourt's asphalt along its kerb, as filmed, wherever asphalt meets it.
+  const tuta = findArea("Tribhuvan University Teacher's Association Park");
+  if (tuta && tuta.pts.length > 2) {
+    const ring = [...tuta.pts, tuta.pts[0]];
+    const ringPath = new Path(ring);
+    // The side of the ring outward: the left normal (-dz, dx) of the first edge points in or out.
+    const p0 = ringPath.at(Math.min(1, ringPath.len / 2));
+    const outward = pointInPoly(p0.x - p0.dz * 1, p0.z + p0.dx * 1, tuta.pts) ? -1 : 1;
+    const off = outward * 0.3;
+    const asphaltOut = (d: number) => {
+      const p = ringPath.at(d);
+      const c = ground.classAt(p.x - p.dz * outward * 0.9, p.z + p.dx * outward * 0.9);
+      return c === CLS.road || c === CLS.paved;
+    };
+    let start = -1;
+    for (let d = 0; d <= ringPath.len; d += 1) {
+      const good = asphaltOut(d) && d < ringPath.len;
+      if (good && start < 0) start = d;
+      if ((!good || d + 1 > ringPath.len) && start >= 0) {
+        const end = good ? ringPath.len : d - 0.5;
+        if (end - start > 2) lines.strip(ringPath, start, end, off, 0.06, PAINT_REPEAT, 0, 1, 1, 0.85, 0.85, 1, YELLOW);
+        start = -1;
       }
     }
+  }
+
+  // Round the IOE fountain's island, on the asphalt 20 cm off its red kerb (as filmed).
+  const isle = fountainIsland();
+  if (isle && isle.length > 3) {
+    const closedIsle = isle[0][0] === isle[isle.length - 1][0] && isle[0][1] === isle[isle.length - 1][1] ? isle : [...isle, isle[0]];
+    const ringPath = new Path(closedIsle);
+    const p0 = ringPath.at(Math.min(1, ringPath.len / 2));
+    const outward = pointInPoly(p0.x - p0.dz, p0.z + p0.dx, isle) ? -1 : 1;
+    lines.strip(ringPath, 0, ringPath.len, outward * 0.66, 0.06, PAINT_REPEAT, 0, 1, 1, 0.85, 0.85, 0.5, YELLOW);
   }
 
   const common = { vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 } as const;

@@ -108,10 +108,19 @@ export function loadPlayerModel(): Promise<boolean> {
 }
 
 /**
+ * The player model's skeleton (bones only) and clips, for clip layers (clipLayer.ts): any character can wear a clip
+ * sampled on it. Null until the player model has loaded.
+ */
+export function playerClipRig(): { armature: THREE.Object3D; unbind: Record<BoneName, THREE.Quaternion>; clips: THREE.AnimationClip[]; hipsY: number } | null {
+  const t = templates.player;
+  return t && t.clips.length ? { armature: t.armature, unbind: t.unbind, clips: t.clips, hipsY: t.joints.hips[1] } : null;
+}
+
+/**
  * The game's bone name for a loaded bone. GLTFLoader sanitises node names for
  * animation binding and drops the dots ("shoulder.L" arrives as "shoulderL").
  */
-function boneName(loaded: string): BoneName {
+export function boneName(loaded: string): BoneName {
   const key = loaded.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
   const n = BONE_NAMES.find((b) => b.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === key);
   if (!n) throw new Error(`unknown bone "${loaded}" in player model`);

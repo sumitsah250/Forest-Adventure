@@ -9,12 +9,21 @@
 // a crouch, glare, and walk back to where they were. A vehicle coming straight at them gets a
 // jump aside. The slide and the jump only move the drawn body (an offset from `pos`), so a story
 // character's spot and a walker's path never change.
+//
+// Fighting (Campus Quest's brawl.ts drives it through `fight`): a fighter steps and circles where the fight AI says,
+// faces whoever it fights, and wears the fight clips (a guard, punches, blocks, dodges, hit reactions) on a clip
+// layer over the procedural body. A knockdown can go with a captured fall (`fallWith`): the clip plays until the body
+// meets the ground, then it goes limp (the ragdoll carries on with the fall's own speed) and gets up with a get-up
+// that suits how it lies. People watching a fight (`watch`) face it and cheer, film it or cower.
 
 import * as THREE from 'three';
 import type { Humanoid, Outfit } from './humanoid.ts';
-import { ClipPose, createCharacter } from './playerModel.ts';
+import { createCharacter } from './playerModel.ts';
 import { Animator, type HandTargets } from './animator.ts';
 import { Ragdoll, type RagdollHost } from './ragdoll.ts';
+import { ClipLayer, ClipLibrary } from './clipLayer.ts';
+import { HitFlinch, PoseBlend, limbChain, reachLimb } from './impactPose.ts';
+import type { BoneName } from './humanoid.ts';
 import type { PhysicsWorld } from '../physics/physics.ts';
 import { range } from '../world/rng.ts';
 import type { Mood } from './face.ts';
@@ -77,6 +86,21 @@ const ARMS = {
 
 /** What a hand does in a story scene (Person.direct). */
 export type Gesture = 'hang' | 'talk' | 'point' | 'crossed' | 'hips' | 'type' | 'hold' | 'phone' | 'think' | 'open';
+
+/** What the fight AI (campus/brawl.ts) wants of a fighter this frame. */
+export interface FightState {
+  /** Where they step (world, m/s). */
+  move: THREE.Vector3;
+  /** The way they face (rad, as `facing`), and how quickly they turn to it (1/s). */
+  face: number;
+  turnRate: number;
+  /** Where they look (world), or null. */
+  look: THREE.Vector3 | null;
+  /** How much of the clips the legs take (0 while stepping, 1 standing or kicking). */
+  legs: number;
+  /** A blow's fist or foot reaching for where it lands (world), `w` of the way (0..1), or null. */
+  reach: { limb: BoneName; at: THREE.Vector3; w: number } | null;
+}
 
 /**
  * Stage directions for a story scene (campus/scenes.ts): where they look, which way they face, what each hand
@@ -147,14 +171,47 @@ export class Person {
   private blendFrom: { q: THREE.Quaternion[]; hips: THREE.Vector3 } | null = null;
   private blendT = 1;
   private bones: THREE.Bone[] = [];
-  /** Motion-capture clips laid over the body (getting up, flinching); made once the player model has loaded. */
-  private clip: ClipPose | null = null;
-  /** Getting up with the clip (instead of the drawn rise). */
+  /** Clips laid over the body (getting up, flinching, fighting, cheering); made once the player model has loaded. */
+  private clip: ClipLayer | null = null;
+  /** Getting up with a clip (instead of the drawn rise). */
   private clipRise = false;
 
-  private clips(): ClipPose | null {
-    this.clip ??= ClipPose.create(this.rig);
+  /** The clip layer (null until the player model, which the clips are sampled on, has loaded). */
+  clips(): ClipLayer | null {
+    this.clip ??= ClipLayer.create(this.rig);
     return this.clip;
+  }
+
+  /** In a fight: set by campus/brawl.ts every frame it drives them (null: their own behaviour). */
+  fight: FightState | null = null;
+  /** Watching something (a fight): where, and the clip they play (null: not watching). */
+  private watchAt: THREE.Vector3 | null = null;
+  /** Hurt from a beating (s left): a hunched idle and an injured walk. */
+  hurtT = 0;
+  /** A captured fall under way (`fallWith`): when it lands (s into it), and the body's points a frame ago. */
+  private fallClip: { name: string; land: number } | null = null;
+  private fallPts: THREE.Vector3[] | null = null;
+  private fallDt = 0;
+  private motionV = new THREE.Vector3();
+  /** Footwork in a fight: side steps and backing off on the legs (a layer of its own, under the guard). */
+  private legLayer: ClipLayer | null = null;
+  /** Bones knocked round by blows, springing back (impactPose.ts). */
+  private flinchFx: HitFlinch | null = null;
+  /** Lying as the ragdoll left them, eased into a get-up's first frame. */
+  private riseBlend: PoseBlend | null = null;
+  /** Hurting from a blow (s left): a face with shape keys grimaces. */
+  painT = 0;
+
+  /** A blow landing at `at` (world) along `dir` (unit), `strength` 1 (a jab) to 3: the bones near it are knocked round. */
+  punch(at: THREE.Vector3, dir: THREE.Vector3, strength: number): void {
+    if (this.hidden || this.rd) return;
+    (this.flinchFx ??= new HitFlinch()).hit(this.rig, at, dir, strength);
+    this.painT = 0.9 + strength * 0.25;
+  }
+
+  /** The knocked bones, over whatever posed the body this frame. */
+  private flinchBones(dt: number): void {
+    if (this.flinchFx?.active) this.flinchFx.apply(this.rig, dt);
   }
 
   constructor(scene: THREE.Scene, outfit: Outfit, ground: Ground, physics: PhysicsWorld, x: number, z: number, facing: number, name = '') {
@@ -422,6 +479,219 @@ export class Person {
     if (this.route) this.pause = Math.max(this.pause, this.fleeDur + this.cowerFor + 1);
   }
 
+  /** Into a fight: brawl.ts sets `fight` every frame from now until `leaveFight`. */
+  enterFight(): void {
+    this.leaveSeat();
+    this.foldAvoid();
+    this.stumble.set(0, 0, 0);
+    this.cheering = false;
+    this.watchAt = null;
+    this.returning = false;
+    this.glareT = 0;
+    if (this.route) this.pause = 1e9;
+  }
+
+  /** Out of the fight: back to their own behaviour, walking back to their spot. */
+  leaveFight(): void {
+    this.fight = null;
+    if (this.route) this.pause = 1 + Math.random();
+    this.returning = this.offset.lengthSq() > 0.04;
+    this.clip?.queue(null);
+    if (this.downT < 0) this.clip?.stop(0.35);
+  }
+
+  /**
+   * Watching something (a fight) at `at`: they turn to face it and look at it, walkers stop, and they play `clip`
+   * (a loop: cheering, clapping, filming on a phone, cowering). Null stops watching.
+   */
+  watch(at: THREE.Vector3 | null, clip: string | null = null): void {
+    if (!at) {
+      if (this.watchAt) {
+        this.watchAt = null;
+        this.clip?.queue(null);
+        if (!this.fight && this.downT < 0) this.clip?.stop(0.45);
+        if (this.route) this.pause = Math.min(this.pause, 0.4 + Math.random());
+      }
+      return;
+    }
+    if (this.hidden || this.busy || this.fight || this.stage) return;
+    if (this.seat) {
+      // Sat down: a look from the bench.
+      this.notice(at, 2);
+      return;
+    }
+    this.watchAt = (this.watchAt ?? new THREE.Vector3()).copy(at);
+    if (this.route) this.pause = Math.max(this.pause, 2);
+    const L = this.clips();
+    if (clip && L && L.name !== clip) L.play(clip, { loop: true, fadeIn: 0.45 });
+  }
+
+  /** Watching a fight (or anything) right now. */
+  get watching(): boolean {
+    return this.watchAt !== null;
+  }
+
+  /**
+   * Knocked down with a captured fall (campus/brawl.ts): clip `name` plays over the body from `from` seconds in, facing
+   * `facing` as it starts, until it lands; then the body goes limp and carries on with the fall's own speed, lies
+   * still, and gets up (a get-up that suits how it lies). False (nothing done) when the clip isn't loaded or no
+   * ragdoll is free: the caller falls back to knockDown.
+   */
+  fallWith(name: string, facing: number, fromX: number, fromZ: number, o: { cause?: DownCause; force?: number; from?: number; rate?: number; travel?: number } = {}): boolean {
+    const L = this.clips();
+    if (!L || !L.has(name) || !Person.ragdolls || Person.live >= Person.MAX_RAGDOLLS || !this.rig.root.visible) return false;
+    if (this.downT >= 0 || this.rd) return false;
+    this.leaveSeat();
+    this.foldAvoid();
+    this.downT = 0;
+    this.cause = o.cause ?? 'scale';
+    this.force = o.force ?? 3;
+    this.facing = facing;
+    this.fleeT = -1;
+    this.dodgeT = -1;
+    this.returning = false;
+    this.stumble.set(0, 0, 0);
+    this.flinch = 1;
+    this.glareT = 0;
+    this.landed = false;
+    this.tiltSign = 1;
+    this.blendFrom = null;
+    this.watchAt = null;
+    this.glare.set(fromX, this.pos.y + 1.55, fromZ);
+    if (this.route) this.pause = Math.max(this.pause, 0.5);
+    L.queue(null);
+    L.legs = 1;
+    // A fall clip's own travel (a knockback flies three metres) is more than a blow on campus throws anyone.
+    L.play(name, { fadeIn: 0.07, from: o.from ?? 0, rate: o.rate ?? 1, travel: o.travel ?? 0.3 });
+    const clip = ClipLibrary.get(name)!;
+    const land = (clip.userData?.land as number | undefined) ?? clip.duration * 0.6;
+    this.fallClip = { name, land: Math.max((o.from ?? 0) + 0.12, land - 0.06) };
+    this.fallPts = null;
+    this.lieFor = this.hurtT > 0 ? 2 + Math.random() : 0.8 + Math.random() * 0.8;
+    return true;
+  }
+
+  /** Travel from the clips (a dodge, a stagger, a fall) and `move` (m/s, world) this frame, short of walls. */
+  private applyMotion(move: THREE.Vector3 | null, dt: number): void {
+    const m = this.clip ? this.clip.takeMotion(this.motionV) : this.motionV.set(0, 0, 0);
+    const c = Math.cos(this.facing);
+    const s = Math.sin(this.facing);
+    let wx = m.x * c + m.z * s;
+    let wz = -m.x * s + m.z * c;
+    if (move) {
+      wx += move.x * dt;
+      wz += move.z * dt;
+    }
+    const len = Math.hypot(wx, wz);
+    if (len < 1e-5) return;
+    const free = this.clearance(wx / len, wz / len, len + 0.35) - 0.35;
+    const k = THREE.MathUtils.clamp(free / len, 0, 1);
+    this.offset.x += wx * k;
+    this.offset.z += wz * k;
+  }
+
+  /** In a fight: stepping and turning where the fight AI says, the fight clips over the body. */
+  private updateFight(dt: number): void {
+    const f = this.fight!;
+    this.applyMotion(f.move, dt);
+    this.facing += angleDiff(this.facing, f.face) * (1 - Math.exp(-f.turnRate * dt));
+    const at = this.drawnPos;
+    at.y = this.ground.heightAt(at.x, at.z);
+    this.flinch = Math.max(0, this.flinch - dt * 2.2);
+    this.anim.update(dt, {
+      pos: at, vel: f.move, facing: this.facing, grounded: true, crouch: 0.06, sprint: f.move.lengthSq() > 12,
+      aimPitch: 0, aimAmount: 0, lookAt: f.look, hands: null, pose: 'normal', flinch: this.flinch, torso: null,
+    });
+    // Footwork: stepping sideways or backing off on the clips' legs (forward, the gait's own walk).
+    const sp = Math.hypot(f.move.x, f.move.z);
+    let step: string | null = null;
+    if (sp > 0.35 && ClipLibrary.ready('fight')) {
+      const c = Math.cos(this.facing);
+      const s = Math.sin(this.facing);
+      const fwd = (f.move.x * s + f.move.z * c) / sp;
+      // The character's left is (cos, -sin) of its facing (its +x).
+      const left = (f.move.x * c - f.move.z * s) / sp;
+      step = fwd < -0.55 ? 'WalkBack' : left > 0.6 ? 'StrafeL' : left < -0.6 ? 'StrafeR' : null;
+    }
+    const LL = step || this.legLayer?.active ? (this.legLayer ??= ClipLayer.create(this.rig)) : null;
+    if (LL) {
+      LL.upper = 0;
+      if (step && LL.name !== step) LL.play(step, { loop: true, fadeIn: 0.2 });
+      else if (!step && LL.playing) LL.stop(0.2);
+      // (The clips step about a metre a cycle.)
+      if (step) LL.update(dt * THREE.MathUtils.clamp(sp / 1.0, 0.7, 1.5), 1);
+      else LL.update(dt, 1);
+    }
+    const L = this.clip;
+    if (L) {
+      L.legs = THREE.MathUtils.damp(L.legs, f.legs, 10, dt);
+      L.update(dt, 1);
+    }
+    // The blow's fist (or foot) onto the face or body it is thrown at, around its impact frame.
+    if (f.reach && f.reach.w > 1e-3) reachLimb(this.rig, limbChain(f.reach.limb), f.reach.at, f.reach.w);
+    this.flinchBones(dt);
+  }
+
+  /** The body going limp mid-fall: the ragdoll takes it from the pose it is in, moving as it was (`before`, dt ago). */
+  private goLimpFrom(before: THREE.Vector3[] | null, dt: number): void {
+    const rd = new Ragdoll(this.rig, Person.ragdolls!);
+    this.rd = rd;
+    Person.live += 1;
+    // The clip's speed carries on (the body still falling), damped a little: a blow throws nobody far.
+    if (before) rd.carry(before, dt, 0.6);
+    rd.onImpact = (at, sp) => Person.onLand?.(this, at, this.cause, Math.max(this.force * 0.6, sp));
+    this.landed = true;
+    this.clip?.clear();
+    this.legLayer?.clear();
+    this.flinchFx?.clear();
+  }
+
+  /** A get-up for the way they lie: on the back, the captured ones; face down, the one from the front (if loaded). */
+  private pickGetUp(): string | null {
+    const L = this.clips();
+    if (!L) return null;
+    if (this.tiltSign > 0) {
+      const list = ['GetUp', 'GetUpRoll'].filter((n) => L.has(n));
+      return list.length ? list[Math.floor(Math.random() * list.length)] : null;
+    }
+    return L.has('GetUpFront') ? 'GetUpFront' : null;
+  }
+
+  /**
+   * Starts getting up with clip `name`, placed so its lying start matches the body on the ground: the clip's head
+   * direction onto the body's, its pelvis onto the body's (from the clip's extras; the player model's GetUp starts with
+   * the pelvis at its origin and the head behind).
+   */
+  private startGetUp(name: string): void {
+    this.clipRise = true;
+    // The body as it lies (the ragdoll's pose, held), eased out of into the get-up's first frame.
+    (this.riseBlend ??= new PoseBlend()).capture(this.rig, 0.45);
+    const clip = ClipLibrary.get(name)!;
+    const ex = (clip.userData ?? {}) as { fromHead?: [number, number]; fromPelvis?: [number, number] };
+    // The lying body: head direction (world) and pelvis, a body's length from the origin toward the head.
+    const hx = this.tiltSign > 0 ? -Math.sin(this.facing) : Math.sin(this.facing);
+    const hz = this.tiltSign > 0 ? -Math.cos(this.facing) : Math.cos(this.facing);
+    const pelX = this.pos.x + this.offset.x + hx * 0.94;
+    const pelZ = this.pos.z + this.offset.z + hz * 0.94;
+    if (!ex.fromHead) {
+      this.offset.x += hx * 0.94;
+      this.offset.z += hz * 0.94;
+    } else {
+      const F = Math.atan2(hx, hz) - Math.atan2(ex.fromHead[0], ex.fromHead[1]);
+      const pel = ex.fromPelvis ?? [0, 0];
+      const c = Math.cos(F);
+      const s = Math.sin(F);
+      this.facing = F;
+      this.offset.x = pelX - (pel[0] * c + pel[1] * s) - this.pos.x;
+      this.offset.z = pelZ - (-pel[0] * s + pel[1] * c) - this.pos.z;
+    }
+    const L = this.clip!;
+    L.queue(null);
+    L.legs = 1;
+    // The captured get-up from the front is unhurried; a little quicker reads better in a fight.
+    L.play(name, { fadeIn: 0.001, fadeOut: 0.25, rate: name === 'GetUpFront' ? 1.4 : 1 });
+  }
+
   /** Where the body is drawn (`pos` plus the slide or jump aside; on the seat when sat). */
   get drawnPos(): THREE.Vector3 {
     if (this.seat && this.sitK > 0 && !this.busy) return this.vis.lerpVectors(this.pos, this.seat.at, smooth(this.sitK));
@@ -521,6 +791,12 @@ export class Person {
    * faster, and off the ground past ~4 m/s (a vehicle). They face where it came from as they go.
    */
   knockDown(dx: number, dz: number, speed: number, cause: DownCause, fromX?: number, fromZ?: number, hitAt?: THREE.Vector3): void {
+    if (this.fallClip) {
+      // Hit again mid-fall (a buggy, a shot): limp at once, and the blow moves the body below.
+      this.fallClip = null;
+      this.goLimpFrom(this.fallPts, this.fallDt);
+      this.cause = cause;
+    }
     if (this.rd && !this.rd.settled) {
       // Already limp: the new blow just moves the body.
       const l = Math.hypot(dx, dz) || 1;
@@ -660,7 +936,12 @@ export class Person {
   /** Back on their feet at `pos` at once (placed by the story, or out of sight). */
   private settle(): void {
     this.clipRise = false;
-    this.clip?.stop();
+    this.clip?.clear();
+    this.legLayer?.clear();
+    this.flinchFx?.clear();
+    this.fallClip = null;
+    this.fallPts = null;
+    this.watchAt = null;
     if (this.rd) {
       this.rd = null;
       Person.live -= 1;
@@ -715,10 +996,11 @@ export class Person {
     const face = this.rig.face;
     if (face && d2 < 12 * 12) {
       face.talking = this.stage?.talking ?? 0;
-      face.mood = this.stage?.mood ?? 'neutral';
+      face.mood = this.painT > 0 ? 'pain' : this.fight ? 'angry' : this.stage?.mood ?? 'neutral';
       face.update(dt);
     }
     if (dt <= 0) return;
+    this.painT = Math.max(0, this.painT - dt);
     // Beyond 35 m a body is posed every other frame, with both frames' time: a walker there moves a pixel or two
     // between poses, and posing (foot placement, ground probes, the skeleton) is most of what a passer-by costs.
     if (d2 > 35 * 35) {
@@ -749,6 +1031,10 @@ export class Person {
       this.updateFlee(dt);
       return;
     }
+    if (this.fight) {
+      this.updateFight(dt);
+      return;
+    }
     if (this.seat && !this.returning) {
       this.updateSeated(dt, player);
       return;
@@ -757,6 +1043,12 @@ export class Person {
     if (!this.seat || this.returning) this.steer(dt);
     let lookAt: THREE.Vector3 | null = null;
     let vel = this.vel;
+    // A clip that travels (a stagger) moves the drawn body; they walk back afterwards.
+    if (this.clip?.active) {
+      const before = this.offset.lengthSq();
+      this.applyMotion(null, dt);
+      if (this.offset.lengthSq() > Math.max(0.04, before + 1e-6) && !this.returning) this.returning = true;
+    }
     // A stumble after a hit: a step back that slows to a stop (the feet catch up through the gait).
     if (this.stumble.lengthSq() > 1e-4) {
       this.pos.addScaledVector(this.stumble, dt);
@@ -789,6 +1081,11 @@ export class Person {
         const want = Math.atan2(vel.x, vel.z);
         this.facing += angleDiff(this.facing, want) * (1 - Math.exp(-8 * dt));
       }
+    } else if (this.watchAt) {
+      // Watching a fight: turned to it, eyes on it.
+      const want = Math.atan2(this.watchAt.x - this.pos.x - this.offset.x, this.watchAt.z - this.pos.z - this.offset.z);
+      this.facing += angleDiff(this.facing, want) * (1 - Math.exp(-4 * dt));
+      lookAt = this.watchAt;
     } else if (this.stage && !this.route) {
       // A story scene: their mark's facing (or toward who they look at), their eyes where the scene says.
       this.stageT += dt;
@@ -839,11 +1136,56 @@ export class Person {
       aimPitch: 0, aimAmount: 0, lookAt, hands, pose: 'normal', flinch: this.flinch,
       torso: this.flinch > 0 ? this.recoil(this.flinch) : null,
     });
-    if (this.clip?.playing) this.clip.update(dt, 0.9);
+    // Hurt from a beating: hunched over standing, holding their side as they walk.
+    const moving = vel.lengthSq() > 0.09 || (this.route !== null && this.pause <= 0);
+    if (this.hurtT > 0) {
+      this.hurtT -= dt;
+      const L = this.clips();
+      if (L && ClipLibrary.ready('fight') && !this.watchAt && !this.cheering) {
+        const want = moving ? 'HurtWalk' : 'HurtIdle';
+        const cur = L.name;
+        if (cur !== want && (!cur || cur === 'HurtWalk' || cur === 'HurtIdle')) L.play(want, { loop: true, fadeIn: 0.35, mask: moving ? 'upper' : 'full' });
+      }
+      if (this.hurtT <= 0) this.clip?.stop(0.6);
+    }
+    const L = this.clip;
+    if (L?.active) {
+      // A loop (cheering, hurt) keeps the gait's legs while they walk.
+      L.legs = THREE.MathUtils.damp(L.legs, moving ? 0 : 1, 8, dt);
+      L.update(dt, this.watchAt || this.hurtT > 0 ? 1 : 0.9);
+    }
+    this.flinchBones(dt);
   }
 
   /** Falling, lying and getting up. */
   private updateDown(dt: number): void {
+    if (this.fallClip) {
+      // A captured fall: the clip has the body (travelling as it was captured) until it meets the ground.
+      this.downT += dt;
+      const L = this.clip!;
+      this.applyMotion(null, dt);
+      const at = this.drawnPos;
+      at.y = this.ground.heightAt(at.x, at.z);
+      this.anim.reset(at, this.facing);
+      this.anim.update(dt, {
+        pos: at, vel: ZERO, facing: this.facing, grounded: true, crouch: 0, sprint: false,
+        aimPitch: 0, aimAmount: 0, lookAt: null, hands: null, pose: 'normal', flinch: 0, torso: null,
+      });
+      this.rig.root.rotation.set(0, this.facing, 0);
+      this.rig.root.position.copy(at);
+      this.rig.root.updateMatrixWorld(true);
+      L.update(dt, 1);
+      this.flinchBones(dt);
+      if (L.time >= this.fallClip.land || !L.playing) {
+        // Down: the body goes limp from here, moving as the clip had it.
+        this.fallClip = null;
+        this.goLimpFrom(this.fallPts, this.fallDt);
+        return;
+      }
+      this.fallPts = Ragdoll.points(this.rig, this.fallPts ?? undefined);
+      this.fallDt = dt;
+      return;
+    }
     if (this.rd) {
       // Limp: the body is the ragdoll's; the drawn position follows the pelvis (for whatever looks for them).
       this.rd.step(dt);
@@ -875,14 +1217,12 @@ export class Person {
       Person.onLand?.(this, this.land, this.cause, this.force);
     }
     const lieEnd = FALL + BOUNCE + this.lieFor;
-    // On their back: up with the captured get-up (it starts lying, pelvis at its origin, head behind; it ends
-    // standing there). Face down, the drawn rise (it pushes up through the knees).
-    if (t > lieEnd && !this.clipRise && this.tiltSign > 0 && this.clips()?.has('GetUp')) {
-      this.clipRise = true;
-      this.clip!.play('GetUp', { fadeIn: 0.001, fadeOut: 0.25 });
-      // The character's origin moves from the feet to the pelvis (a body's length toward the head).
-      this.offset.x -= Math.sin(this.facing) * 0.94;
-      this.offset.z -= Math.cos(this.facing) * 0.94;
+    // Up with a captured get-up that suits how they lie (on the back: the player model's GetUp, or rolling over with
+    // the fight library's; face down: the fight library's from the front), placed over the body on the ground. With
+    // none loaded for the way they lie, the drawn rise (it pushes up through the knees).
+    if (t > lieEnd && !this.clipRise) {
+      const name = this.pickGetUp();
+      if (name) this.startGetUp(name);
     }
     if (this.clipRise) {
       const pos = this.drawnPos;
@@ -896,6 +1236,8 @@ export class Person {
       this.rig.root.position.copy(pos);
       this.rig.root.updateMatrixWorld(true);
       this.clip!.update(dt, 1);
+      this.riseBlend?.apply(this.rig, dt);
+      this.flinchBones(dt);
       if (!this.clip!.playing) {
         this.clipRise = false;
         this.downT = -1;
@@ -934,9 +1276,9 @@ export class Person {
       aimPitch: 0, aimAmount: 0, lookAt: null, hands: this.arms(...arms), pose: 'normal', flinch: 0,
       torso: this.torso(0, pitch, 0),
     });
-    // Out of a ragdoll: from the pose it fell into, over half a second.
+    // Out of a ragdoll: lying as it fell (the pose held) until they get up, then from that pose over half a second.
     if (this.blendFrom && this.blendT < 1) {
-      this.blendT = Math.min(1, this.blendT + dt / 0.5);
+      if (t > lieEnd) this.blendT = Math.min(1, this.blendT + dt / 0.5);
       const w = smooth(this.blendT);
       const f = this.blendFrom;
       for (let i = 0; i < this.bones.length; i += 1) {

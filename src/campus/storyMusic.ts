@@ -20,6 +20,7 @@
 // screen and during cutscenes. The sunrise clock ticks quietly under 10 minutes to spare, with a heartbeat under 5.
 
 import type { AudioEngine } from '../audio/audio.ts';
+import { Lookahead, Pending } from '../audio/lookahead.ts';
 
 /** What story 2 is doing this frame (main.ts fills it). */
 export interface StoryCue {
@@ -53,7 +54,9 @@ type Mood = 'off' | 'title' | 'act1' | 'act2' | 'act3' | 'interlude' | 'ending';
 type Bus = 'explore' | 'stealth' | 'spotted' | 'chase' | 'flute';
 
 const hz = (m: number) => 440 * 2 ** ((m - 69) / 12);
-const LOOKAHEAD = 0.25;
+/** The sequencer's lookahead (s): a quarter of a second while frames are smooth, up to 1.2 s after a hitch (lookahead.ts). */
+const LOOKAHEAD_MIN = 0.25;
+const LOOKAHEAD_MAX = 1.2;
 /** Steps (sixteenths) a minute for each mood. */
 const BPM: Record<Mood, number> = { off: 100, title: 70, act1: 115, act2: 90, act3: 118, interlude: 104, ending: 96 };
 
@@ -97,6 +100,9 @@ export class StoryMusic {
   private out!: GainNode;
   private sfxOut!: GainNode;
   private bus = {} as Record<Bus, GainNode>;
+  private ahead = new Lookahead(LOOKAHEAD_MIN, LOOKAHEAD_MAX);
+  /** Notes written ahead and not yet started (a new mood cancels them). */
+  private q = new Pending();
   private verb!: GainNode;
   private echo!: DelayNode;
   private noiseBuf!: AudioBuffer;
@@ -203,13 +209,18 @@ export class StoryMusic {
     this.build();
     const c = this.c;
     const now = c.currentTime;
+    this.q.prune(now);
     if (want !== this.mood) {
-      // A new mood: its own tempo, from a fresh downbeat a moment from now.
+      // A new mood: its own tempo, from a fresh downbeat a moment from now (the old mood's notes written ahead go).
+      this.q.cancel(now);
+      // Starting from silence: the time the music sat idle is no hitch.
+      if (this.mood === 'off') this.ahead.reset();
       this.mood = want;
       this.stepLen = 60 / BPM[want] / 4;
       this.next = now + 0.06;
       this.step = 0;
     }
+    const lookahead = this.ahead.at(now);
     this.spottedT = Math.max(0, this.spottedT - rdt);
     this.quietT = Math.max(0, this.quietT - rdt);
     // Layers.
@@ -234,18 +245,20 @@ export class StoryMusic {
     if (!(this.quietT > 0 && this.hardCut)) this.out.gain.setTargetAtTime(target, now, this.quietT > 0 ? 0.15 : target < this.out.gain.value ? 0.3 : 0.9);
     if (this.quietT <= 0) this.hardCut = false;
     // The gate motif.
-    if (this.motifAt > 0 && this.motifAt <= now + LOOKAHEAD) {
+    if (this.motifAt > 0 && this.motifAt <= now + lookahead) {
       this.fullMotif(Math.max(now + 0.02, this.motifAt));
       this.motifAt = 0;
     }
     // The sequencer.
     if (this.mood !== 'off') {
       if (this.next < now) this.next = now + 0.02;
-      while (this.next < now + LOOKAHEAD) {
+      this.q.on = true;
+      while (this.next < now + lookahead) {
         this.play(this.step, this.next);
         this.step += 1;
         this.next += this.stepLen;
       }
+      this.q.on = false;
     }
     this.clock(cue, rdt, now);
   }
@@ -378,7 +391,7 @@ export class StoryMusic {
     o.frequency.value = f;
     o.detune.value = detune;
     o.connect(dest);
-    o.start(t);
+    this.q.start(o, t);
     o.stop(end + 0.05);
     return o;
   }
@@ -392,7 +405,7 @@ export class StoryMusic {
     f.frequency.value = freq;
     f.Q.value = q;
     s.connect(f).connect(this.env(t, v, 0.003, dur, dest));
-    s.start(t, Math.random(), dur + 0.05);
+    this.q.start(s, t, Math.random(), dur + 0.05);
   }
 
   /** A pad chord: detuned saws, a slow swell, a release over the next. */
@@ -452,7 +465,7 @@ export class StoryMusic {
       o.frequency.setValueAtTime(110, t);
       o.frequency.exponentialRampToValueAtTime(64, t + 0.18);
       o.connect(this.env(t, 0.45 * v, 0.003, 0.38, dest));
-      o.start(t);
+      this.q.start(o, t);
       o.stop(t + 0.42);
       this.noise(t, 'lowpass', 400, 0.05, 0.15 * v, dest);
     } else if (k === 't') {
@@ -506,10 +519,10 @@ export class StoryMusic {
       const og = c.createGain();
       og.gain.value = lv;
       o.connect(og).connect(lp);
-      o.start(t);
+      this.q.start(o, t);
       o.stop(t + len + 0.3);
     }
-    vib.start(t);
+    this.q.start(vib, t);
     vib.stop(t + len + 0.3);
     // Breath: noise around the note, a puff at the start and a little held under it.
     const s = c.createBufferSource();
@@ -525,7 +538,7 @@ export class StoryMusic {
     bg.gain.setValueAtTime(0.012 * v, t + Math.max(0.16, len));
     bg.gain.linearRampToValueAtTime(0.0001, t + len + 0.2);
     s.connect(bf).connect(bg).connect(dest);
-    s.start(t, Math.random(), len + 0.3);
+    this.q.start(s, t, Math.random(), len + 0.3);
   }
 
   /** MITRA's motif on the flute (all four notes, or the first `notes`). */
@@ -574,7 +587,7 @@ export class StoryMusic {
     f.connect(trem).connect(g).connect(this.bus.stealth);
     this.osc('sawtooth', hz(midi), t, t + len + 0.35, f, -8);
     this.osc('sawtooth', hz(midi), t, t + len + 0.35, f, 8);
-    lfo.start(t);
+    this.q.start(lfo, t);
     lfo.stop(t + len + 0.35);
   }
 
@@ -584,7 +597,7 @@ export class StoryMusic {
     o.frequency.setValueAtTime(soft ? 95 : 145, t);
     o.frequency.exponentialRampToValueAtTime(soft ? 40 : 46, t + 0.12);
     o.connect(this.env(t, (soft ? 0.4 : 0.8) * v, 0.004, soft ? 0.32 : 0.28, this.bus[bus]));
-    o.start(t);
+    this.q.start(o, t);
     o.stop(t + 0.36);
     if (!soft) this.noise(t, 'highpass', 3500, 0.012, 0.18 * v, this.bus[bus]);
   }
@@ -596,7 +609,7 @@ export class StoryMusic {
     o.frequency.setValueAtTime(210, t);
     o.frequency.exponentialRampToValueAtTime(160, t + 0.07);
     o.connect(this.env(t, 0.25 * v, 0.003, 0.1, this.bus[bus]));
-    o.start(t);
+    this.q.start(o, t);
     o.stop(t + 0.12);
   }
 
@@ -612,7 +625,7 @@ export class StoryMusic {
     o.frequency.exponentialRampToValueAtTime(f, t + 0.1);
     o.connect(this.env(t, 0.6 * v, 0.003, 0.24, this.bus.spotted));
     this.noise(t, 'lowpass', 900, 0.06, 0.2 * v, this.bus.spotted);
-    o.start(t);
+    this.q.start(o, t);
     o.stop(t + 0.25);
   }
 
@@ -642,7 +655,7 @@ export class StoryMusic {
     o.frequency.setValueAtTime(62, t);
     o.frequency.exponentialRampToValueAtTime(34, t + 0.9);
     o.connect(this.env(t, 0.5, 0.005, 1, dest));
-    o.start(t);
+    this.q.start(o, t);
     o.stop(t + 1.1);
     this.noise(t, 'highpass', 3000, 0.6, 0.12, dest);
   }
@@ -661,7 +674,7 @@ export class StoryMusic {
     g.gain.linearRampToValueAtTime(0.35 * v, t + 0.6);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 4.5);
     s.connect(f).connect(g).connect(this.bus.explore);
-    s.start(t);
+    this.q.start(s, t);
     s.stop(t + 4.6);
   }
 
@@ -676,7 +689,7 @@ export class StoryMusic {
       o.frequency.setValueAtTime(base, at);
       o.frequency.exponentialRampToValueAtTime(base * (1.25 + Math.random() * 0.3), at + 0.05);
       o.connect(this.env(at, 0.025, 0.005, 0.07, this.bus.explore));
-      o.start(at);
+      this.q.start(o, at);
       o.stop(at + 0.09);
     }
   }
@@ -695,7 +708,7 @@ export class StoryMusic {
       o.frequency.setValueAtTime(70, t + at);
       o.frequency.exponentialRampToValueAtTime(38, t + at + 0.12);
       o.connect(this.env(t + at, v, 0.006, 0.2, this.sfxOut));
-      o.start(t + at);
+      this.q.start(o, t + at);
       o.stop(t + at + 0.24);
     }
   }

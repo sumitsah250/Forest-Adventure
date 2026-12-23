@@ -20,6 +20,10 @@ animator's spot and the waist takes up the rest (a few cm). Both hands stay on t
 backing off plays the gait in reverse. `node scripts/armed-check.mjs <label>` films all of this in slow motion
 (contact sheets in `test-results/armed-<label>-*.png`; `TRACE=1` prints the blend per frame).
 
+**Fists and melee weapons** (Campus Quest): a clip layer (`src/character/clipLayer.ts`) laid over the body after the
+clips each frame (`Player.overlay`) plays the fight library's punches, kicks, the guard, blocks, dodges, reactions,
+falls and get-ups, and the melee weapons' swings; the same layers play them on campus people. See `docs/FIGHTING.md`.
+
 Over the clips, Campus Quest adds body language (the upper body leaning with acceleration and braking, banking
 into turns, leaning into slopes, the feet stepping round on a quick turn) and the poses for vaulting and climbing.
 Both are documented, with their tuning, in `docs/TRAVERSAL.md`.

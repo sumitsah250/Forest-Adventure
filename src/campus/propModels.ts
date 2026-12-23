@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { assetUrl, shrinkTexture } from '../render/textures.ts';
+import { litIndoors } from './interiors/kit.ts';
 
 export const PROP_IDS = [
   'SchoolDesk_01', 'SchoolChair_01', 'standing_chalkboard_01', 'ceiling_fan', 'wooden_bookshelf_worn', 'drawer_cabinet', 'old_bed_frame',
@@ -244,18 +245,25 @@ export function propSize(id: PropId): THREE.Vector3 {
 /**
  * One instance of every model part (full and light), for the shader warm-up behind the loading
  * screen: most props only reach the scene when a building's interior is built near the camera,
- * and compiling their shaders then stalled the first frames after loading.
+ * and compiling their shaders then stalled the first frames after loading. Each part comes twice, as
+ * the campus draws it (full parts casting shadows) and as a room draws it (interior.ts PropSet: the
+ * lamp-lit copy of its material, interiors/kit.ts litIndoors, and no shadow). Those copies are shaders
+ * of their own, and compiling one when a building streamed in froze play for up to a second.
  */
 export function propWarmers(): THREE.Object3D[] {
   const out: THREE.Object3D[] = [];
+  const add = (p: Part, material: THREE.Material, cast: boolean) => {
+    const im = new THREE.InstancedMesh(p.geometry, material, 1);
+    im.setMatrixAt(0, new THREE.Matrix4());
+    im.castShadow = cast;
+    im.receiveShadow = true;
+    im.frustumCulled = false;
+    out.push(im);
+  };
   for (const def of defs.values()) {
     for (const p of new Set([...def.parts, ...def.far])) {
-      const im = new THREE.InstancedMesh(p.geometry, p.material, 1);
-      im.setMatrixAt(0, new THREE.Matrix4());
-      im.castShadow = true;
-      im.receiveShadow = true;
-      im.frustumCulled = false;
-      out.push(im);
+      add(p, p.material, def.parts.includes(p) && p.cast !== false);
+      add(p, litIndoors(p.material), false);
     }
   }
   return out;

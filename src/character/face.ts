@@ -43,6 +43,8 @@ export const MOODS = {
   surprised: { ...both('eyeWide', 0.85), ...both('browOuterUp', 0.75), browInnerUp: 0.45, jawOpen: 0.3 },
   /** Calm, focused, firm: the brows a little low, the eyes narrowed. */
   serious: { ...both('browDown', 0.3), ...both('eyeSquint', 0.2), ...both('mouthFrown', 0.1) },
+  /** Hurt (a blow in a fight): the eyes screwed shut, the brows knotted, the teeth bared in a grimace. */
+  pain: { ...both('eyeSquint', 0.85), ...both('browDown', 0.55), browInnerUp: 0.45, ...both('mouthStretch', 0.6), ...both('noseSneer', 0.45), ...both('mouthFrown', 0.3), jawOpen: 0.1 },
 } satisfies Record<string, Shape>;
 export type Mood = keyof typeof MOODS;
 
